@@ -80,6 +80,16 @@ export class ChatPanel {
     return element;
   }
 
+  addDivider() {
+    const element = globalThis.document.createElement("div");
+    element.className = "chat-divider";
+    element.setAttribute("role", "separator");
+    element.textContent = this.i18n.t("chatNewGame");
+    this.log.appendChild(element);
+    this.log.scrollTop = this.log.scrollHeight;
+    return element;
+  }
+
   showThinking(show) {
     if (show && !this.thinking) {
       this.thinking = this.addMessage(this.i18n.t("chatThinking"), "thinking");

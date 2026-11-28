@@ -8,6 +8,7 @@ import { getPack } from "./packs/index.js";
 
 const COMPACT_BACKOFF_BASE_MS = 15000;
 const COMPACT_BACKOFF_MAX_MS = 300000;
+const START_GREETING_GAP_MS = 4 * 60 * 60 * 1000;
 
 /**
  * CompanionBot – the chat persona selected for the current game.
@@ -92,9 +93,12 @@ export class CompanionBot {
   // --- public port --------------------------------------------------------
 
   start() {
-    this.triggerEvent("start", true);
+    const lastActivityAt = this.chat.lastActivityAt;
+    const shouldGreet = !lastActivityAt || Date.now() - lastActivityAt >= START_GREETING_GAP_MS;
+    if (shouldGreet) this.triggerEvent("start", true);
     // A refresh may have left a full hot conversation behind: retry the summary now.
     this.#compactIfNeeded();
+    return shouldGreet;
   }
 
   onGameEvent(eventName, force = false) {

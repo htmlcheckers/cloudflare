@@ -160,6 +160,22 @@ body {
   color: #3d281b;
 }
 
+.chat-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 6px 0;
+  color: rgba(255, 245, 227, 0.62);
+  font-size: 11px;
+}
+
+.chat-divider::before,
+.chat-divider::after {
+  flex: 1;
+  border-top: 1px solid rgba(255, 245, 227, 0.25);
+  content: "";
+}
+
 .chat-thinking {
   color: rgba(255, 245, 227, 0.76);
   font-style: italic;

@@ -64,6 +64,7 @@ export const fr = {
   chatPlaceholder: "Écrivez un message…",
   chatSend: "Envoyer",
   chatThinking: "Je réfléchis…",
+  chatNewGame: "Nouvelle partie",
   chatHide: "Masquer la conversation",
   chatShow: "Afficher la conversation",
   chatPersonaFallback: "Adversaire",

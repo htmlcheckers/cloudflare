@@ -2,9 +2,9 @@ import { serveChatBot } from './chat/handler.js';
 
 export default {
     async fetch(request, env) {
-        const url = new URL(request.url);
+        const { pathname } = new URL(request.url);
 
-        if (url.pathname.startsWith('/chat')) {
+        if (pathname === '/chat' || pathname === '/chat/') {
             return serveChatBot(request, env);
         }
 

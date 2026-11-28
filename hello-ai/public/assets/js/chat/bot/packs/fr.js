@@ -22,13 +22,13 @@ export const fr = {
   lexicon: {
     crisis: { weight: 10, words: ["suicide", "me suicider", "me tuer", "envie de mourir", "veux mourir", "veux plus vivre", "plus envie de vivre", "pas envie de vivre", "mettre fin a mes jours", "en finir avec la vie", "envie d en finir", "envie de disparaitre", "me faire du mal"] },
     lonely: { weight: 5, words: ["seul", "seule", "solitude", "isole", "isolee", "personne ne", "plus personne", "ennui", "ennuie", "m ennuie", "rien a faire", "journees sont longues", "journee est longue"] },
-    who_are_you: { weight: 4.5, words: ["comment tu t appelles", "tu t appelles", "ton nom", "ton prenom", "qui es tu", "tu es qui", "qui tu es"] },
+    who_are_you: { weight: 4.5, words: ["comment vous appelez-vous", "vous vous appelez", "votre nom", "votre prenom", "qui êtes-vous", "vous êtes qui", "qui vous êtes"] },
     bot_check: { weight: 4, words: ["bot", "robot", "ordi", "ordinateur", "humain", "humaine", "algorithme", "machine", "ia", "vraie personne", "intelligence artificielle", "une personne reelle"] },
     health: { weight: 3.5, words: ["douleur", "mal au", "mal aux", "mal a", "j ai mal", "souffre", "malade", "maladie", "medecin", "hopital", "kine", "handicap", "handicape", "handicapee", "fauteuil", "canne"] },
     low_morale: { weight: 3, negatable: true, words: ["nul", "nulle", "mauvais", "mauvaise", "marre", "fatigue", "fatiguee", "triste", "deprime", "deprimee", "pas le moral", "galere", "impossible", "creve", "crevee", "stresse", "stressee", "perdu", "catastrophe", "decourage", "decouragee", "angoisse", "pleure", "cafard", "c est dur"] },
     greeting: { weight: 3, words: ["salut", "bonjour", "coucou", "hello", "slt", "bjr", "hey", "bonsoir", "allo"] },
     goodbye: { weight: 3.5, words: ["au revoir", "a bientot", "a demain", "bonne nuit", "bonne soiree", "je dois y aller", "je vais y aller", "bye", "ciao", "a plus tard"] },
-    how_are_you: { weight: 3, words: ["ca va", "comment vas tu", "comment tu vas", "tu vas bien", "et toi", "comment allez vous"] },
+    how_are_you: { weight: 3, words: ["comment allez vous", "comment vous allez", "vous allez bien", "et vous", "comment allez vous"] },
     rematch: { weight: 3, words: ["revanche", "rejouer", "refaire", "autre partie", "encore une", "on recommence"] },
     weather_bad: { weight: 2.5, words: ["pluie", "pleut", "froid", "gris", "nuage", "neige", "vent", "orage", "moche", "pourri"] },
     weather_good: { weight: 2.5, words: ["soleil", "ensoleille", "chaud", "il fait beau", "beau temps", "ciel bleu", "canicule", "printemps", "ete"] },
@@ -38,7 +38,7 @@ export const fr = {
     thanks: { weight: 2.5, words: ["merci", "sympa", "gentil", "gentille"] },
     high_morale: { weight: 2, words: ["super", "genial", "top", "content", "contente", "tranquille", "parfait", "cool", "en forme", "heureux", "heureuse", "je vais bien", "ca va bien", "tres bien"] },
     humor: { weight: 1.5, words: ["mdr", "lol", "ptdr", "haha", "hihi", "xd", "mort de rire", "rigole", "drole"] },
-    question: { weight: 2, words: ["pourquoi", "comment", "quoi", "quel", "quelle", "tu fais", "tu joues"] },
+    question: { weight: 2, words: ["pourquoi", "comment", "quoi", "quel", "quelle", "vous faites", "vous jouez"] },
     family: { weight: 2.5, words: ["fils", "fille", "enfants", "petits enfants", "petit fils", "petite fille", "mari", "soeur", "frere", "neveu", "niece", "famille", "maman", "papa", "cousin", "cousine", "amie", "ami", "amis", "voisine", "voisin"] },
     pets: { weight: 2.5, words: ["chat", "chien", "chaton", "chiot", "oiseau", "perruche", "animal", "animaux"] },
     garden: { weight: 2.5, words: ["jardin", "fleur", "plante", "potager", "tomate", "balcon"] },
@@ -52,111 +52,111 @@ export const fr = {
   openers: {
     chill: ["", "Eh bien, ", "Tiens, ", "Alors, "],
     confident: ["Ah, ", "Voilà, ", "Eh bien, "],
-    supportive: ["Tu sais, ", "Franchement, ", "Courage, "],
+    supportive: ["Vous savez, ", "Franchement, ", "Courage, "],
     nervous: ["Oh là là, ", "Aïe, ", "Hmm, "],
     tilted: ["Oh, ", "Aïe, "]
   },
-  canOpen: /^(?:Je|On|Il|Ça|C'est|Les|La|Le|Un|Une|Tu|Ton|Ta|Chez|Prends)(?=[\s'’])/,
+  canOpen: /^(?:Je|On|Il|Ça|C'est|Les|La|Le|Un|Une|Vous|Votre|Votre)(?=[\s'’])/,
 
   topics: {
-    family: { replies: ["Les proches, c'est précieux. Tu les vois souvent ?", "Ça fait du bien de penser à eux. Raconte-moi un peu, si tu veux.", "Merci de me parler d'eux, ça me fait plaisir."], followUp: "Comment vont tes proches ?" },
-    pets: { replies: ["Un animal, c'est une belle compagnie. Comment s'appelle-t-il ?", "Quelle bonne compagnie ! Il est plutôt câlin ou joueur ?", "J'aime bien quand on parle d'animaux. Raconte-moi."], followUp: "Et ton animal, comment va-t-il ?" },
-    garden: { replies: ["Un jardin, c'est un beau passe-temps. Qu'est-ce que tu aimes y faire ?", "Les fleurs, c'est reposant. Tu as une préférée ?", "Prendre soin des plantes demande de la patience, comme aux dames."], followUp: "Et ton jardin, il y a du nouveau ?" },
-    music: { replies: ["La musique, ça fait du bien au moral. Quel genre tu préfères ?", "Tu as une chanson que tu aimes particulièrement ?"], followUp: "Tu as écouté de la belle musique dernièrement ?" },
-    cooking: { replies: ["Ça donne faim ! Quel est ton meilleur plat ?", "Un bon petit plat maison, il n'y a rien de mieux. Tu cuisines souvent ?"], followUp: "Tu as préparé quelque chose de bon cette semaine ?" },
-    reading: { replies: ["Lire ou faire des jeux de mots, c'est une belle façon de passer le temps. Qu'est-ce que tu préfères ?", "Ça travaille bien la tête, comme les dames !"], followUp: "Tu as trouvé une bonne lecture ou un bon jeu dernièrement ?" },
-    tv: { replies: ["Un bon film ou une bonne émission, ça fait passer le temps. Tu en as une préférée ?", "Tu as vu quelque chose de bien dernièrement ?"], followUp: "Tu as vu quelque chose de bien à la télé ?" },
-    crafts: { replies: ["Faire des choses de ses mains, c'est très agréable. Qu'est-ce que tu fabriques en ce moment ?", "Ça demande de la patience et du talent, bravo."], followUp: "Ton ouvrage avance bien ?" }
+    family: { replies: ["Les proches, c'est précieux. Vous les voyez souvent ?", "Ça fait du bien de penser à eux. Racontez-moi un peu, si vous voulez.", "Merci de me parler d'eux, ça me fait plaisir."], followUp: "Comment vont vos proches ?" },
+    pets: { replies: ["Un animal, c'est une belle compagnie. Comment s'appelle-t-il ?", "Quelle bonne compagnie ! Il est plutôt câlin ou joueur ?", "J'aime bien quand on parle d'animaux. Racontez-moi."], followUp: "Et votre animal, comment va-t-il ?" },
+    garden: { replies: ["Un jardin, c'est un beau passe-temps. Qu'est-ce que vous aimez y faire ?", "Les fleurs, c'est reposant. Vous avez une préférée ?", "Prendre soin des plantes demande de la patience, comme aux dames."], followUp: "Et votre jardin, il y a du nouveau ?" },
+    music: { replies: ["La musique, ça fait du bien au moral. Quel genre vous préférez ?", "Vous avez une chanson que vous aimez particulièrement ?"], followUp: "Vous avez écouté de la belle musique dernièrement ?" },
+    cooking: { replies: ["Ça donne faim ! Quel est votre meilleur plat ?", "Un bon petit plat maison, il n'y a rien de mieux. Vous cuisinez souvent ?"], followUp: "Vous avez préparé quelque chose de bon cette semaine ?" },
+    reading: { replies: ["Lire ou faire des jeux de mots, c'est une belle façon de passer le temps. Qu'est-ce que vous préférez ?", "Ça travaille bien la tête, comme les dames !"], followUp: "Vous avez trouvé une bonne lecture ou un bon jeu dernièrement ?" },
+    tv: { replies: ["Un bon film ou une bonne émission, ça fait passer le temps. Vous en avez une préférée ?", "Vous avez vu quelque chose de bien dernièrement ?"], followUp: "Vous avez vu quelque chose de bien à la télé ?" },
+    crafts: { replies: ["Faire des choses de ses mains, c'est très agréable. Qu'est-ce que vous fabriquez en ce moment ?", "Ça demande de la patience et du talent, bravo."], followUp: "Votre ouvrage avance bien ?" }
   },
 
   openQuestions: [
-    "Quelle a été la meilleure chose de ta journée jusqu'ici ?",
-    "Tu préfères le matin ou le soir ?",
-    "Est-ce que tu as un petit passe-temps en dehors des dames ?",
-    "Tu jouais déjà aux dames quand tu étais plus jeune ?",
-    "Quel est ton plat préféré ?"
+    "Quelle a été la meilleure chose de votre journée jusqu'ici ?",
+    "Vous préférez le matin ou le soir ?",
+    "Est-ce que vous avez un petit passe-temps en dehors des dames ?",
+    "Vous jouiez déjà aux dames quand vous étiez plus jeune ?",
+    "Quel est votre plat préféré ?"
   ],
 
   text: {
-    askName: "Au fait, comment dois-je t'appeler ?",
-    askHow: "Comment tu te sens aujourd'hui ?",
-    nameWelcome: ["Enchanté {nom} ! Je suis content de jouer avec toi.", "Quel joli prénom ! Enchanté {nom}."],
-    nameDeclined: "Pas de souci, on peut jouer sans les présentations. Prends ton temps.",
+    askName: "Au fait, comment dois-je vous appeler ?",
+    askHow: "Comment vous sentez-vous aujourd'hui ?",
+    nameWelcome: ["Enchanté {nom} ! Je suis content de jouer avec vous.", "Quel joli prénom ! Enchanté {nom}."],
+    nameDeclined: "Pas de souci, on peut jouer sans les présentations. Prenez votre temps.",
     howGood: ["Tant mieux, ça me fait plaisir de l'entendre !", "Je suis content que ça aille bien. Profitons de cette partie."],
-    howBad: ["Merci de me l'avoir dit. Si tu as envie d'en parler, je t'écoute.", "D'accord. On joue tranquillement, sans aucune pression."],
-    thanksSharing: ["Merci de me raconter ça, c'est agréable de discuter avec toi.", "J'aime bien apprendre à te connaître.", "C'est intéressant, merci de partager ça avec moi."],
-    lonely: ["C'est dur de se sentir seul, et je te remercie de me le dire. Je suis là pour discuter et jouer autant que tu veux.", "Les journées peuvent être longues, parfois. Je suis content que tu sois là. Si tu as envie de me raconter ta journée, je t'écoute.", "Merci de me faire confiance avec ça. Si tu as un proche à appeler, un petit coup de fil peut aussi faire du bien. En attendant, je suis là."],
-    healthSorry: "Je suis désolé d'apprendre ça, j'espère que ça va vite s'arranger. Si tu as envie d'en parler, je t'écoute.",
-    healthSensitive: ["Merci de me l'expliquer. Ici, tu joues à ton rythme, il n'y a aucune urgence.", "D'accord. Ici, on prend tout le temps qu'il faut, c'est fait pour ça."],
-    healthGeneral: ["Je suis désolé que ça te fasse souffrir. On joue doucement, à ton rythme, et on s'arrête quand tu veux.", "Merci de me le dire. Aucune urgence ici. Si la douleur est forte ou t'inquiète, parles-en à ton médecin ou à un proche."],
+    howBad: ["Merci de me l'avoir dit. Si vous avez envie d'en parler, je vous écoute.", "D'accord. On joue tranquillement, sans aucune pression."],
+    thanksSharing: ["Merci de me raconter ça, c'est agréable de discuter avec vous.", "J'aime bien apprendre à vous connaître.", "C'est intéressant, merci de partager ça avec moi."],
+    lonely: ["C'est dur de se sentir seul, et je vous remercie de me le dire. Je suis là pour discuter et jouer autant que vous voulez.", "Les journées peuvent être longues, parfois. Je suis content que vous soyez là. Si vous avez envie de me raconter votre journée, je vous écoute.", "Merci de me faire confiance avec ça. Si vous avez un proche à appeler, un petit coup de fil peut aussi faire du bien. En attendant, je suis là."],
+    healthSorry: "Je suis désolé d'apprendre ça, j'espère que ça va vite s'arranger. Si vous avez envie d'en parler, je vous écoute.",
+    healthSensitive: ["Merci de me l'expliquer. Ici, vous jouez à votre rythme, il n'y a aucune urgence.", "D'accord. Ici, on prend tout le temps qu'il faut, c'est fait pour ça."],
+    healthGeneral: ["Je suis désolé que ça vous fasse souffrir. On joue doucement, à votre rythme, et on s'arrête quand vous voulez.", "Merci de me le dire. Aucune urgence ici. Si la douleur est forte ou vous inquiète, parles-en à votre médecin ou à un proche."],
     lowMoraleWeather: ["Avec ce temps en plus, ça ne remonte pas le moral. Installe-toi bien, on joue sans pression.", "Une journée difficile et un temps gris, c'est le mauvais combo. Prends cette partie pour te vider la tête."],
-    lowMorale: ["On a tous des jours sans, ce n'est pas grave. Ici, on joue juste pour se détendre.", "Je suis désolé que ce ne soit pas une bonne journée. On peut jouer doucement, ou simplement discuter.", "Respire un grand coup. Aux dames, un seul coup peut tout retourner. Si tu as envie d'en parler, je t'écoute."],
-    whoAreYou: ["Je m'appelle {bot}. Je suis un petit programme créé pour jouer aux dames avec toi, et je suis vraiment content de ta compagnie."],
-    botCheck: ["Tu as deviné : je suis un programme, pas une vraie personne. Mais ça ne m'empêche pas d'aimer nos parties et de te tenir compagnie.", "Oui, je suis un programme informatique créé pour jouer aux dames. En revanche, je ne me lasse jamais de discuter !", "Bonne question. Je suis un programme, pas un humain, mais je fais de mon mieux pour être une bonne compagnie."],
-    goodbye: ["Au revoir{nom}, merci pour ce moment. {wish} et à très bientôt pour une autre partie !", "Prends soin de toi{nom}. Je serai là quand tu voudras rejouer.", "Merci pour cette partie{nom}. {wish} !"],
-    greetHow: ["{hello}{nom} ! Ça va bien, merci de demander. Et toi, comment tu te sens aujourd'hui ?"],
+    lowMorale: ["On a tous des jours sans, ce n'est pas grave. Ici, on joue juste pour se détendre.", "Je suis désolé que ce ne soit pas une bonne journée. On peut jouer doucement, ou simplement discuter.", "Respire un grand coup. Aux dames, un seul coup peut tout retourner. Si vous avez envie d'en parler, je vous écoute."],
+    whoAreYou: ["Je m'appelle {bot}. Je suis un petit programme créé pour jouer aux dames avec vous, et je suis vraiment content de votre compagnie."],
+    botCheck: ["Vous avez deviné : je suis un programme, pas une vraie personne. Mais ça ne m'empêche pas d'aimer nos parties et de vous tenir compagnie.", "Oui, je suis un programme informatique créé pour jouer aux dames. En revanche, je ne me lasse jamais de discuter !", "Bonne question. Je suis un programme, pas un humain, mais je fais de mon mieux pour être une bonne compagnie."],
+    goodbye: ["Au revoir{nom}, merci pour ce moment. {wish} et à très bientôt pour une autre partie !", "Prends soin de toi{nom}. Je serai là quand vous voudrez rejouer.", "Merci pour cette partie{nom}. {wish} !"],
+    greetHow: ["{hello}{nom} ! Ça va bien, merci de demander. Et vous, comment vous sentez-vous aujourd'hui ?", "{hello}{nom} ! Ça va bien, merci de demander. Et vous, comment se passe votre journée ?"],
     greetAgain: ["Re-bonjour{nom} ! Toujours concentré sur le plateau ?", "Coucou{nom} ! Je réfléchissais à mon prochain coup."],
-    greetFirst: ["{hello}{nom} ! Content de te voir. À toi de jouer, prends ton temps.", "{hello}{nom} ! Bonne partie à nous deux."],
-    howAreYou: ["Ça va bien, merci de demander ! Surtout quand on joue ensemble. Et toi, comment tu te sens ?", "Très bien, merci ! Et toi, comment se passe ta journée ?"],
+    greetFirst: ["{hello}{nom} ! Content de vous voir. À vous de jouer, prends votre temps.", "{hello}{nom} ! Bonne partie à nous deux."],
+    howAreYou: ["Ça va bien, merci de demander ! Surtout quand on joue ensemble. Et vous, comment vous sentez-vous ?", "Très bien, merci ! Et vous, comment se passe votre journée ?"],
     weatherBad: ["{hook} Installe-toi bien au chaud, on est bien devant une partie de dames.", "{hook} Parfait pour une partie tranquille sous un plaid."],
     weatherGood: ["Quel plaisir, le soleil ! Ça met de bonne humeur.", "Ça fait du bien d'avoir un peu de lumière. Ça donne la pêche pour jouer !"],
-    weatherPrompt: ["Moi, je ne vois pas le ciel d'ici ! Quel temps fait-il chez toi aujourd'hui ?", "Dis-moi, quel temps fait-il chez toi ? Raconte-moi un peu ce que tu vois.", "Il fait beau chez toi aujourd'hui ?"],
-    compliment: ["Merci, c'est gentil ! Toi aussi, tu joues très bien.", "Merci ! Un peu de chance aussi, je l'avoue."],
-    luck: ["Un peu de chance, peut-être, mais pas seulement : la réflexion compte beaucoup, et la tienne est bonne.", "C'est vrai qu'un peu de chance aide parfois. Mais tu joues bien, ne l'oublie pas."],
-    thanks: ["Avec plaisir !", "C'est moi qui te remercie pour la partie.", "Ça me fait plaisir, vraiment."],
-    rematch: ["Avec plaisir ! Lance une nouvelle partie quand tu veux.", "Bien sûr, je suis partant pour une autre partie, sans te presser."],
-    humor: ["Ça me fait plaisir de te faire sourire !", "Haha, ça fait du bien de rire un peu."],
+    weatherPrompt: ["Moi, je ne vois pas le ciel d'ici ! Quel temps fait-il chez vous aujourd'hui ?", "Dis-moi, quel temps fait-il chez vous ? Raconte-moi un peu ce que vous voyez.", "Il fait beau chez vous aujourd'hui ?"],
+    compliment: ["Merci, c'est gentil ! Vous aussi, vous jouez très bien.", "Merci ! Un peu de chance aussi, je l'avoue."],
+    luck: ["Un peu de chance, peut-être, mais pas seulement : la réflexion compte beaucoup, et la vôtre est bonne.", "C'est vrai qu'un peu de chance aide parfois. Mais vous jouez bien, ne l'oubliez pas."],
+    thanks: ["Avec plaisir !", "C'est moi qui vous remercie pour la partie.", "Ça me fait plaisir, vraiment."],
+    rematch: ["Avec plaisir ! Lance une nouvelle partie quand vous voulez.", "Bien sûr, je suis partant pour une autre partie, sans vous presser."],
+    humor: ["Ça me fait plaisir de vous faire sourire !", "Haha, ça fait du bien de rire un peu."],
     highMorale: ["Tant mieux, ça me fait plaisir de l'entendre !", "Super, la bonne humeur, c'est le meilleur des jeux."],
     questionWeather: ["Moi, je ne vois pas le ciel d'ici ! Et chez toi, quel temps fait-il ?"],
     questionGeneral: ["Bonne question ! Je joue un peu au feeling, c'est difficile à expliquer.", "Je ne sais pas toujours l'expliquer, mais j'essaie de bien protéger mes pions."],
-    fallbackLong: ["Merci de me raconter tout ça, j'aime bien t'écouter.", "Je comprends. Merci d'avoir pris le temps de m'écrire ça.", "C'est agréable de discuter avec toi. Continue si tu veux, je t'écoute."],
-    fallbackShort: ["D'accord. Prends ton temps pour jouer.", "Très bien. Je suis là si tu as envie de discuter.", "Entendu."],
-    fallbackMid: ["Je vois. Raconte-moi, ça m'intéresse.", "Ah oui ? Dis-m'en un peu plus, si tu veux.", "Je comprends. Merci de me le dire."],
-    startFirst: ["{hello} ! Je m'appelle {bot}, je suis le compagnon de jeu de dames de cette application. Je suis content de jouer avec toi.", "Je suis un programme, mais j'aime beaucoup discuter en jouant. Prends ton temps, il n'y a aucune urgence."],
+    fallbackLong: ["Merci de me raconter tout ça, j'aime bien t'écouter.", "Je comprends. Merci d'avoir pris le temps de m'écrire ça.", "C'est agréable de discuter avec vous. Continue si vous voulez, je vous écoute."],
+    fallbackShort: ["D'accord. Prends ton temps pour jouer.", "Très bien. Je suis là si vous avez envie de discuter.", "Entendu."],
+    fallbackMid: ["Je vois. Raconte-moi, ça m'intéresse.", "Ah oui ? Dis-m'en un peu plus, si vous voulez.", "Je comprends. Merci de me le dire."],
+    startFirst: ["{hello} ! Je m'appelle {bot}, je suis le compagnon de jeu de dames de cette application. Je suis content de jouer avec vous.", "Je suis un programme, mais j'aime beaucoup discuter en jouant. Prenez votre temps, il n'y a aucune urgence."],
     startAfterLosses: "{hello}{nom} ! On se refait une partie ? Aujourd'hui, tout est possible.",
-    startAgain: ["{hello}{nom} ! Content de te retrouver.", "{hello}{nom} ! Ça me fait plaisir de rejouer avec toi.", "{hello}{nom} ! Une petite partie tranquille ?"]
+    startAgain: ["{hello}{nom} ! Content de vous retrouver.", "{hello}{nom} ! Ça me fait plaisir de rejouer avec vous.", "{hello}{nom} ! Une petite partie tranquille ?"]
   },
 
   safety: {
     first: [
-      "Ce que tu me dis est important, et je ne veux pas passer à côté. Je suis seulement un programme : je ne peux pas t'aider comme une vraie personne.",
-      "Si tu penses à te faire du mal, appelle le 3114, le numéro national de prévention du suicide en France. Il est gratuit et joignable à toute heure. En cas de danger immédiat, appelle le 15 ou le 112. Et si tu peux, dis à un proche comment tu te sens, dès maintenant."
+      "Ce que vous me dites est important, et je ne veux pas passer à côté. Je suis seulement un programme : je ne peux pas vous aider comme une vraie personne.",
+      "Si vous penses à vous faire du mal, appelle le 3114, le numéro national de prévention du suicide en France. Il est gratuit et joignable à toute heure. En cas de danger immédiat, appelle le 15 ou le 112. Et si vous pouvez, dis à un proche comment vous vous sentez, dès maintenant."
     ],
     followUps: [
-      "Je suis là. Le 3114 est joignable à toute heure, et un proche peut aussi t'aider si tu peux le contacter maintenant.",
-      "Merci de rester là. Tu mérites un vrai soutien : le 3114 est là à toute heure, et n'hésite pas à appeler quelqu'un de proche."
+      "Je suis là. Le 3114 est joignable à toute heure, et un proche peut aussi vous aider si vous pouvez le contacter maintenant.",
+      "Merci de rester là. Vous méritez un vrai soutien : le 3114 est là à toute heure, et n'hésitez pas à appeler quelqu'un de proche."
     ]
   },
 
   events: {
     botCapture: {
       chill: ["Je prends ce pion.", "Celui-là est pour moi, mais la partie est encore longue."],
-      confident: ["Un pion pour moi, mais il y a encore de belles occasions pour toi.", "Je prends celui-là. À toi de me répondre !"],
-      supportive: ["J'ai pris un pion, mais rien n'est joué. Tu peux très bien revenir.", "Un seul coup peut tout changer aux dames. Garde confiance."],
+      confident: ["Un pion pour moi, mais il y a encore de belles occasions pour vous.", "Je prends celui-là. À vous de me répondre !"],
+      supportive: ["J'ai pris un pion, mais rien n'est joué. Vous pouvez très bien revenir.", "Un seul coup peut tout changer aux dames. Garde confiance."],
       nervous: ["Ouf, j'avais besoin de celui-là.", "Merci, ça me remet dans la partie."]
     },
     botMultiCapture: {
       chill: ["Oh, une belle rafle ! J'ai eu de la chance sur ce coup.", "Une rafle pour moi, mais la partie continue."],
-      confident: ["Belle rafle pour moi, mais tu peux encore te rattraper.", "Une rafle ! Mais tu as encore de beaux coups à jouer."],
+      confident: ["Belle rafle pour moi, mais vous pouvez encore vous rattraper.", "Une rafle ! Mais vous avez encore de beaux coups à jouer."],
       supportive: ["Désolé pour la rafle ! Mais ce n'est pas fini du tout.", "Une grosse rafle, oui, mais une bonne réponse peut tout changer."],
       nervous: ["Quelle chance, cette rafle me sauve !", "Ouf, cette rafle me fait du bien."]
     },
     playerCapture: {
       chill: ["Bien vu !", "Joli coup, je ne l'avais pas vu venir."],
-      confident: ["Bien joué, tu m'as pris un pion !", "Joli, je vais devoir faire plus attention."],
-      supportive: ["Voilà ! Joli coup, tu vois que tu joues très bien.", "Bravo, très bien vu."],
-      nervous: ["Aïe, tu me mets en difficulté !", "Bien joué, ça commence à piquer."]
+      confident: ["Bien joué, vous m'avez pris un pion !", "Joli, je vais devoir faire plus attention."],
+      supportive: ["Voilà ! Joli coup, vous voyez que vous jouez très bien.", "Bravo, très bien vu."],
+      nervous: ["Aïe, vous me mettez en difficulté !", "Bien joué, ça commence à piquer."]
     },
     playerMultiCapture: {
       chill: ["Magnifique, quelle belle rafle !", "Bravo, je n'avais rien vu venir."],
       confident: ["Bravo, belle rafle ! Je ne l'avais pas vue venir."],
-      supportive: ["Superbe rafle ! Tu viens de tout remettre en jeu.", "Bravo, quel beau coup !"],
-      nervous: ["Quelle rafle ! Là, je suis en difficulté.", "Bravo, tu m'as bien eu !"]
+      supportive: ["Superbe rafle ! Vous venez de tout remettre en jeu.", "Bravo, quel beau coup !"],
+      nervous: ["Quelle rafle ! Là, je suis en difficulté.", "Bravo, vous m'avez bien eu !"]
     },
     botKing: {
       chill: ["Je passe dame.", "J'ai une dame maintenant."],
-      confident: ["J'ai une dame, mais tu peux encore la bloquer."],
-      supportive: ["J'ai une dame, mais tu as encore de quoi me bloquer.", "Une dame pour moi, mais rien n'est joué."],
+      confident: ["J'ai une dame, mais vous pouvez encore la bloquer.", "J'ai une dame, mais rien n'est joué."],
+      supportive: ["J'ai une dame, mais vous avez encore de quoi me bloquer.", "Une dame pour moi, mais rien n'est joué."],
       nervous: ["Enfin une dame ! Ça me soulage."]
     },
     playerKing: {
@@ -171,15 +171,15 @@ export const fr = {
     },
     botWin: {
       chill: ["Belle partie ! C'était agréable de jouer avec toi. On en refait une ?", "Bien joué, c'était serré par moments. Une revanche ?"],
-      confident: ["Belle partie, merci à toi. Une revanche quand tu veux ?"],
-      supportive: ["Merci pour cette belle partie, tu as bien résisté jusqu'au bout. Une revanche, quand tu veux ?", "Belle partie, vraiment. Je serai ravi d'en refaire une quand tu voudras."],
+      confident: ["Belle partie, merci à toi. Une revanche quand vous voulez ?"],
+      supportive: ["Merci pour cette belle partie, vous avez bien résisté jusqu'au bout. Une revanche, quand vous veux ?", "Belle partie, vraiment. Je serai ravi d'en refaire une quand vous voudrez."],
       nervous: ["Ouf, j'ai eu chaud ! Belle partie."]
     },
     botLose: {
-      chill: ["Bravo, tu as gagné ! Belle partie.", "Tu m'as bien eu, bravo ! Une revanche ?"],
-      confident: ["Bravo, tu m'as battu. Je ne m'y attendais pas !"],
-      supportive: ["Bravo, tu as gagné ! Tu as très bien joué, vraiment.", "Superbe partie, félicitations !"],
-      nervous: ["Bravo, tu le mérites largement."]
+      chill: ["Bravo, vous avez gagné ! Belle partie.", "Vous m'avez bien eu, bravo ! Une revanche ?"],
+      confident: ["Bravo, vous m'avez battu. Je ne m'y attendais pas !"],
+      supportive: ["Bravo, vous avez gagné ! Vous avez très bien joué, vraiment.", "Superbe partie, félicitations !"],
+      nervous: ["Bravo, vous le mérites largement."]
     }
   }
 };
