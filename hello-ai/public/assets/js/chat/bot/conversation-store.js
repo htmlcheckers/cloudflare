@@ -68,6 +68,11 @@ export class ConversationStore {
     return this.state.messages.reduce((total, m) => total + m.content.length, 0);
   }
 
+  /** Timestamp of the most recent saved message, retained after compaction. */
+  get lastActivityAt() {
+    return this.state.lastActivityAt || this.state.messages.reduce((latest, m) => Math.max(latest, m.at || 0), 0);
+  }
+
   /** Plain copies, safe to hand to the LLM client. */
   hot() {
     return this.state.messages.map(({ role, content }) => ({ role, content }));
@@ -93,6 +98,7 @@ export class ConversationStore {
       content: String(content).slice(0, this.limits.maxMessageChars),
       at: Date.now()
     };
+    this.state.lastActivityAt = message.at;
     this.state.messages.push(message);
     this.#enforceHardLimits();
     this.#save();
@@ -146,7 +152,7 @@ export class ConversationStore {
 
   clear() {
     this.inFlight = null;
-    this.state = { v: VERSION, seq: 0, summary: "", messages: [] };
+    this.state = { v: VERSION, seq: 0, summary: "", lastActivityAt: 0, messages: [] };
     this.storage.remove(this.key);
   }
 
@@ -176,7 +182,7 @@ export class ConversationStore {
   }
 
   #load() {
-    const empty = () => ({ v: VERSION, seq: 0, summary: "", messages: [] });
+    const empty = () => ({ v: VERSION, seq: 0, summary: "", lastActivityAt: 0, messages: [] });
 
     const current = parseJson(this.storage.get(this.key, "") || "");
     if (current && current.v === VERSION && Array.isArray(current.messages)) {
@@ -188,6 +194,9 @@ export class ConversationStore {
           v: VERSION,
           seq: Math.max(Number.isInteger(current.seq) ? current.seq : 0, maxId),
           summary: typeof current.summary === "string" ? current.summary : "",
+          lastActivityAt: Number.isFinite(current.lastActivityAt)
+            ? current.lastActivityAt
+            : messages.reduce((latest, m) => Math.max(latest, m.at || 0), 0),
           messages
         }
       };
@@ -212,7 +221,7 @@ export class ConversationStore {
       .filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
       .map((m, i) => ({ id: i + 1, role: m.role, content: m.content.slice(0, this.limits.maxMessageChars), at: 0 }));
 
-    return { migrated: true, state: { v: VERSION, seq: messages.length, summary, messages } };
+    return { migrated: true, state: { v: VERSION, seq: messages.length, summary, lastActivityAt: 0, messages } };
   }
 }
 

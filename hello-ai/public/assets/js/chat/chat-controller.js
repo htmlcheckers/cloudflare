@@ -65,7 +65,7 @@ export class ChatController {
     for (const message of this.bot.recentTranscript(8)) {
       this.panel.addMessage(message.content, message.role === "user" ? "player" : "computer");
     }
-    this.bot.start();
+    if (!this.bot.start()) this.#setPending(false);
   }
 
   dispose() {
