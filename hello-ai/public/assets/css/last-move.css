@@ -31,7 +31,7 @@
 }
 
 .last-captured-ghost {
-  position: relative;
+  position:absolute;
   z-index: 3;
   width: max(17px, 7.5vmin);
   height: max(17px, 7.5vmin);
