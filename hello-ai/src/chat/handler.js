@@ -5,42 +5,11 @@ import {
 import { crisisReply, detectCrisis } from './safety.js';
 
 const MAX_BODY_BYTES = 32 * 1024;
-const RATE_LIMIT = 20;            // requests per window per visitor
-const RATE_WINDOW_MS = 60_000;
 const DEFAULT_AI_TIMEOUT_MS = 12_000;   // override with env.AI_TIMEOUT_MS
 const CHAT_MAX_TOKENS = 160;      // ~40 words, with headroom
 const SUMMARY_MAX_TOKENS = 700;   // ~1500 characters
 
-// Best-effort fallback limiter (per isolate). Prefer env.RATE_LIMITER (see README).
-const ipHits = new Map();
-
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-
-function memoryAllows(ip, now) {
-    const hits = (ipHits.get(ip) || []).filter((t) => now - t < RATE_WINDOW_MS);
-    const allowed = hits.length < RATE_LIMIT;
-    if (allowed) hits.push(now);
-    ipHits.set(ip, hits);
-    if (ipHits.size > 5000) {
-        for (const [key, times] of ipHits) {
-            if (!times.some((t) => now - t < RATE_WINDOW_MS)) ipHits.delete(key);
-        }
-        if (ipHits.size > 5000) ipHits.clear();
-    }
-    return allowed;
-}
-
-async function allowRequest(env, ip) {
-    if (env.RATE_LIMITER && typeof env.RATE_LIMITER.limit === 'function') {
-        try {
-            const { success } = await env.RATE_LIMITER.limit({ key: ip });
-            if (!success) return false;
-        } catch {
-            /* binding unavailable: rely on the local limiter below */
-        }
-    }
-    return memoryAllows(ip, Date.now());
-}
 
 /**
  * ALLOWED_ORIGINS:
@@ -113,9 +82,6 @@ export async function serveChatBot(request, env) {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
     if (!origin.ok) return respond({ error: 'origin' }, 403);
     if (request.method !== 'POST') return respond({ error: 'method' }, 405, { Allow: 'POST, OPTIONS' });
-
-    const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
-    if (!(await allowRequest(env, ip))) return respond({ error: 'slow down' }, 429, { 'Retry-After': '60' });
 
     const raw = await readBodyText(request, MAX_BODY_BYTES);
     if (raw === null) return respond({ error: 'too large' }, 413);

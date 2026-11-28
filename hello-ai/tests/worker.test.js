@@ -168,20 +168,6 @@ test("upstream failure -> 502, hanging model -> 504", async () => {
   assert.equal((await serveChatBot(post(userBody("hi")), env(hanging, { AI_TIMEOUT_MS: "20" }))).status, 504);
 });
 
-test("rate limiting: RATE_LIMITER binding and the local fallback", async () => {
-  const ai = fakeAi();
-  const denied = env(ai, { RATE_LIMITER: { limit: async () => ({ success: false }) } });
-  const res = await serveChatBot(post(userBody("hi")), denied);
-  assert.equal(res.status, 429);
-  assert.equal(res.headers.get("Retry-After"), "60");
-
-  const ip = nextIp();
-  for (let i = 0; i < 20; i++) {
-    assert.equal((await serveChatBot(post(userBody("hi"), { ip }), env(ai))).status, 200);
-  }
-  assert.equal((await serveChatBot(post(userBody("hi"), { ip }), env(ai))).status, 429);
-});
-
 test("without ALLOWED_ORIGINS only same-origin requests are accepted", async () => {
   const ai = fakeAi();
   const e = { AI: ai };
