@@ -62,9 +62,11 @@ export class ChatController {
     });
     this.panel.setPersona(this.bot.name);
     // Resume after a refresh / new game: show the recent part of the saved conversation.
-    for (const message of this.bot.recentTranscript(8)) {
+    const previousMessages = this.bot.recentTranscript(8);
+    for (const message of previousMessages) {
       this.panel.addMessage(message.content, message.role === "user" ? "player" : "computer");
     }
+    if (previousMessages.length) this.panel.addDivider();
     if (!this.bot.start()) this.#setPending(false);
   }
 
