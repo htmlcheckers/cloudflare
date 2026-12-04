@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { makeEnv, workerFetch, clientFor } from "./helpers/worker-env.js";
 import { createSuite } from "../public/assets/js/net/crypto-suite.js";
+import { BootstrapClient } from "../public/assets/js/net/bootstrap-client.js";
 
 const RELAY = "a=candidate:1 1 udp 41885439 198.51.100.7 50000 typ relay raddr 0.0.0.0 rport 0 generation 0";
 const HOST = "a=candidate:2 1 udp 2122260223 192.168.1.20 54321 typ host generation 0";
@@ -52,20 +53,16 @@ test("bad public keys and missing Turnstile are refused", async () => {
   assert.equal((await post({ sp: "A".repeat(87), ap: "A".repeat(87), turnstileToken: "good" })).status, 400, "not curve points");
 });
 
-test("TURN credentials come from Cloudflare, with the key kept server side", async () => {
-  const { env, keys } = await makeEnv();
-  let seen;
-  const deps = { fetch: async (url, init) => { seen = { url, init }; return { ok: true, json: async () => ({ iceServers: [{ urls: ["turn:turn.cloudflare.com:3478?transport=udp"], username: "u", credential: "c" }] }) }; } };
-  const peer = await newPeer(env, keys, deps);
-  const ice = await peer.client.iceServers();
-  assert.equal(ice[0].username, "u");
-  assert.match(seen.url, /rtc\.live\.cloudflare\.com\/v1\/turn\/keys\/key1\/credentials\/generate-ice-servers/);
-  assert.equal(seen.init.headers.Authorization, "Bearer tok");
-  assert.equal(JSON.parse(seen.init.body).ttl, 86400);
-  await peer.client.iceServers(); // cached: no second upstream call
-  const noTurn = await makeEnv({ TURN_KEY_ID: undefined });
-  const p2 = await newPeer(noTurn.env, noTurn.keys);
-  await assert.rejects(p2.client.iceServers(), /turn-unavailable/);
+test("direct ICE uses public STUN without calling the TURN API", async () => {
+  const requests = [];
+  const client = new BootstrapClient({
+    fetchImpl: async (url) => {
+      requests.push(url);
+      throw new Error("unexpected request");
+    }
+  });
+  assert.deepEqual(await client.iceServers(), [{ urls: "stun:stun.cloudflare.com:3478" }]);
+  assert.deepEqual(requests, []);
 });
 
 test("greeters, joiners and the answer round trip through the Worker", async () => {
@@ -95,13 +92,15 @@ test("greeters, joiners and the answer round trip through the Worker", async () 
   await assert.rejects(g4.client.answer({ id: second.id, claimToken: second.claimToken, answer: sdp(RELAY) }), /not-claimed/);
 });
 
-test("SDP that would leak an address never reaches the Durable Object", async () => {
+test("Worker forwards valid direct ICE candidates and rejects malformed SDP", async () => {
   const { env, keys, objects } = await makeEnv();
   const g = await newPeer(env, keys);
-  await assert.rejects(g.client.greet({ epoch: 1, add: [{ id: "o", sdp: sdp(RELAY, HOST) }] }), /bad-request/);
+  const accepted = await g.client.greet({ epoch: 1, add: [{ id: "o", sdp: sdp(HOST) }] });
+  assert.deepEqual(accepted.ids, ["o"]);
+  await assert.rejects(g.client.greet({ epoch: 2, add: [{ id: "bad", sdp: sdp("a=candidate:junk") }] }), /bad-request/);
   await assert.rejects(g.client.greet({ epoch: 1, add: [{ id: "o", sdp: "x".repeat(20000) }] }), /bad-request/);
-  await assert.rejects(g.client.answer({ id: "o", claimToken: "t", answer: sdp(HOST) }), /bad-request/);
-  assert.equal(objects.size, 0, "rejected before any shard object was even addressed");
+  await assert.rejects(g.client.answer({ id: "o", claimToken: "t", answer: sdp("a=candidate:junk") }), /bad-request/);
+  assert.equal(objects.size, 1, "malformed SDP is rejected before addressing another shard object");
 });
 
 test("origins are enforced and requests are rate limited", async () => {

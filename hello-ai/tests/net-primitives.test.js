@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { canon } from "../public/assets/js/net/canon.js";
 import { TokenBucket, SeenCache } from "../public/assets/js/net/limits.js";
-import { assertRelayOnly, inspectSdp, stripNonRelay } from "../public/assets/js/net/sdp.js";
+import { assertIceCandidates, inspectSdp, stripInvalidCandidates } from "../public/assets/js/net/sdp.js";
 import {
   isSuspiciousText, parseChatMessage, parseGameMessage, sanitizeChat, sanitizeName
 } from "../public/assets/js/net/protocol.js";
@@ -35,15 +35,16 @@ test("token bucket and seen cache", () => {
   assert.equal(seen.seen("c"), false, "expired");
 });
 
-test("SDP guard: only clean relay candidates pass", () => {
+test("SDP guard accepts direct ICE candidates and strips malformed candidates", () => {
   assert.equal(inspectSdp(sdp(RELAY)).ok, true);
-  assert.equal(inspectSdp(sdp(RELAY, HOST)).ok, false);
-  assert.equal(inspectSdp(sdp(SRFLX)).ok, false);
-  assert.equal(inspectSdp(sdp(LEAKY_RELAY)).ok, false, "related address leaks a local IP");
+  assert.equal(inspectSdp(sdp(HOST)).ok, true);
+  assert.equal(inspectSdp(sdp(SRFLX)).ok, true);
+  assert.equal(inspectSdp(sdp(LEAKY_RELAY)).ok, true, "direct ICE may include related addresses");
   assert.equal(inspectSdp(sdp("a=candidate:junk")).ok, false);
-  assert.throws(() => assertRelayOnly(sdp(HOST)), /non-relay/);
-  const stripped = stripNonRelay(sdp(HOST, RELAY, SRFLX, LEAKY_RELAY));
-  assert.ok(stripped.includes("198.51.100.7") && !stripped.includes("192.168.1.20") && !stripped.includes("203.0.113.9"));
+  assert.throws(() => assertIceCandidates(sdp("a=candidate:junk")), /malformed candidate/);
+  const stripped = stripInvalidCandidates(sdp(HOST, RELAY, SRFLX, LEAKY_RELAY, "a=candidate:junk"));
+  assert.ok(stripped.includes("192.168.1.20") && stripped.includes("198.51.100.7") && stripped.includes("203.0.113.9"));
+  assert.ok(!stripped.includes("a=candidate:junk"));
   assert.equal(inspectSdp(stripped).ok, true);
   assert.equal(inspectSdp("x".repeat(20000)).ok, false);
 });

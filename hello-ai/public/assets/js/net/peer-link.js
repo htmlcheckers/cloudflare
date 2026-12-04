@@ -1,8 +1,8 @@
-import { assertRelayOnly, stripNonRelay } from "./sdp.js";
+import { assertIceCandidates, stripInvalidCandidates } from "./sdp.js";
 
 const MAX_MESSAGE = 16384;
 
-/** Resolves once ICE gathering has finished (or the timeout passes: relay gathering is fast). */
+/** Resolves once ICE gathering has finished or the timeout passes. */
 export function gatherComplete(pc, timeoutMs = 3000) {
   if (pc.iceGatheringState === "complete") return Promise.resolve();
   return new Promise((resolve) => {
@@ -18,10 +18,9 @@ export function gatherComplete(pc, timeoutMs = 3000) {
 }
 
 /**
- * Fail closed: the selected candidate pair must be relay on both sides.
- * Anything else (or no answer from getStats) means the connection is not used.
+ * Fail closed unless stats confirm a selected pair with recognized ICE candidate types.
  */
-export async function verifyRelay(pc) {
+export async function verifyIceConnection(pc) {
   const stats = await pc.getStats();
   const byId = new Map();
   stats.forEach((report) => byId.set(report.id, report));
@@ -34,11 +33,12 @@ export async function verifyRelay(pc) {
       if (report.type === "candidate-pair" && report.state === "succeeded" && (report.nominated || report.selected)) pair = report;
     });
   }
-  if (!pair) throw new Error("relay check failed: no selected candidate pair");
+  if (!pair) throw new Error("ICE check failed: no selected candidate pair");
   const local = byId.get(pair.localCandidateId);
   const remote = byId.get(pair.remoteCandidateId);
-  if (!local || !remote || local.candidateType !== "relay" || remote.candidateType !== "relay") {
-    throw new Error(`relay check failed: ${local && local.candidateType}/${remote && remote.candidateType}`);
+  const allowedTypes = new Set(["host", "srflx", "prflx", "relay"]);
+  if (!local || !remote || !allowedTypes.has(local.candidateType) || !allowedTypes.has(remote.candidateType)) {
+    throw new Error(`ICE check failed: ${local && local.candidateType}/${remote && remote.candidateType}`);
   }
 }
 
@@ -95,15 +95,14 @@ export function wrapChannel(channel, closeAll) {
 }
 
 /**
- * WebRTC connectors for the mesh and for games. Every connection is relay-only,
- * uses one full (non-trickle) offer and answer, filters foreign SDP, and is
- * verified through getStats() before it is used.
+ * WebRTC connectors for the mesh and for games. Connections use direct ICE
+ * candidates, one full (non-trickle) offer and answer, and validated SDP.
  */
 export function createRtcConnectors({ getIceServers, RTCPeerConnectionCtor = globalThis.RTCPeerConnection, gatherMs = 3000, openMs = 15000 }) {
   async function newPc() {
     const pc = new RTCPeerConnectionCtor({
       iceServers: await getIceServers(),
-      iceTransportPolicy: "relay",
+      iceTransportPolicy: "all",
       bundlePolicy: "max-bundle"
     });
     return pc;
@@ -118,10 +117,10 @@ export function createRtcConnectors({ getIceServers, RTCPeerConnectionCtor = glo
     return channelSpecs[kind].map(({ label, id }) => pc.createDataChannel(label, { negotiated: true, id, ordered: true }));
   }
 
-  /** Wait for the channels, verify the relay, and shape the result for the mesh or the game. */
+  /** Wait for the channels, verify the selected ICE pair, and shape the link result. */
   async function finishLink(pc, channels, kind) {
     await Promise.all(channels.map((c) => waitOpen(c, openMs)));
-    await verifyRelay(pc);
+    await verifyIceConnection(pc);
     const close = () => pc.close();
     return kind === "mesh"
       ? wrapChannel(channels[0], close)
@@ -135,13 +134,13 @@ export function createRtcConnectors({ getIceServers, RTCPeerConnectionCtor = glo
         const channels = openChannels(pc, kind);
         await pc.setLocalDescription(await pc.createOffer());
         await gatherComplete(pc, gatherMs);
-        const sdp = assertRelayOnly(pc.localDescription.sdp);
+        const sdp = assertIceCandidates(pc.localDescription.sdp);
         return {
           sdp,
           cancel: () => pc.close(),
           finish: async (answerSdp) => {
             try {
-              await pc.setRemoteDescription({ type: "answer", sdp: stripNonRelay(answerSdp) });
+              await pc.setRemoteDescription({ type: "answer", sdp: stripInvalidCandidates(answerSdp) });
               return await finishLink(pc, channels, kind);
             } catch (error) {
               pc.close();
@@ -159,10 +158,10 @@ export function createRtcConnectors({ getIceServers, RTCPeerConnectionCtor = glo
       const pc = await newPc();
       try {
         const channels = openChannels(pc, kind);
-        await pc.setRemoteDescription({ type: "offer", sdp: stripNonRelay(offerSdp) });
+        await pc.setRemoteDescription({ type: "offer", sdp: stripInvalidCandidates(offerSdp) });
         await pc.setLocalDescription(await pc.createAnswer());
         await gatherComplete(pc, gatherMs);
-        const sdp = assertRelayOnly(pc.localDescription.sdp);
+        const sdp = assertIceCandidates(pc.localDescription.sdp);
         const done = finishLink(pc, channels, kind);
         done.catch(() => pc.close());
         return kind === "mesh" ? { sdp, link: done } : { sdp, channels: done };

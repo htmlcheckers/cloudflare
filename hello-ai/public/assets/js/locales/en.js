@@ -91,7 +91,7 @@ export const en = {
   onlineFailed: "Could not connect. Check your connection and try again.",
   onlineGameTaken: "That game is no longer available.",
   onlineNoMatch: "No open game found right now.",
-  onlinePrivacyNotice: "Online play hides your IP address from other players by relaying all traffic through Cloudflare. Other players in the lobby can see the name you choose. Chat is not stored.",
+  onlinePrivacyNotice: "WebRTC connects players directly, so your IP address may be visible to your opponent. Other players in the lobby can see the name you choose. Chat is not stored.",
   onlineChatWarning: "Do not share personal details or money with people you meet online.",
   onlineOpponentLeft: "Your opponent has left the conversation.",
   onlineOpponentDisconnected: "Your opponent seems to be disconnected…",

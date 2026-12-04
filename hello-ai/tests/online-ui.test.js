@@ -107,7 +107,6 @@ test("peer chat: validates, filters links, rate limits, mutes and blocks", async
 test("two browsers: host in the lobby, join from the list, play, resign, rematch with swapped colours", { timeout: 60000 }, async () => {
   const { env } = await makeEnv();
   const rtc = makeFakeRtc();
-  const turn = async () => ({ ok: true, json: async () => ({ iceServers: [{ urls: ["turn:turn.example:3478"], username: "u", credential: "c" }] }) });
   const fast = {
     greeter: { epochMs: 400, tickMs: 80, hotMs: 30, minUptimeMs: 0 },
     config: { maintainMs: 150, isolatedMs: 1500, retryMinMs: 250, retrySpreadMs: 250, anchorMs: 0 },
@@ -124,7 +123,7 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
     const online = createOnline({
       doc, config: {}, session, bus, i18n, panel, gameEl, center,
       storage: { get: (k, d) => (store.has(k) ? store.get(k) : d), set: (k, v) => store.set(k, v) },
-      fetchImpl: workerFetch(env, { fetch: turn }),
+      fetchImpl: workerFetch(env),
       RTC: rtc.FakePC,
       locationRef: { origin: "https://game.test", pathname: "/", hash: "" },
       clipboard: { writeText: async () => {} },

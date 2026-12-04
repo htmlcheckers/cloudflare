@@ -91,7 +91,7 @@ export const fr = {
   onlineFailed: "Connexion impossible. Vérifiez votre connexion et réessayez.",
   onlineGameTaken: "Cette partie n'est plus disponible.",
   onlineNoMatch: "Aucune partie ouverte pour le moment.",
-  onlinePrivacyNotice: "Le jeu en ligne masque votre adresse IP aux autres joueurs : tout le trafic passe par un relais Cloudflare. Les autres joueurs du salon voient le prénom que vous choisissez. Les conversations ne sont pas conservées.",
+  onlinePrivacyNotice: "WebRTC connecte directement les joueurs : votre adresse IP peut être visible par votre adversaire. Les autres joueurs du salon voient le prénom que vous choisissez. Les conversations ne sont pas conservées.",
   onlineChatWarning: "Ne communiquez ni données personnelles ni argent à des personnes rencontrées en ligne.",
   onlineOpponentLeft: "Votre adversaire a quitté la conversation.",
   onlineOpponentDisconnected: "Votre adversaire semble déconnecté…",

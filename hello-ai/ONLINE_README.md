@@ -1,6 +1,6 @@
 # Online multiplayer: what was built, how to apply it, what is still unverified
 
-This implements `MULTIPLAYER_PLAN.md` (revision 3: bootstrap once, gossip mesh, relay-only WebRTC, no WebSockets).
+This implements `MULTIPLAYER_PLAN.md` (revision 3: bootstrap once, gossip mesh, direct ICE WebRTC, no WebSockets).
 The code was written and tested against a rebuilt copy of the engine/session files from the repository contents
 shared in the conversation; the real repository was not available, so **apply it and run `npm test` in your checkout.**
 
@@ -39,8 +39,8 @@ new tests use your `tests/helpers.js` exports `manualScheduler`, `memoryBackend`
 | Chat | `chat/peer-chat-controller.js` | human chat on its own data channel: sanitising, 280 chars, rate limit, link/number screening, mute, block, report payload |
 | Mesh | `net/mesh.js`, `net/gossip.js`, `net/greeter.js`, `net/node.js` | partial mesh (4 links), Plumtree-style eager/lazy gossip, anti-entropy digests, per-link byte budget, routed end-to-end encrypted signaling, rotating greeters, leaf mode while playing, island healing |
 | Crypto | `net/crypto-suite.js`, `net/canon.js` | WebCrypto: ECDSA P-256 identities and certificates, ECDH+HKDF+AES-GCM for routed signaling |
-| WebRTC | `net/peer-link.js`, `net/sdp.js` | relay-only, one full offer/answer, SDP guard (outgoing asserted, incoming stripped), `getStats()` relay check that fails closed |
-| Server | `src/online.js`, `src/bootstrap-store.js` | `/api/session`, `/api/keys`, `/api/turn`, `/api/bootstrap/*`; `Bootstrap` Durable Object (ephemeral, no listings, no chat) |
+| WebRTC | `net/peer-link.js`, `net/sdp.js` | direct ICE with public STUN, one full offer/answer, candidate validation, selected-pair check |
+| Server | `src/online.js`, `src/bootstrap-store.js` | `/api/session`, `/api/keys`, `/api/bootstrap/*`; optional `/api/turn` is not used by the client; `Bootstrap` Durable Object (ephemeral, no listings, no chat) |
 | UI | `online.js`, `ui/lobby-view.js`, `ui/online-controls.js`, `assets/css/online.css` | lobby, private invite links, quick match, resign, draw, rematch (colours swap), disconnect notices; en + fr strings |
 
 ## 4. Test results (68 tests, all passing in the rebuilt tree)
@@ -54,7 +54,7 @@ new tests use your `tests/helpers.js` exports `manualScheduler`, `memoryBackend`
 | `bootstrap-store` | 6 | greeter cap and expiry, claims, id collisions between greeters, population |
 | `online-e2e` | 1 | real WebCrypto + real Worker routes + real timers: four peers, listing, quick match, moves |
 | `online-ui` | 3 | jsdom: lobby view, peer chat, two "browsers" from lobby to rematch through `createOnline` |
-| `peer-link` | 6 | connectors with a fake `RTCPeerConnection`: relay-only config, leak refusal, strip, fail closed |
+| `peer-link` | 6 | connectors with a fake `RTCPeerConnection`: direct ICE config, candidate validation and selected-pair checks |
 | `apply-patch` | 5 | patch script on excerpts of your files: atomic, idempotent, CRLF |
 | `online-structure` | 5 | layering, no WebSocket, import map lists exactly the new modules |
 | `session` | 6 | your existing session tests still pass after the opponent refactor |
@@ -71,9 +71,9 @@ Simulation figures (80 peers, fake crypto, 30 to 100 ms link latency; not a pred
 
 ## 5. Not verified or not done: read before launch
 
-- **Real browsers and real Cloudflare TURN were not available.** WebRTC is tested only with a fake `RTCPeerConnection`. Run the plan's
-  phase 0 spike: relay-only connections, idle bytes per link, limits on concurrent TURN allocations per credential. The cost
-  estimate in the plan depends on that idle traffic, which the simulation does not model.
+- **Real browsers and real STUN/direct ICE networks were not available.** WebRTC is tested only with a fake `RTCPeerConnection`.
+  Direct peer-to-peer ICE can expose your IP address to the other player, and some NATs/firewalls may prevent a connection
+  because there is no TURN fallback. TURN credentials and `/api/turn` are not required by the client.
 - **Turnstile widget missing.** `BootstrapClient` accepts `getTurnstileToken`, and `createOnline` passes it through, but no widget code is included.
 - **Styling was not checked against your `style.css`**; `online.css` only adds what the existing menu look lacks.
   Run the app in a browser, including iOS Safari (background timers, WebRTC permissions).

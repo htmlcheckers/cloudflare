@@ -1,5 +1,5 @@
 import { BootstrapStore } from "./bootstrap-store.js";
-import { assertRelayOnly } from "../public/assets/js/net/sdp.js";
+import { assertIceCandidates } from "../public/assets/js/net/sdp.js";
 import { createCertSigner, fromB64u, peerIdOf, toB64u, CERT_LIFETIME_MS } from "../public/assets/js/net/crypto-suite.js";
 
 /**
@@ -127,7 +127,7 @@ function checkBootstrapBody(op, body) {
     for (const o of add) {
       if (!o || !id(o.id)) return "bad offer id";
       try {
-        assertRelayOnly(o.sdp);
+        assertIceCandidates(o.sdp);
       } catch (error) {
         return error.message;
       }
@@ -135,7 +135,7 @@ function checkBootstrapBody(op, body) {
   } else if (op === "answer") {
     if (!token(body.id) || !token(body.claimToken)) return "bad claim";
     try {
-      assertRelayOnly(body.answer);
+      assertIceCandidates(body.answer);
     } catch (error) {
       return error.message;
     }
