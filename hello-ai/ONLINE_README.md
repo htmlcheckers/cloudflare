@@ -1,0 +1,99 @@
+# Online multiplayer: what was built, how to apply it, what is still unverified
+
+This implements `MULTIPLAYER_PLAN.md` (revision 3: bootstrap once, gossip mesh, relay-only WebRTC, no WebSockets).
+The code was written and tested against a rebuilt copy of the engine/session files from the repository contents
+shared in the conversation; the real repository was not available, so **apply it and run `npm test` in your checkout.**
+
+## 1. Apply
+
+```bash
+# from the zip root, copy the new files over your repo (nothing existing is overwritten except game-session.js, see below)
+cp -r public src scripts tests wrangler.online.snippet.jsonc ONLINE_README.md /path/to/hello-ai/
+cd /path/to/hello-ai
+node scripts/apply-online-patch.mjs . --check   # dry run: verifies every anchor first
+node scripts/apply-online-patch.mjs .           # edits app.js, config.js, menu.js, game-presenter.js, chat-controller.js,
+                                                # locales/en+fr.js, index.html (import map + css), src/index.js
+```
+
+`game-session.js` is included in full and as `scripts/game-session.patch` (`patch -p1 < scripts/game-session.patch`).
+Use the patch if your copy differs from the one in the conversation. The patch script touches only the lines listed in it,
+refuses to write anything if one anchor is missing or ambiguous, and is safe to run twice.
+
+Do not overwrite your own `tests/helpers.js` and `tests/session.test.js` (they were only rebuilt for testing here; the
+new tests use your `tests/helpers.js` exports `manualScheduler`, `memoryBackend`, `stateFrom`). The new test helpers live in `tests/helpers/`.
+
+## 2. Configure Cloudflare
+
+1. `node scripts/gen-keys.mjs` prints the certificate signing key, a session secret and the public key.
+2. Merge `wrangler.online.snippet.jsonc` into `wrangler.jsonc`: the `BOOTSTRAP` Durable Object binding plus its migration, and the vars.
+3. Create a **TURN key** (Cloudflare Realtime) and store `TURN_KEY_ID` and `TURN_KEY_API_TOKEN` as secrets.
+4. `TURNSTILE_SECRET`: when set, `/api/session` requires a Turnstile token. **The client widget is not included** (see section 5);
+   until you add it, leave the secret unset (development only) or the session call will be refused.
+5. `npx wrangler deploy`. Online play is on by default; set `window.APP_ONLINE = false` in `index.html` to hide it.
+
+## 3. What exists
+
+| Area | Files | Notes |
+|---|---|---|
+| Game | `app/opponent.js`, `app/remote-opponent.js`, `app/game-session.js` | `ComputerOpponent` extracted; `RemoteOpponent` speaks hello/move/resign/draw/rematch/ping; every move is validated by the engine; position check at the end of each turn; `finish()` adds resign/draw/abandon/desync endings |
+| Chat | `chat/peer-chat-controller.js` | human chat on its own data channel: sanitising, 280 chars, rate limit, link/number screening, mute, block, report payload |
+| Mesh | `net/mesh.js`, `net/gossip.js`, `net/greeter.js`, `net/node.js` | partial mesh (4 links), Plumtree-style eager/lazy gossip, anti-entropy digests, per-link byte budget, routed end-to-end encrypted signaling, rotating greeters, leaf mode while playing, island healing |
+| Crypto | `net/crypto-suite.js`, `net/canon.js` | WebCrypto: ECDSA P-256 identities and certificates, ECDH+HKDF+AES-GCM for routed signaling |
+| WebRTC | `net/peer-link.js`, `net/sdp.js` | relay-only, one full offer/answer, SDP guard (outgoing asserted, incoming stripped), `getStats()` relay check that fails closed |
+| Server | `src/online.js`, `src/bootstrap-store.js` | `/api/session`, `/api/keys`, `/api/turn`, `/api/bootstrap/*`; `Bootstrap` Durable Object (ephemeral, no listings, no chat) |
+| UI | `online.js`, `ui/lobby-view.js`, `ui/online-controls.js`, `assets/css/online.css` | lobby, private invite links, quick match, resign, draw, rematch (colours swap), disconnect notices; en + fr strings |
+
+## 4. Test results (68 tests, all passing in the rebuilt tree)
+
+| File | Tests | What it proves |
+|---|---|---|
+| `online-game` | 12 | two real `GameSession`s over a channel play full British and International games in sync; cheating, desync, garbage, resign, draw, rematch, timeouts |
+| `net-primitives` | 7 | SDP guard, message validation, sanitising, real certificates/signatures/encryption, expiry |
+| `mesh-sim` | 10 | deterministic simulation with the real mesh, greeter, node and store code (fake crypto, virtual clock) |
+| `worker-online` | 7 | Worker routes with real keys: certificates, tokens, Turnstile, TURN, SDP rejection, origins, rate limits |
+| `bootstrap-store` | 6 | greeter cap and expiry, claims, id collisions between greeters, population |
+| `online-e2e` | 1 | real WebCrypto + real Worker routes + real timers: four peers, listing, quick match, moves |
+| `online-ui` | 3 | jsdom: lobby view, peer chat, two "browsers" from lobby to rematch through `createOnline` |
+| `peer-link` | 6 | connectors with a fake `RTCPeerConnection`: relay-only config, leak refusal, strip, fail closed |
+| `apply-patch` | 5 | patch script on excerpts of your files: atomic, idempotent, CRLF |
+| `online-structure` | 5 | layering, no WebSocket, import map lists exactly the new modules |
+| `session` | 6 | your existing session tests still pass after the opponent refactor |
+
+Simulation figures (80 peers, fake crypto, 30 to 100 ms link latency; not a prediction for real networks):
+
+- Listing propagation: 95% of peers in about 0.3 s, everyone in about 0.4 s.
+- Outbound gossip per peer: about 100 B/s average, 220 to 320 B/s maximum (budget: 1,000 B/s per link). This excludes the
+  transport's own keepalives, which are **not** modelled.
+- Server requests: about 4 req/s for 80 peers in the test, dominated by re-anchoring every 90 s (the default is every 10 min)
+  and greeter heartbeats; the load per peer does not grow with the number of peers.
+- Rotation: 49 of 50 peers took a turn as greeter over 30 simulated minutes; never more than 3 active greeters.
+- A 25% sudden loss of peers is repaired to at least 2 links per peer and one connected component.
+
+## 5. Not verified or not done: read before launch
+
+- **Real browsers and real Cloudflare TURN were not available.** WebRTC is tested only with a fake `RTCPeerConnection`. Run the plan's
+  phase 0 spike: relay-only connections, idle bytes per link, limits on concurrent TURN allocations per credential. The cost
+  estimate in the plan depends on that idle traffic, which the simulation does not model.
+- **Turnstile widget missing.** `BootstrapClient` accepts `getTurnstileToken`, and `createOnline` passes it through, but no widget code is included.
+- **Styling was not checked against your `style.css`**; `online.css` only adds what the existing menu look lacks.
+  Run the app in a browser, including iOS Safari (background timers, WebRTC permissions).
+- Your existing `ui.smoke.test.js`, `bot.test.js` and e2e specs were not available. Run the whole `npm test` after applying.
+- **No resume after a page reload and no ICE restart.** A dropped game link shows a notice, and after 60 s the player can claim the win.
+- No report button (the controller's `reportPayload()` exists; the destination and retention are a product decision). Mute and block exist.
+- No certificate revocation list; certificates last at most 24 h. The greeter lottery could be ground by an attacker, but the server caps greeters at 3
+  and joiners take offers from two different greeters.
+- The Durable Object keeps state in memory only: after an eviction, greeters re-register on their next heartbeat.
+- Single shard (`SHARD`, default `main-0`); sharding by region or capacity is not implemented.
+
+## 6. Deviations from the plan
+
+| Plan | Implementation | Why |
+|---|---|---|
+| Listing and refresh records | one signed **presence** record per owner (all of their open games), higher `seq` wins, empty list is a tombstone | simpler, one record type, same traffic order |
+| Certificate inside each record | certificate sent once per link before the first record from that owner | keeps records small |
+| Signed routed envelopes | AES-GCM with an ECDH-derived key (authenticated encryption), AAD binds sender and recipient | authenticity and secrecy in one step |
+| `state` message and `sync-request` | position notation travels inside `move` at the end of a turn; a mismatch aborts the game | the engine is deterministic, a mismatch means a bug or cheating |
+| Server contacted once | plus a **periodic re-anchor** (default every 10 min, `anchorMs`) and re-join when a peer has fewer than 2 links for 20 s | needed to heal islands of peers that the simulation produced |
+| Greeters drop joiner links | the **joiner** drops its entry link once it has 2 other links | greeters cut joiners off too early otherwise |
+| Private games by code | invite link containing the host's certificate, game id and a 128-bit secret; the host publishes an empty presence so routes exist | a short code would be guessable from gossip |
+| Peer ping on mesh links | none; link loss is detected by channel close | the transport already runs consent checks |

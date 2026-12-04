@@ -1,0 +1,222 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { GameSession } from "../public/assets/js/app/game-session.js";
+import { RemoteOpponent } from "../public/assets/js/app/remote-opponent.js";
+import { EventBus } from "../public/assets/js/services/event-bus.js";
+import { channelPair, settle } from "./helpers/channels.js";
+import { manualScheduler } from "./helpers.js";
+
+function makePair(ruleset = "british", options = {}) {
+  const [ca, cb] = channelPair(options.channel);
+  const side = (channel, color, name) => {
+    const bus = new EventBus();
+    const scheduler = manualScheduler();
+    const session = new GameSession({ bus, scheduler });
+    const events = [];
+    const over = [];
+    bus.on("game:over", (e) => over.push(e));
+    const remote = new RemoteOpponent({ channel, name, onEvent: (e) => events.push(e), ...options.remote });
+    session.configure({ ruleset, humanColor: color, opponent: remote });
+    return { bus, scheduler, session, remote, events, over };
+  };
+  const white = side(ca, "white", "Ann");
+  const black = side(cb, "black", "Bob");
+  return { white, black, channels: [ca, cb] };
+}
+
+const randomMove = (session) => {
+  const all = [...session.getLegalMoves()].flatMap(([from, list]) => list.map((m) => ({ from, to: m.to })));
+  return all[Math.floor(Math.random() * all.length)];
+};
+
+for (const ruleset of ["british", "international"]) {
+  test(`two sessions play random full ${ruleset} games and stay in sync`, async () => {
+    for (let game = 0; game < 4; game++) {
+      const { white, black } = makePair(ruleset);
+      white.session.start();
+      await settle();
+      black.session.start();
+      await settle();
+      let plies = 0;
+      while (white.session.status === "playing" && black.session.status === "playing" && plies++ < 500) {
+        const mover = white.session.isHumanTurn() ? white : black;
+        assert.ok(mover.session.isHumanTurn());
+        const pick = randomMove(mover.session);
+        assert.equal(mover.session.tryMove(pick.from, pick.to).valid, true);
+        await settle();
+        assert.equal(white.session.state.toNotation(), black.session.state.toNotation());
+        assert.equal(white.session.state.revision, black.session.state.revision);
+      }
+      assert.equal(white.events.filter((e) => e.type === "problem").length, 0);
+      assert.equal(black.events.filter((e) => e.type === "problem").length, 0);
+      if (white.over.length) {
+        assert.equal(white.over.length, 1);
+        assert.equal(black.over.length, 1);
+        assert.equal(white.over[0].winnerColor, black.over[0].winnerColor);
+        assert.notEqual(white.over[0].winner, black.over[0].winner);
+      }
+      assert.equal(white.remote.peerName, "Bob");
+      assert.equal(black.remote.peerName, "Ann");
+    }
+  });
+}
+
+test("messages that arrive before the local game starts are queued", async () => {
+  const { white, black } = makePair();
+  white.session.start();
+  const pick = randomMove(white.session);
+  white.session.tryMove(pick.from, pick.to);
+  await settle();
+  black.session.start(); // late start: the queued hello and move are applied now
+  assert.equal(black.session.state.toNotation(), white.session.state.toNotation());
+  assert.equal(black.session.isHumanTurn(), true);
+});
+
+test("an illegal move from the opponent aborts the game", async () => {
+  const { white, black, channels } = makePair();
+  white.session.start(); black.session.start();
+  await settle();
+  channels[0].send({ t: "move", from: 0, to: 63, rev: 0 }); // cheating white
+  await settle();
+  assert.deepEqual(black.events.find((e) => e.type === "problem"), { type: "problem", reason: "illegal-move" });
+  assert.equal(black.over[0].winner, null);
+  assert.equal(black.over[0].reason, "illegal-move");
+});
+
+test("stale revisions and notation mismatches are desyncs", async () => {
+  let { white, black, channels } = makePair();
+  white.session.start(); black.session.start();
+  await settle();
+  const [from, list] = [...white.session.getLegalMoves()][0];
+  channels[0].send({ t: "move", from, to: list[0].to, rev: 7 });
+  await settle();
+  assert.equal(black.over[0].reason, "desync");
+
+  ({ white, black, channels } = makePair());
+  white.session.start(); black.session.start();
+  await settle();
+  const [f2, l2] = [...white.session.getLegalMoves()][0];
+  channels[0].send({ t: "move", from: f2, to: l2[0].to, rev: 0, n: "b wrong" });
+  await settle();
+  assert.equal(black.over[0].reason, "desync");
+});
+
+test("garbage on the wire aborts instead of crashing", async () => {
+  const { white, black, channels } = makePair();
+  white.session.start(); black.session.start();
+  await settle();
+  channels[0].onmessage; // (sender side unused)
+  channels[1].onmessage({ t: "move", from: "a" });
+  assert.equal(black.over[0].reason, "bad-message");
+});
+
+test("hello mismatches (same colour or other ruleset) are rejected", async () => {
+  const [ca, cb] = channelPair();
+  const mk = (channel, color, ruleset) => {
+    const bus = new EventBus();
+    const session = new GameSession({ bus, scheduler: manualScheduler() });
+    const events = [];
+    session.configure({ ruleset, humanColor: color, opponent: new RemoteOpponent({ channel, onEvent: (e) => events.push(e) }) });
+    return { session, events };
+  };
+  const a = mk(ca, "white", "british");
+  const b = mk(cb, "white", "british"); // both white
+  a.session.start(); b.session.start();
+  await settle();
+  assert.ok(a.events.some((e) => e.reason === "config-mismatch"));
+  assert.ok(b.events.some((e) => e.reason === "config-mismatch"));
+});
+
+test("resign and draw outcomes", async () => {
+  let { white, black } = makePair();
+  white.session.start(); black.session.start();
+  await settle();
+  white.remote.resign();
+  await settle();
+  assert.deepEqual([white.over[0].winner, white.over[0].reason], ["computer", "resign"]);
+  assert.deepEqual([black.over[0].winner, black.over[0].reason], ["player", "resign"]);
+
+  ({ white, black } = makePair());
+  white.session.start(); black.session.start();
+  await settle();
+  white.remote.offerDraw();
+  await settle();
+  assert.ok(black.events.some((e) => e.type === "draw-offer"));
+  black.remote.answerDraw(true);
+  await settle();
+  assert.deepEqual([white.over[0].winner, white.over[0].reason], [null, "draw"]);
+  assert.deepEqual([black.over[0].winner, black.over[0].reason], [null, "draw"]);
+
+  ({ white, black } = makePair());
+  white.session.start(); black.session.start();
+  await settle();
+  white.remote.offerDraw();
+  await settle();
+  black.remote.answerDraw(false);
+  await settle();
+  assert.ok(white.events.some((e) => e.type === "draw-declined"));
+  assert.equal(white.session.status, "playing");
+
+  ({ white, black } = makePair()); // simultaneous offers count as agreement
+  white.session.start(); black.session.start();
+  await settle();
+  white.remote.offerDraw(); black.remote.offerDraw();
+  await settle();
+  assert.equal(white.over[0].reason, "draw");
+});
+
+test("rematch needs both sides", async () => {
+  const { white, black } = makePair();
+  white.session.start(); black.session.start();
+  await settle();
+  white.remote.offerRematch();
+  await settle();
+  assert.ok(black.events.some((e) => e.type === "rematch-offer"));
+  assert.ok(!white.events.some((e) => e.type === "rematch-agreed"));
+  black.remote.answerRematch(true);
+  await settle();
+  assert.ok(white.events.some((e) => e.type === "rematch-agreed"));
+  assert.ok(black.events.some((e) => e.type === "rematch-agreed"));
+});
+
+test("disconnect: grace period, then the win can be claimed", async () => {
+  const { white, black, channels } = makePair("british", { remote: { graceMs: 5000 } });
+  white.session.start(); black.session.start();
+  await settle();
+  channels[1].close();
+  await settle();
+  assert.ok(white.events.some((e) => e.type === "disconnected"));
+  assert.equal(white.remote.claimAbandon.call(white.remote) , true, "claim only possible once lost");
+  assert.equal(white.over[0].reason, "abandon");
+  assert.equal(white.over[0].winner, "player");
+});
+
+test("silence is detected with ping timeouts and can recover", async () => {
+  let t = 0;
+  const { white, black } = makePair("british", { remote: { now: () => t, pingMs: 1000, deadMs: 2500, graceMs: 4000 } });
+  white.session.start(); black.session.start();
+  await settle();
+  // first ping fires, peer answers (ping loop keeps the link alive)
+  t = 1000; white.scheduler.runNext(); await settle();
+  assert.equal(white.remote.lost, null);
+  // peer goes quiet: advance the clock beyond deadMs without answers
+  t = 10000;
+  white.scheduler.runNext(); // next ping tick sees silence
+  assert.equal(white.remote.lost, "timeout");
+  assert.ok(white.events.some((e) => e.type === "disconnected" && e.kind === "timeout"));
+  white.scheduler.runNext();
+  assert.ok(white.events.some((e) => e.type === "abandon-available"));
+});
+
+test("ComputerOpponent games are unchanged and finish() works for them", async () => {
+  const bus = new EventBus();
+  const scheduler = manualScheduler();
+  const session = new GameSession({ bus, scheduler });
+  session.configure({ ruleset: "british", humanColor: "white" });
+  assert.equal(session.opponentKind, "computer");
+  session.start();
+  assert.equal(session.finish("player", "resign"), true);
+  assert.equal(session.finish("player", "resign"), false, "only once");
+  assert.equal(session.status, "over");
+  assert.equal(scheduler.pending, 0);
+});

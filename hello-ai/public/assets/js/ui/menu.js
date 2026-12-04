@@ -6,7 +6,7 @@ import { PERSONAS } from "../chat/bot/personas.js";
  * Element ids and classes are the ones the existing stylesheet expects.
  */
 export class Menu {
-  constructor({ gameEl, session, i18n, sound, scores, presenter, getPersona = () => null, setNextPersona = () => {}, getPersonaChoice = () => "random", setPersonaChoice = () => {}, onRestart, doc = globalThis.document }) {
+  constructor({ gameEl, session, i18n, sound, scores, presenter, getPersona = () => null, setNextPersona = () => {}, getPersonaChoice = () => "random", setPersonaChoice = () => {}, onRestart, onOnline, doc = globalThis.document }) {
     this.gameEl = gameEl;
     this.session = session;
     this.i18n = i18n;
@@ -18,6 +18,7 @@ export class Menu {
     this.setPersonaChoice = setPersonaChoice;
     this.presenter = presenter;
     this.onRestart = onRestart;
+    this.onOnline = onOnline;
     this.doc = doc;
     this.isOpen = true;
 
@@ -88,7 +89,7 @@ export class Menu {
         el("div", { class: "menu-title" }, this.#t("playMode")),
         el("button", { class: "menu-item menu-action", id: "vs-computer", type: "button", onclick: this.#click(() => this.setupComputerGame()) }, this.#t("vsComputer")),
         el("button", { class: "menu-item menu-action", id: "vs-local", type: "button", disabled: true }, this.#t("vsLocal")),
-        el("button", { class: "menu-item menu-action", id: "vs-online", type: "button", disabled: true }, this.#t("vsOnline")),
+        el("button", { class: "menu-item menu-action", id: "vs-online", type: "button", disabled: !this.onOnline, onclick: this.#click(() => this.onOnline && this.onOnline()) }, this.#t("vsOnline")),
         el("div", { class: "menu-divider" }),
         el(
           "div",
@@ -245,6 +246,7 @@ export class Menu {
   }
 
   #rematch() {
+    if (this.session.opponentKind === "remote") return; // online rematches are agreed with the opponent
     this.setNextPersona(this.getPersona());
     this.gameEl.querySelector("#game-over")?.remove();
     this.doc.querySelectorAll(".menu-hidden").forEach((button) => button.remove());

@@ -1,0 +1,101 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { canon } from "../public/assets/js/net/canon.js";
+import { TokenBucket, SeenCache } from "../public/assets/js/net/limits.js";
+import { assertRelayOnly, inspectSdp, stripNonRelay } from "../public/assets/js/net/sdp.js";
+import {
+  isSuspiciousText, parseChatMessage, parseGameMessage, sanitizeChat, sanitizeName
+} from "../public/assets/js/net/protocol.js";
+import { makeAuthority } from "./helpers/certs.js";
+
+const RELAY = "a=candidate:1 1 udp 41885439 198.51.100.7 50000 typ relay raddr 0.0.0.0 rport 0 generation 0";
+const HOST = "a=candidate:2 1 udp 2122260223 192.168.1.20 54321 typ host generation 0";
+const SRFLX = "a=candidate:3 1 udp 1686052607 203.0.113.9 54321 typ srflx raddr 192.168.1.20 rport 54321";
+const LEAKY_RELAY = "a=candidate:4 1 udp 41885439 198.51.100.7 50000 typ relay raddr 192.168.1.20 rport 54321";
+const sdp = (...cands) => ["v=0", "m=application 9 UDP/DTLS/SCTP webrtc-datachannel", ...cands, "a=end-of-candidates", ""].join("\r\n");
+
+test("canon is order independent and ignores sig", () => {
+  assert.equal(canon({ b: 1, a: [2, { d: 1, c: 2 }], sig: "x" }), canon({ a: [2, { c: 2, d: 1 }], b: 1 }));
+});
+
+test("token bucket and seen cache", () => {
+  let t = 0;
+  const bucket = new TokenBucket({ rate: 10, burst: 20, now: () => t });
+  assert.equal(bucket.take(20), true);
+  assert.equal(bucket.take(1), false);
+  assert.equal(bucket.waitMs(5), 500);
+  t += 500;
+  assert.equal(bucket.take(5), true);
+  const seen = new SeenCache({ ttlMs: 1000, max: 2, now: () => t });
+  assert.equal(seen.seen("a"), false);
+  assert.equal(seen.seen("a"), true);
+  seen.seen("b"); seen.seen("c");
+  assert.equal(seen.seen("a"), false, "evicted by max size");
+  t += 2000;
+  assert.equal(seen.seen("c"), false, "expired");
+});
+
+test("SDP guard: only clean relay candidates pass", () => {
+  assert.equal(inspectSdp(sdp(RELAY)).ok, true);
+  assert.equal(inspectSdp(sdp(RELAY, HOST)).ok, false);
+  assert.equal(inspectSdp(sdp(SRFLX)).ok, false);
+  assert.equal(inspectSdp(sdp(LEAKY_RELAY)).ok, false, "related address leaks a local IP");
+  assert.equal(inspectSdp(sdp("a=candidate:junk")).ok, false);
+  assert.throws(() => assertRelayOnly(sdp(HOST)), /non-relay/);
+  const stripped = stripNonRelay(sdp(HOST, RELAY, SRFLX, LEAKY_RELAY));
+  assert.ok(stripped.includes("198.51.100.7") && !stripped.includes("192.168.1.20") && !stripped.includes("203.0.113.9"));
+  assert.equal(inspectSdp(stripped).ok, true);
+  assert.equal(inspectSdp("x".repeat(20000)).ok, false);
+});
+
+test("game messages are validated", () => {
+  assert.deepEqual(parseGameMessage({ t: "move", from: 4, to: 9, rev: 0 }), { t: "move", from: 4, to: 9, rev: 0, n: undefined });
+  for (const bad of [
+    null, {}, { t: "move", from: -1, to: 2, rev: 0 }, { t: "move", from: 1.5, to: 2, rev: 0 },
+    { t: "move", from: 1, to: 2, rev: 0, n: 5 }, { t: "draw", action: "nope" }, { t: "hello", v: 2 },
+    { t: "hello", v: 1, ruleset: "chess", color: "white" }, { t: "ping", n: "x" }, { t: "unknown" }
+  ]) assert.equal(parseGameMessage(bad), null, JSON.stringify(bad));
+  assert.equal(parseGameMessage({ t: "hello", v: 1, name: "<b>x", ruleset: "british", color: "white" }).name, "Player");
+});
+
+test("chat and names are sanitised", () => {
+  assert.equal(sanitizeName("  Marie\u0000  "), "Marie");
+  assert.equal(sanitizeName("<script>"), "Player");
+  assert.equal(sanitizeChat("  hi\u202e   there \u0007"), "hi there");
+  assert.equal(sanitizeChat("x".repeat(500)).length, 280);
+  assert.equal(parseChatMessage({ t: "msg", text: "   " }), null);
+  assert.equal(parseChatMessage({ t: "msg", text: "ok", id: "z".repeat(50) }).id.length, 16);
+  assert.equal(isSuspiciousText("visit https://evil.example"), true);
+  assert.equal(isSuspiciousText("call 06 12 34 56 78 now"), true);
+  assert.equal(isSuspiciousText("nice move, see you at 8"), false);
+});
+
+test("crypto suite: certificates, signatures, end-to-end encryption", async () => {
+  const { suite, issue } = await makeAuthority();
+  const a = await issue(await suite.generateIdentity());
+  const b = await issue(await suite.generateIdentity());
+  const payload = await suite.verifyCert(a.cert);
+  assert.equal(payload.id, a.id);
+  assert.equal(payload.shard, "eu-0");
+  assert.equal(await suite.verifyCert(a.cert.slice(0, -2) + "AA"), null, "tampered cert");
+
+  const sig = await suite.sign(a, "hello");
+  assert.equal(await suite.verify(a.sp, "hello", sig), true);
+  assert.equal(await suite.verify(a.sp, "hellO", sig), false);
+  assert.equal(await suite.verify(b.sp, "hello", sig), false);
+
+  const k1 = await suite.sharedKey(a, b.ap);
+  const k2 = await suite.sharedKey(b, a.ap);
+  const box = await suite.encrypt(k1, "secret sdp", "a>b");
+  assert.equal(await suite.decrypt(k2, box, "a>b"), "secret sdp");
+  await assert.rejects(suite.decrypt(k2, box, "a>c"), "aad mismatch");
+});
+
+test("expired certificates are rejected", async () => {
+  let t = 1_000_000;
+  const { suite, issue } = await makeAuthority({ now: () => t });
+  const a = await issue(await suite.generateIdentity(), 1000);
+  assert.ok(await suite.verifyCert(a.cert));
+  t += 2000;
+  assert.equal(await suite.verifyCert(a.cert), null);
+});

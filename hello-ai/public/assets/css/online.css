@@ -1,0 +1,20 @@
+/* Online lobby and in-game controls. Reuses the existing menu look; only adds what it lacks. */
+.menu-lobby { max-height: 92vh; overflow-y: auto; text-align: left; }
+.menu-lobby .lobby-status { font-size: 0.9em; opacity: 0.85; margin: 0.25em 0 0.5em; }
+.menu-lobby .lobby-status[data-state="failed"] { color: #b3261e; opacity: 1; }
+.menu-lobby .lobby-error { min-height: 1.2em; color: #b3261e; font-size: 0.9em; }
+.menu-lobby input[type="text"], .menu-lobby select { max-width: 100%; box-sizing: border-box; }
+.lobby-list { list-style: none; margin: 0.25em 0 0.75em; padding: 0; max-height: 28vh; overflow-y: auto; }
+.lobby-game, .lobby-empty { display: flex; align-items: center; justify-content: space-between; gap: 0.5em; padding: 0.4em 0; border-bottom: 1px solid rgba(128, 128, 128, 0.3); }
+.lobby-empty { opacity: 0.75; font-style: italic; }
+.lobby-join { min-height: 2.2em; padding: 0 1em; }
+.lobby-waiting { margin: 0.5em 0; padding: 0.5em; border: 1px dashed rgba(128, 128, 128, 0.6); }
+.lobby-invite-url { width: 100%; box-sizing: border-box; margin: 0.4em 0; }
+.lobby-privacy { font-size: 0.75em; opacity: 0.75; margin: 0.75em 0; }
+.online-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.5em; margin: 0.5em 0; }
+.online-notice { min-height: 1.2em; font-size: 0.9em; }
+.online-actions { display: flex; gap: 0.5em; }
+.online-button { min-height: 2.4em; padding: 0 1em; }
+.chat-message-system { font-size: 0.8em; opacity: 0.8; font-style: italic; text-align: center; }
+.chat-control { margin-left: 0.4em; font-size: 0.75em; }
+@media (prefers-reduced-motion: no-preference) { .menu-lobby { transition: opacity 0.15s; } }
