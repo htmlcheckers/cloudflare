@@ -176,6 +176,8 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
     const over = [];
     B.bus.on("game:over", (e) => over.push(e));
     A.center.querySelector("#online-resign").click();
+    assert.equal(A.session.status, "playing", "one click only asks for confirmation");
+    A.center.querySelector("#online-resign-yes").click();
     await until(() => over.length === 1, 3000, "B told about the resignation");
     assert.deepEqual([over[0].winner, over[0].reason], ["player", "resign"]);
     assert.equal(B.center.querySelector("#online-resign"), null, "game buttons removed after the game");

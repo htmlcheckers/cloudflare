@@ -5,15 +5,20 @@ import { el } from "./dom.js";
  * open games) and reports what the player chose through `actions`.
  *
  * actions: { onHost({ruleset, color, visibility}), onQuickMatch(ruleset), onJoin(listing),
- *            onJoinInvite(text), onCancelHost(), onName(name), onBack() }
+ *            onJoinInvite(text), onCancelHost(), onName(name), onBack(), onCopy(url), onShare(url) }
+ *
+ * Messages: `setError` (red, role="alert") and `setNotice` (neutral, role="status") are
+ * mutually exclusive: showing one clears the other.
  */
 export class LobbyView {
-  constructor({ gameEl, i18n, actions, name = "" }) {
+  constructor({ gameEl, i18n, actions, name = "", canShare = false }) {
     this.gameEl = gameEl;
     this.i18n = i18n;
     this.actions = actions;
     this.name = name;
+    this.canShare = canShare;
     this.root = null;
+    this.inviteField = null;
     this.listings = [];
     this.myId = null;
     this.busy = false;
@@ -40,6 +45,7 @@ export class LobbyView {
     this.inviteInput = input("lobby-invite", "", t("onlineInviteLabel"));
     this.statusEl = el("div", { class: "lobby-status", role: "status", "aria-live": "polite" });
     this.errorEl = el("div", { class: "lobby-error", role: "alert" });
+    this.noticeEl = el("div", { class: "lobby-notice", role: "status", "aria-live": "polite" });
     this.listEl = el("ul", { class: "lobby-list", id: "lobby-list", "aria-label": t("onlineOpenGames") });
     this.waitingEl = el("div", { class: "lobby-waiting", hidden: true });
     this.hostButton = el("button", { class: "menu-item menu-action", id: "lobby-host", type: "button", onclick: () => this.#host() }, t("onlineHost"));
@@ -54,6 +60,7 @@ export class LobbyView {
       el("div", { class: "menu-title", id: "lobby-title" }, t("onlineLobby")),
       this.statusEl,
       this.errorEl,
+      this.noticeEl,
       row(t("onlineName"), this.nameInput, "lobby-name"),
       row(t("ruleset"), this.ruleset, "lobby-ruleset"),
       row(t("playerColor"), this.color, "lobby-color"),
@@ -75,6 +82,7 @@ export class LobbyView {
   hide() {
     if (this.root) this.root.remove();
     this.root = null;
+    this.inviteField = null;
   }
 
   get visible() {
@@ -99,8 +107,27 @@ export class LobbyView {
     this.statusEl.dataset.state = state;
   }
 
+  /** Red message for failures. Showing one clears the neutral notice. */
   setError(key) {
-    if (this.root) this.errorEl.textContent = key ? this.#t(key) : "";
+    if (!this.root) return;
+    this.errorEl.textContent = key ? this.#t(key) : "";
+    if (key) this.noticeEl.textContent = "";
+  }
+
+  /** Neutral message for success and hints ("Link copied"). Showing one clears the error. */
+  setNotice(key) {
+    if (!this.root) return;
+    this.noticeEl.textContent = key ? this.#t(key) : "";
+    if (key) this.errorEl.textContent = "";
+  }
+
+  /** Select the invite link so the player can copy it by hand. Returns false if there is no field. */
+  selectInviteField() {
+    const field = this.inviteField;
+    if (!field || !field.isConnected) return false;
+    field.focus();
+    field.select();
+    return true;
   }
 
   setBusy(busy) {
@@ -132,19 +159,26 @@ export class LobbyView {
     this.listEl.replaceChildren(...(rows.length ? rows : [el("li", { class: "lobby-empty" }, this.#t("onlineNoGames"))]));
   }
 
-  /** Waiting for someone to join the game we host. `invite` is the link for private games. */
+  /** Waiting for someone to join the game we host. `inviteUrl` is the link for private games. */
   setWaiting(waiting, inviteUrl = null) {
     if (!this.root) return;
     this.waitingEl.hidden = !waiting;
     this.waitingEl.replaceChildren();
+    this.inviteField = null;
     if (!waiting) return;
     this.waitingEl.append(el("div", {}, this.#t("onlineWaiting")));
     if (inviteUrl) {
       const field = el("input", { class: "lobby-invite-url", type: "text", readonly: true, value: inviteUrl, "aria-label": this.#t("onlineCopyLink") });
+      this.inviteField = field;
       this.waitingEl.append(
         field,
-        el("button", { class: "submenu", type: "button", onclick: () => this.actions.onCopy(inviteUrl) }, this.#t("onlineCopyLink"))
+        el("button", { class: "submenu", id: "lobby-copy", type: "button", onclick: () => this.actions.onCopy(inviteUrl) }, this.#t("onlineCopyLink"))
       );
+      if (this.canShare) {
+        this.waitingEl.append(
+          el("button", { class: "submenu", id: "lobby-share", type: "button", onclick: () => this.actions.onShare(inviteUrl) }, this.#t("onlineShare"))
+        );
+      }
     }
     this.waitingEl.append(el("button", { class: "submenu", id: "lobby-cancel", type: "button", onclick: () => this.actions.onCancelHost() }, this.#t("onlineCancel")));
   }

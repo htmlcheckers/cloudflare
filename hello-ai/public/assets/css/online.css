@@ -18,3 +18,12 @@
 .chat-message-system { font-size: 0.8em; opacity: 0.8; font-style: italic; text-align: center; }
 .chat-control { margin-left: 0.4em; font-size: 0.75em; }
 @media (prefers-reduced-motion: no-preference) { .menu-lobby { transition: opacity 0.15s; } }
+
+/* phase1:U1 */
+.menu-lobby .lobby-notice { min-height: 1.2em; color: #eaffea; font-size: 0.9em; }
+.menu-lobby #lobby-share { margin-left: 0.5em; }
+
+/* phase1:U2 */
+.game-over-card .game-over-notice { margin: -12px 0 16px; min-height: 1.2em; font-size: 15px; }
+.game-over-card .game-over-notice:empty { margin: 0; min-height: 0; }
+.game-over-button:disabled { opacity: 0.6; cursor: wait; transform: none; }

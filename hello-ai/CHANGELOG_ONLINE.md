@@ -1,0 +1,29 @@
+# Online play changelog
+
+One entry per change set (see MULTIPLAYER_IMPROVEMENT_PLAN.md, rule 9).
+Format: **what changed / how to verify / how to roll back**.
+
+## X0 – baseline
+- Added this changelog and `docs/online-manual-test.md`.
+- Verify: both files exist; the checklist has an expected result per line.
+- Roll back: delete both files.
+
+## U1
+- Copy feedback now uses a neutral `.lobby-notice` (role=status) instead of the red error line. Clipboard missing or refused: the invite field is selected and a "press Ctrl+C" hint shows. A Share button appears only where `navigator.share` exists.
+- Files: ui/lobby-view.js, online.js, online.css, locales. Tests: tests/phase1-u1.test.js.
+- Verify: manual checklist case (i). Roll back: revert the commit.
+
+## U2
+- The game-over dialog now shows rematch feedback ("Waiting for your opponent…", "Your opponent proposes a rematch." with an Accept button, "Rematch declined.") and disables the button while waiting. The overlay used to hide the notice in `#online-controls`.
+- Files: ui/game-presenter.js, online.js, app.js, online.css. Tests: tests/phase1-u2.test.js (presenter level; the two-browser flow is covered by manual case f4).
+- Verify: manual checklist case (f4). Roll back: revert the commit.
+
+## U3
+- Resign now needs a confirmation: first click shows "Resign the game? [Yes] [No]" (reverts after 5 s); only Yes calls `remote.resign()`.
+- Files: ui/online-controls.js (full replacement), locales, tests/online-ui.test.js (two-browser test clicks the confirmation). Tests: tests/phase1-u3.test.js.
+- Verify: manual checklist case (f1/f2). Roll back: revert the commit.
+
+## U4
+- Opening an invite URL (`#join=...`) in a fresh tab opens the online lobby by itself, shows "Joining your friend's game…" and joins. A failed join shows "That game is no longer available." and stays in the lobby.
+- Files: app.js, online.js, locales. Tests: tests/phase1-u4.test.js (createOnline level; the app.js startup hook is covered by manual case d).
+- Verify: manual checklist case (d). Roll back: revert; the manual path still works.

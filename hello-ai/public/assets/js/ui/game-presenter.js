@@ -17,6 +17,9 @@ export class GamePresenter {
     this.onExit = onExit;
     this.onRematch = onRematch;
     this.timers = new Set();
+    this.overState = { notice: "", disabled: false, label: "" };
+    this.overNoticeEl = null;
+    this.overRematchButton = null;
 
     bus.on("game:configured", (e) => this.#onConfigured(e));
     bus.on("game:started", () => this.#onStarted());
@@ -43,6 +46,38 @@ export class GamePresenter {
   dispose() {
     this.timers.forEach((timer) => clearTimeout(timer));
     this.timers.clear();
+    this.gameEl.querySelector("#game-over")?.remove();
+  }
+
+  /** Feedback line inside the game-over dialog (online rematch). Remembered until the next game starts. */
+  setGameOverNotice(text) {
+    this.overState.notice = text || "";
+    this.#applyGameOverState();
+  }
+
+  disableRematch(disabled) {
+    this.overState.disabled = Boolean(disabled);
+    this.#applyGameOverState();
+  }
+
+  /** Replace the Rematch button text (for example by "Accept"); an empty value restores the default. */
+  setRematchLabel(text) {
+    this.overState.label = text || "";
+    this.#applyGameOverState();
+  }
+
+  #resetGameOverState() {
+    this.overState = { notice: "", disabled: false, label: "" };
+    this.overNoticeEl = null;
+    this.overRematchButton = null;
+  }
+
+  #applyGameOverState() {
+    if (this.overNoticeEl) this.overNoticeEl.textContent = this.overState.notice;
+    if (this.overRematchButton) {
+      this.overRematchButton.disabled = this.overState.disabled;
+      this.overRematchButton.textContent = this.overState.label || this.i18n.t("rematchGame");
+    }
   }
 
   #onConfigured({ changed }) {
@@ -54,6 +89,7 @@ export class GamePresenter {
   }
 
   #onStarted() {
+    this.#resetGameOverState();
     this.boardView.setOrientation(this.session.humanColor);
     this.boardView.render(this.session.state);
   }
@@ -95,6 +131,7 @@ export class GamePresenter {
     const rematchButton = el("button", { class: "game-over-button", type: "button" }, t("rematchGame"));
     const restartButton = el("button", { class: "game-over-button", type: "button" }, t("restartGame"));
     const persona = this.getPersona();
+    const noticeEl = el("p", { class: "game-over-notice", role: "status" });
     const score = persona
       ? this.scores.getByPersona()[persona.firstName] || { player: 0, computer: 0 }
       : { player: 0, computer: 0 };
@@ -113,12 +150,16 @@ export class GamePresenter {
         el("h2", { id: "game-over-title" }, t("gameOver")),
         el("p", {}, winnerColor ? t(winnerColor === "white" ? "whiteWins" : "blackWins") : t(reason === "draw" ? "drawGame" : "gameAborted")),
         el("p", { class: "game-over-score" }, `${persona ? `${persona.firstName} · ` : ""}${t("player")} ${Number(score.player) || 0} · ${t("computer")} ${Number(score.computer) || 0}`),
+        noticeEl,
         el("div", { class: "game-over-actions" }, rematchButton, restartButton)
       )
     );
     this.gameEl.appendChild(overlay);
     rematchButton.addEventListener("click", () => this.onRematch());
     restartButton.addEventListener("click", () => this.onExit());
+    this.overNoticeEl = noticeEl;
+    this.overRematchButton = rematchButton;
+    this.#applyGameOverState();
     rematchButton.focus();
   }
 }

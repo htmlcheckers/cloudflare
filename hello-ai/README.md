@@ -5,6 +5,7 @@
 Vibe coding
 
 ## run locally
+node scripts/gen-keys.mjs
 npx wrangler dev --var "ALLOWED_ORIGINS:"
 
 

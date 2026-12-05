@@ -114,5 +114,11 @@ export const fr = {
   unmute: "Réafficher",
   block: "Bloquer",
   chatFiltered: "[message masqué : lien ou numéro]",
+  onlineCopyManual: "Appuyez sur Ctrl+C (ou maintenez appuyé sur le champ) pour copier le lien.",
+  onlineShare: "Partager",
+  resignConfirm: "Abandonner la partie ?",
+  resignYes: "Oui, abandonner",
+  resignNo: "Non, continuer",
+  onlineJoiningInvite: "Connexion à la partie de votre ami…",
   capturedCount: "Pièces capturées : {count}"
 };

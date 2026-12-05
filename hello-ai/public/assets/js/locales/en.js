@@ -114,5 +114,11 @@ export const en = {
   unmute: "Unmute",
   block: "Block",
   chatFiltered: "[message hidden: link or number]",
+  onlineCopyManual: "Press Ctrl+C (or long-press the field) to copy the link.",
+  onlineShare: "Share",
+  resignConfirm: "Resign the game?",
+  resignYes: "Yes, resign",
+  resignNo: "No, keep playing",
+  onlineJoiningInvite: "Joining your friend's game…",
   capturedCount: "Pieces captured: {count}"
 };
