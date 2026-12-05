@@ -11,7 +11,20 @@ import { el } from "./dom.js";
  * mutually exclusive: showing one clears the other.
  */
 export class LobbyView {
-  constructor({ gameEl, i18n, actions, name = "", canShare = false, storage = null }) {
+  constructor({
+    gameEl,
+    i18n,
+    actions,
+    name = "",
+    canShare = false,
+    storage = null,
+    waitingTimeoutMs = 600000,
+    now = () => Date.now(),
+    setTimer = (callback, ms) => setTimeout(callback, ms),
+    clearTimer = (id) => clearTimeout(id),
+    setIntervalTimer = (callback, ms) => setInterval(callback, ms),
+    clearIntervalTimer = (id) => clearInterval(id)
+  }) {
     this.gameEl = gameEl;
     this.i18n = i18n;
     this.actions = actions;
@@ -24,6 +37,16 @@ export class LobbyView {
     this.myId = null;
     this.busy = false;
     this.hostSection = null;
+    this.waiting = false;
+    this.waitingTimeoutMs = waitingTimeoutMs;
+    this.now = now;
+    this.setTimer = setTimer;
+    this.clearTimer = clearTimer;
+    this.setIntervalTimer = setIntervalTimer;
+    this.clearIntervalTimer = clearIntervalTimer;
+    this.waitingTimeout = null;
+    this.waitingInterval = null;
+    this.waitingStartedAt = 0;
   }
 
   #t(key, params) {
@@ -128,6 +151,7 @@ export class LobbyView {
   }
 
   hide() {
+    this.#clearWaitingTimers();
     if (this.root) this.root.remove();
     this.root = null;
     this.inviteField = null;
@@ -182,7 +206,7 @@ export class LobbyView {
   setBusy(busy) {
     this.busy = busy;
     if (!this.root) return;
-    for (const button of [this.hostButton, this.quickButton, this.joinInviteButton, this.retryButton]) button.disabled = busy;
+    this.#updateWaitingActions();
     this.root.setAttribute("aria-busy", String(busy));
     this.#renderListings();
   }
@@ -248,14 +272,56 @@ export class LobbyView {
     this.listEl.replaceChildren(empty);
   }
 
+  #clearWaitingTimers() {
+    if (this.waitingTimeout) this.clearTimer(this.waitingTimeout);
+    if (this.waitingInterval) this.clearIntervalTimer(this.waitingInterval);
+    this.waitingTimeout = null;
+    this.waitingInterval = null;
+  }
+
+  #updateElapsed() {
+    if (!this.waitingElapsed) return;
+    const elapsedSeconds = Math.max(0, Math.floor((this.now() - this.waitingStartedAt) / 1000));
+    const minutes = Math.floor(elapsedSeconds / 60);
+    const seconds = String(elapsedSeconds % 60).padStart(2, "0");
+    this.waitingElapsed.textContent = this.#t("onlineElapsed", { time: `${minutes}:${seconds}` });
+  }
+
+  #updateWaitingActions() {
+    if (!this.root) return;
+    const disabled = this.busy || this.waiting;
+    for (const button of [this.hostButton, this.quickButton, this.joinInviteButton, this.retryButton]) button.disabled = disabled;
+  }
+
   /** Waiting for someone to join the game we host. `inviteUrl` is the link for private games. */
   setWaiting(waiting, inviteUrl = null) {
     if (!this.root) return;
+    this.#clearWaitingTimers();
+    this.waiting = Boolean(waiting);
     this.waitingEl.hidden = !waiting;
     this.waitingEl.replaceChildren();
     this.inviteField = null;
+    this.#updateWaitingActions();
+    this.waitingElapsed = null;
+    this.#renderListings();
     if (!waiting) return;
-    this.waitingEl.append(el("div", {}, this.#t("onlineWaiting")));
+
+    this.waitingStartedAt = this.now();
+    const spinner = el("span", { class: "lobby-waiting-spinner", "aria-hidden": "true" });
+    const text = el("div", { class: "lobby-waiting-text" },
+      el("strong", {}, this.#t("onlineWaiting")),
+      this.waitingElapsed = el("span", { class: "lobby-waiting-elapsed" })
+    );
+    this.waitingEl.append(el("div", { class: "lobby-waiting-card" }, spinner, text));
+    this.#updateElapsed();
+    this.waitingInterval = this.setIntervalTimer(() => this.#updateElapsed(), 1000);
+    this.waitingTimeout = this.setTimer(() => {
+      this.waitingTimeout = null;
+      this.clearIntervalTimer(this.waitingInterval);
+      this.waitingInterval = null;
+      this.actions.onWaitingTimeout?.();
+    }, this.waitingTimeoutMs);
+
     if (inviteUrl) {
       const field = el("input", { class: "lobby-invite-url", type: "text", readonly: true, value: inviteUrl, "aria-label": this.#t("onlineCopyLink") });
       this.inviteField = field;
@@ -269,6 +335,6 @@ export class LobbyView {
         );
       }
     }
-    this.waitingEl.append(el("button", { class: "submenu", id: "lobby-cancel", type: "button", onclick: () => this.actions.onCancelHost() }, this.#t("onlineCancel")));
+    this.waitingEl.append(el("button", { class: "submenu lobby-waiting-cancel", id: "lobby-cancel", type: "button", onclick: () => this.actions.onCancelHost() }, this.#t("onlineCancel")));
   }
 }

@@ -89,6 +89,8 @@ export const en = {
   onlineCopyLink: "Copy invite link",
   onlineLinkCopied: "Link copied",
   onlineWaiting: "Waiting for an opponent…",
+  onlineElapsed: "Elapsed: {time}",
+  onlineHostingTimedOut: "The waiting host expired after 10 minutes.",
   onlineCancel: "Cancel",
   onlineStatusConnecting: "Connecting…",
   onlineStatusSeed: "Opening the lobby… you are the first one here",

@@ -70,6 +70,11 @@ test("lobby view renders listings, hides my own game and reports choices", () =>
   assert.equal(root.querySelector(".lobby-host").open, true);
   view.setWaiting(true, "https://game.test/#join=abc");
   assert.equal(root.querySelector(".lobby-invite-url").value, "https://game.test/#join=abc");
+  assert.ok(root.querySelector(".lobby-waiting-card"));
+  assert.ok(root.querySelector(".lobby-waiting-spinner"));
+  assert.equal(root.querySelector("#lobby-host").disabled, true);
+  assert.equal(root.querySelector("#lobby-quick").disabled, true);
+  assert.equal(root.querySelector("#lobby-join-invite").disabled, true);
   root.querySelector("#lobby-cancel").click();
   assert.equal(calls.at(-1)[0], "onCancelHost");
   view.setBusy(true);
@@ -77,6 +82,34 @@ test("lobby view renders listings, hides my own game and reports choices", () =>
   // names from other players are text, never markup
   view.setListings([{ key: "x:1", owner: "x", id: "1", name: "<img src=x onerror=alert(1)>", ruleset: "british", color: "white" }], "me");
   assert.equal(root.querySelector("img"), null);
+});
+
+test("waiting card elapsed timer and timeout callback", () => {
+  let now = 1000;
+  let timeoutCallback = null;
+  let timeoutMs = null;
+  let intervalCallback = null;
+  const calls = [];
+  const root = doc.createElement("div");
+  const view = new LobbyView({
+    gameEl: root,
+    i18n,
+    actions: new Proxy({}, { get: (_, name) => (...args) => calls.push([name, ...args]) }),
+    now: () => now,
+    setTimer: (callback, ms) => { timeoutCallback = callback; timeoutMs = ms; return 1; },
+    clearTimer: () => {},
+    setIntervalTimer: (callback) => { intervalCallback = callback; return 2; },
+    clearIntervalTimer: () => {}
+  });
+  view.show();
+  view.setWaiting(true, null);
+  assert.equal(timeoutMs, 600000);
+  assert.match(root.querySelector(".lobby-waiting-elapsed").textContent, /0:00/);
+  now += 65000;
+  intervalCallback();
+  assert.match(root.querySelector(".lobby-waiting-elapsed").textContent, /1:05/);
+  timeoutCallback();
+  assert.equal(calls.at(-1)[0], "onWaitingTimeout");
 });
 
 test("peer chat: validates, filters links, rate limits, mutes and blocks", async () => {

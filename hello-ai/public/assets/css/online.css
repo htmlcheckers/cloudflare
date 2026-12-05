@@ -75,6 +75,13 @@
 .lobby-your-game { font-weight: 700; }
 .lobby-host-shortcut { flex: 0 0 auto; min-height: 2.2em; }
 .lobby-waiting { margin: 0.5em 0; padding: 0.5em; border: 1px dashed rgba(128, 128, 128, 0.6); }
+.lobby-waiting-card { display: flex; align-items: center; gap: 0.65em; padding: 0.65em; border: 1px solid rgba(128, 128, 128, 0.35); border-radius: 10px; background: rgba(255, 255, 255, 0.08); }
+.lobby-waiting-text { display: flex; flex-direction: column; gap: 0.15em; }
+.lobby-waiting-elapsed { font-size: 0.82em; opacity: 0.8; }
+.lobby-waiting-spinner { width: 1.2em; height: 1.2em; flex: 0 0 1.2em; border: 2px solid rgba(128, 128, 128, 0.35); border-top-color: currentColor; border-radius: 50%; animation: lobby-spin 0.9s linear infinite; }
+.lobby-waiting-cancel { margin-top: 0.5em; }
+@keyframes lobby-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .lobby-waiting-spinner { animation: none; } }
 .lobby-invite-url { width: 100%; box-sizing: border-box; margin: 0.4em 0; }
 .lobby-privacy { font-size: 0.75em; opacity: 0.75; margin: 0.75em 0; }
 .online-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.5em; margin: 0.5em 0; }

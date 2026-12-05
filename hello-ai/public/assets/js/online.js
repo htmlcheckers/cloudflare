@@ -122,6 +122,12 @@ export function createOnline({
       state.hostId = null;
       view.setWaiting(false);
     },
+    async onWaitingTimeout() {
+      if (state.node && state.hostId) await state.node.withdraw(state.hostId);
+      state.hostId = null;
+      view.setWaiting(false);
+      view.setNotice("onlineHostingTimedOut");
+    },
     onQuickMatch: (ruleset) =>
       run(async () => (await ensureNode()).quickMatch({ ruleset }), (error) => (error.message === "none-available" ? "onlineNoMatch" : "onlineFailed")),
     onJoin: (listing) =>

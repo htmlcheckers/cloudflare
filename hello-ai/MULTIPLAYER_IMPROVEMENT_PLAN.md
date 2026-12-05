@@ -129,7 +129,7 @@ Problems found in the current code that drive these steps:
 - **Rollback:** revert.
 
 ### U8. Waiting-for-opponent card
-**Status: [PARTIAL]** Waiting state, invite link, copy/share, and cancel exist; there is no elapsed timer, timeout withdrawal, or action disabling.
+**Status: [DONE]** Waiting uses a card with a CSS spinner, elapsed timer, private-game link actions, and cancel. Hosting automatically withdraws after 10 minutes and shows a notice. Host, quick match, invite join, and listing join actions are disabled while waiting.
 - **Files:** `ui/lobby-view.js`, `online.js`, css, locales.
 - **Do:** replace the dashed box with a card: spinner (CSS), text, elapsed timer, for private games the invite link with Copy/Share (from U1), and Cancel. Auto-withdraw the listing after 10 minutes with a notice. Disable the other lobby actions while hosting (Host/Quick match), but allow Back (which already stops the node).
 - **Done when:** hosting shows the card; cancel and timeout withdraw the listing (`node.withdraw`).
