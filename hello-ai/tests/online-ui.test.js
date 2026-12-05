@@ -73,6 +73,13 @@ test("lobby view renders listings, hides my own game and reports choices", () =>
   root.querySelector(".lobby-join").click();
   assert.deepEqual(calls.at(-1)[0], "onJoin");
   assert.equal(calls.at(-1)[1].owner, "o1");
+  view.setJoining("o1:a");
+  assert.ok(root.querySelector(".lobby-join-spinner"));
+  assert.equal(root.querySelector(".lobby-join").textContent, "onlineJoiningGame");
+  assert.equal(root.querySelector(".lobby-join").getAttribute("aria-busy"), "true");
+  view.setJoining(null);
+  assert.equal(root.querySelector(".lobby-join-spinner"), null);
+  assert.equal(root.querySelector(".lobby-join").textContent, "onlineJoin");
   root.querySelector("#lobby-ruleset").value = "british";
   root.querySelector("#lobby-visibility").value = "private";
   root.querySelector("#lobby-host").click();

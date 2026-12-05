@@ -5,7 +5,7 @@
  */
 export function readConfig(source = globalThis) {
   return Object.freeze({
-    version: String(source.APP_VERSION || "0.29"),
+    version: String(source.APP_VERSION || "0.50"),
     llmEndpoint: source.llm_url || "/chat",
     online: source.APP_ONLINE !== false,
     apiBase: source.api_base || "",

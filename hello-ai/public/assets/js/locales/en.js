@@ -82,6 +82,7 @@ export const en = {
   onlineOpenGames: "Open games",
   onlineNoGames: "No open games yet. Host one or wait a moment.",
   onlineJoin: "Join",
+  onlineJoiningGame: "Joining…",
   onlineJoinAria: "Join {name}'s game",
   onlineYouPlay: "You play: {color}",
   onlineYourGame: "Your game",
