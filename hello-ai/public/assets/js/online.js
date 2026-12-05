@@ -169,8 +169,14 @@ export function createOnline({
       }, "onlineFailed"),
     onQuickMatch: (ruleset) =>
       run(async () => (await ensureNode()).quickMatch({ ruleset }), (error) => (error.message === "none-available" ? "onlineNoMatch" : "onlineFailed")),
-    onJoin: (listing) =>
-      run(async () => (await ensureNode()).joinListing({ owner: listing.owner, id: listing.id }), "onlineGameTaken"),
+    async onJoin(listing) {
+      view.setJoining(listing.key);
+      try {
+        await run(async () => (await ensureNode()).joinListing({ owner: listing.owner, id: listing.id }), "onlineGameTaken");
+      } finally {
+        view.setJoining(null);
+      }
+    },
     onJoinInvite: (text) =>
       run(async () => (await ensureNode()).joinInvite(inviteFrom(text)), "onlineGameTaken"),
     onRetry: () =>

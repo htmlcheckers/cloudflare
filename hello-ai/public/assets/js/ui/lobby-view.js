@@ -36,6 +36,7 @@ export class LobbyView {
     this.listings = [];
     this.myId = null;
     this.busy = false;
+    this.joiningKey = null;
     this.hostSection = null;
     this.waiting = false;
     this.waitingTimeoutMs = waitingTimeoutMs;
@@ -232,6 +233,11 @@ export class LobbyView {
     this.#renderListings();
   }
 
+  setJoining(key) {
+    this.joiningKey = key;
+    this.#renderListings();
+  }
+
   setListings(listings, myId) {
     this.listings = listings;
     this.myId = myId;
@@ -260,6 +266,7 @@ export class LobbyView {
         "aria-hidden": "true",
         title: this.#t(hostColor)
       });
+      const joining = this.joiningKey === l.key;
       return el(
         "li",
         { class: "lobby-game", "data-key": l.key },
@@ -268,9 +275,12 @@ export class LobbyView {
           class: "lobby-join",
           type: "button",
           disabled: this.busy,
+          "aria-busy": joining ? "true" : null,
           "aria-label": this.#t("onlineJoinAria", { name: l.name }),
           onclick: () => this.actions.onJoin(l)
-        }, this.#t("onlineJoin"))
+        }, joining
+          ? [el("span", { class: "lobby-join-spinner", "aria-hidden": "true" }), this.#t("onlineJoiningGame")]
+          : this.#t("onlineJoin"))
       );
     });
     if (rows.length) {

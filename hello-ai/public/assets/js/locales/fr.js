@@ -82,6 +82,7 @@ export const fr = {
   onlineOpenGames: "Parties ouvertes",
   onlineNoGames: "Aucune partie ouverte pour l'instant. Proposez-en une ou patientez un instant.",
   onlineJoin: "Rejoindre",
+  onlineJoiningGame: "Connexion…",
   onlineJoinAria: "Rejoindre la partie de {name}",
   onlineYouPlay: "Vous jouez : {color}",
   onlineYourGame: "Votre partie",
