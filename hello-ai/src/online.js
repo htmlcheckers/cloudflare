@@ -147,11 +147,12 @@ export async function handleOnline(request, env, deps = {}) {
   const fetchImpl = deps.fetch || globalThis.fetch.bind(globalThis);
   const now = (deps.now || Date.now)();
   const { ok, headers: cors } = corsFor(request, env);
-  if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
-  if (!ok) return jsonResponse(cors, { error: "origin" }, 403);
-
   const url = new URL(request.url);
   const path = url.pathname;
+  if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+  const originlessKeyRead = !request.headers.has("Origin") && request.method === "GET" && path === "/api/keys";
+  if (!ok && !originlessKeyRead) return jsonResponse(cors, { error: "origin" }, 403);
+
   try {
     if (path === "/api/keys" && request.method === "GET") {
       if (!env.CERT_PUBLIC_KEY) return jsonResponse(cors, { error: "unavailable" }, 503);

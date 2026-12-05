@@ -106,6 +106,7 @@ test("Worker forwards valid direct ICE candidates and rejects malformed SDP", as
 test("origins are enforced and requests are rate limited", async () => {
   const { env } = await makeEnv({ ALLOWED_ORIGINS: "https://game.example" });
   const call = workerFetch(env);
+  assert.equal((await call("/api/keys")).status, 200, "same-origin GET may omit Origin");
   const denied = await call("/api/keys", { headers: { Origin: "https://evil.example" } });
   assert.equal(denied.status, 403);
   const ok = await call("/api/keys", { headers: { Origin: "https://game.example" } });
