@@ -11,12 +11,13 @@ import { PERSONAS, pickRandomPersona } from "./bot/personas.js";
  * snapshot, see app/chat-context.js) and through the typed events below.
  */
 export class ChatController {
-  constructor({ bus, panel, i18n, createBot, contextBuilder, selectPersona = pickRandomPersona }) {
+  constructor({ bus, panel, i18n, createBot, contextBuilder, selectPersona = pickRandomPersona, isActive = () => true }) {
     this.panel = panel;
     this.i18n = i18n;
     this.createBot = createBot;
     this.contextBuilder = contextBuilder;
     this.selectPersona = selectPersona;
+    this.isActive = isActive;
     this.persona = null;
     this.nextPersona = null;
     this.personaChoice = "random";
@@ -25,11 +26,11 @@ export class ChatController {
     this.pending = false;
     this.turnAccumulator = null;
 
-    bus.on("game:started", () => this.start());
+    bus.on("game:started", () => { if (this.isActive()) this.start(); });
     bus.on("game:move", (move) => this.#onMove(move));
     bus.on("game:turn", (turn) => this.#onTurn(turn));
     bus.on("game:over", (over) => {
-      if (this.bot) this.bot.onGameEvent(over.winner === "player" ? "botLose" : "botWin", true);
+      if (this.bot && this.isActive()) this.bot.onGameEvent(over.winner === "player" ? "botLose" : "botWin", true);
     });
     i18n.onChange((language) => {
       if (this.bot) this.bot.setLanguage(language);
@@ -117,7 +118,7 @@ export class ChatController {
   }
 
   #onMove(move) {
-    if (!this.bot) return;
+    if (!this.bot || !this.isActive()) return;
     this.bot.updateBoardState(move.totals.computer, move.totals.player);
     if (move.by === "player") this.bot.resetIdleTimer();
 
@@ -138,6 +139,6 @@ export class ChatController {
   }
 
   #onTurn(turn) {
-    if (this.bot && turn.turn === "player" && !turn.continuing) this.bot.startPlayerTurnTimer();
+    if (this.bot && turn.turn === "player" && !turn.continuing && this.isActive()) this.bot.startPlayerTurnTimer();
   }
 }

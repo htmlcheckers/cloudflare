@@ -1,0 +1,16 @@
+// Merge into wrangler.jsonc (checked against the Durable Objects docs; newer Wrangler versions also
+// offer a declarative "exports" form instead of "migrations").
+{
+	"durable_objects": { "bindings": [{ "name": "BOOTSTRAP", "class_name": "Bootstrap" }] },
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["Bootstrap"] }],
+	"vars": {
+		"ALLOWED_ORIGINS": "https://hello-ai.fabien-pozzobon.workers.dev",
+		"CERT_KEY_ID": "1",
+		"CERT_PUBLIC_KEY": "<printed by: node scripts/gen-keys.mjs>",
+		"SHARD": "main-0",
+		"GREETERS": "3"
+	}
+	// Secrets (wrangler secret put ...): CERT_SIGNING_KEY, SESSION_SECRET, TURN_KEY_ID, TURN_KEY_API_TOKEN, TURNSTILE_SECRET
+	// Optional: a Workers Rate Limiting binding named RATE_LIMITER (see the Workers docs for its config syntax);
+	// without it the Worker uses a per-isolate counter, which is only a best-effort limit.
+}

@@ -1,0 +1,45 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+import { NEW_MODULES } from "../scripts/apply-online-patch.mjs";
+
+const jsRoot = fileURLToPath(new URL("../public/assets/js", import.meta.url));
+const walk = (dir) => readdirSync(dir).flatMap((n) => (statSync(join(dir, n)).isDirectory() ? walk(join(dir, n)) : [join(dir, n)]));
+const rel = (f) => relative(jsRoot, f).replaceAll("\\", "/");
+const code = (f) => readFileSync(f, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+
+// Files that already existed in the repository (their import-map entries are already there).
+const EXISTING = new Set([
+  "core/rulesets.js", "core/game-state.js", "core/rules-engine.js", "core/ai/heuristics.js", "core/ai/index.js",
+  "services/event-bus.js", "services/storage.js", "ui/dom.js", "app/game-session.js"
+]);
+
+test("the patch registers exactly the new modules in the import map", () => {
+  const added = walk(jsRoot).map(rel).filter((f) => !EXISTING.has(f) && f !== "main.js").sort();
+  assert.deepEqual(added, [...NEW_MODULES].sort());
+});
+
+test("layering: core/ and app/ stay free of browser and network globals", () => {
+  const banned = /\b(document|window|localStorage|navigator|Audio|RTCPeerConnection|WebSocket|fetch)\b|crypto\.subtle/;
+  walk(jsRoot).filter((f) => /\/(core|app)\//.test(f)).forEach((f) => {
+    assert.ok(!banned.test(code(f)), `${rel(f)} uses a browser or network global`);
+  });
+});
+
+test("the net layer is DOM-free; only peer-link and bootstrap-client touch the network", () => {
+  walk(join(jsRoot, "net")).forEach((f) => {
+    assert.ok(!/\b(document|window|localStorage|navigator)\b/.test(code(f)), `${rel(f)} touches the DOM`);
+    if (!/peer-link|bootstrap-client/.test(f)) assert.ok(!/\bRTCPeerConnection\b|\bfetch\(/.test(code(f)), `${rel(f)} does network I/O`);
+  });
+});
+
+test("no WebSocket anywhere in the client or the Worker", () => {
+  const files = [...walk(jsRoot), ...walk(fileURLToPath(new URL("../src", import.meta.url)))];
+  files.forEach((f) => assert.ok(!/\bWebSocket\b|\bEventSource\b/.test(code(f)), `${f} mentions WebSocket/EventSource`));
+});
+
+test("chat/bot is untouched by the online feature", () => {
+  walk(join(jsRoot, "chat")).filter((f) => f.includes("/bot/")).forEach((f) => assert.ok(!/online|net\//.test(code(f)), rel(f)));
+});

@@ -1,0 +1,193 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { JSDOM } from "jsdom";
+import { GameSession } from "../public/assets/js/app/game-session.js";
+import { EventBus } from "../public/assets/js/services/event-bus.js";
+import { createOnline } from "../public/assets/js/online.js";
+import { LobbyView } from "../public/assets/js/ui/lobby-view.js";
+import { PeerChatController } from "../public/assets/js/chat/peer-chat-controller.js";
+import { makeEnv, workerFetch } from "./helpers/worker-env.js";
+import { makeFakeRtc } from "./helpers/fake-rtc.js";
+import { channelPair, settle } from "./helpers/channels.js";
+import { manualScheduler } from "./helpers.js";
+
+const dom = new JSDOM(`<!doctype html><body><div id="a"><div id="gameA"></div><div id="centerA"></div></div><div id="b"><div id="gameB"></div><div id="centerB"></div></div></body>`, { pretendToBeVisual: true, url: "https://game.test/" });
+globalThis.document = dom.window.document;
+const doc = dom.window.document;
+
+const i18n = { language: "en", onChange() {}, t: (key, params) => (params ? `${key}${JSON.stringify(params)}` : key) };
+const until = async (cond, ms = 15000, label = "condition") => {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { if (await cond()) return; await new Promise((r) => setTimeout(r, 25)); }
+  throw new Error(`timed out waiting for ${label}`);
+};
+
+function fakePanel(root) {
+  const header = doc.createElement("div"); header.className = "chat-header";
+  const panel = { panel: doc.createElement("section"), log: [], persona: null, submit: null, pending: null };
+  panel.panel.appendChild(header);
+  root.appendChild(panel.panel);
+  Object.assign(panel, {
+    clear() { this.log.length = 0; }, activate() { this.active = true; }, setPersona(n) { this.persona = n; },
+    setPending(p) { this.pending = p; }, onSubmit(fn) { this.submit = fn; },
+    addMessage(text, author) { this.log.push({ text, author }); }, clearInput() {}, focusIfOpen() {}
+  });
+  return panel;
+}
+
+test("lobby view renders listings, hides my own game and reports choices", () => {
+  const calls = [];
+  const actions = new Proxy({}, { get: (_, name) => (...args) => calls.push([name, ...args]) });
+  const root = doc.createElement("div");
+  const view = new LobbyView({ gameEl: root, i18n, actions, name: "Ann" });
+  view.show();
+  view.setStatus({ state: "online", peers: 7 });
+  assert.match(root.querySelector(".lobby-status").textContent, /onlineStatusOnline.*7/);
+  view.setListings([
+    { key: "o1:a", owner: "o1", id: "a", name: "Bob", ruleset: "british", color: "white" },
+    { key: "me:b", owner: "me", id: "b", name: "Ann", ruleset: "international", color: "black" }
+  ], "me");
+  assert.equal(root.querySelectorAll(".lobby-game").length, 2);
+  assert.equal(root.querySelectorAll(".lobby-join").length, 1, "no join button on my own game");
+  root.querySelector(".lobby-join").click();
+  assert.deepEqual(calls.at(-1)[0], "onJoin");
+  assert.equal(calls.at(-1)[1].owner, "o1");
+  root.querySelector("#lobby-ruleset").value = "british";
+  root.querySelector("#lobby-visibility").value = "private";
+  root.querySelector("#lobby-host").click();
+  assert.deepEqual(calls.at(-1).slice(0, 2), ["onHost", { ruleset: "british", color: "white", visibility: "private" }]);
+  view.setListings([], "me");
+  assert.ok(root.querySelector(".lobby-empty"));
+  view.setWaiting(true, "https://game.test/#join=abc");
+  assert.equal(root.querySelector(".lobby-invite-url").value, "https://game.test/#join=abc");
+  root.querySelector("#lobby-cancel").click();
+  assert.equal(calls.at(-1)[0], "onCancelHost");
+  view.setBusy(true);
+  assert.equal(root.querySelector("#lobby-host").disabled, true);
+  // names from other players are text, never markup
+  view.setListings([{ key: "x:1", owner: "x", id: "1", name: "<img src=x onerror=alert(1)>", ruleset: "british", color: "white" }], "me");
+  assert.equal(root.querySelector("img"), null);
+});
+
+test("peer chat: validates, filters links, rate limits, mutes and blocks", async () => {
+  const [mine, theirs] = channelPair();
+  const panel = fakePanel(doc.createElement("div"));
+  const chat = new PeerChatController({ panel, i18n, doc, randomId: () => "id1" });
+  chat.start({ channel: mine, peerName: "Bob" });
+  assert.equal(panel.persona, "Bob");
+  assert.ok(panel.log[0].text === "onlineChatWarning");
+  const got = [];
+  theirs.onmessage = (m) => got.push(m);
+  panel.submit("  hello   there \u0007");
+  await settle();
+  assert.deepEqual(got, [{ t: "msg", id: "id1", text: "hello there" }]);
+  assert.deepEqual(panel.log.at(-1), { text: "hello there", author: "player" });
+  theirs.send({ t: "msg", text: "nice game" });
+  theirs.send({ t: "msg", text: "go to https://scam.example now" });
+  theirs.send({ t: "nonsense" });
+  theirs.send({ t: "msg", text: "<b>bold</b>" });
+  await settle();
+  const shown = panel.log.filter((l) => l.author === "computer").map((l) => l.text);
+  assert.deepEqual(shown, ["nice game", "chatFiltered", "<b>bold</b>"]);
+  for (let i = 0; i < 30; i++) theirs.send({ t: "msg", text: `spam ${i}` });
+  await settle(8);
+  assert.ok(panel.log.filter((l) => l.author === "computer").length < 12, "flood is cut off");
+  await new Promise((r) => setTimeout(r, 1300)); // let the flood limiter refill
+  const before = panel.log.length;
+  chat.setMuted(true);
+  theirs.send({ t: "msg", text: "after mute" });
+  await settle();
+  assert.equal(panel.log.length, before);
+  assert.ok(chat.reportPayload().messages.includes("after mute"), "muted lines can still be reported");
+  chat.block();
+  assert.equal(mine.closed, true);
+  assert.ok(panel.panel.querySelector(".chat-mute") && panel.panel.querySelector(".chat-block"), "mute and block buttons were mounted");
+});
+
+test("two browsers: host in the lobby, join from the list, play, resign, rematch with swapped colours", { timeout: 60000 }, async () => {
+  const { env } = await makeEnv();
+  const rtc = makeFakeRtc();
+  const fast = {
+    greeter: { epochMs: 400, tickMs: 80, hotMs: 30, minUptimeMs: 0 },
+    config: { maintainMs: 150, isolatedMs: 1500, retryMinMs: 250, retrySpreadMs: 250, anchorMs: 0 },
+    mesh: { digestMs: 400, shuffleMs: 250, repairMs: 120, sweepMs: 400, linkTimeoutMs: 3000, gameTimeoutMs: 5000, resendMs: 1000, refreshMs: 2000, graftMs: 150 }
+  };
+  const make = (suffix, name) => {
+    const bus = new EventBus();
+    const session = new GameSession({ bus, scheduler: manualScheduler() });
+    const gameEl = doc.getElementById(`game${suffix}`);
+    const center = doc.getElementById(`center${suffix}`);
+    const panel = fakePanel(center);
+    const store = new Map([["onlineName", name]]);
+    let started = 0;
+    const online = createOnline({
+      doc, config: {}, session, bus, i18n, panel, gameEl, center,
+      storage: { get: (k, d) => (store.has(k) ? store.get(k) : d), set: (k, v) => store.set(k, v) },
+      fetchImpl: workerFetch(env),
+      RTC: rtc.FakePC,
+      locationRef: { origin: "https://game.test", pathname: "/", hash: "" },
+      clipboard: { writeText: async () => {} },
+      onGameStarted: () => { started++; },
+      nodeOptions: fast
+    });
+    return { bus, session, gameEl, center, panel, online, started: () => started };
+  };
+  const A = make("A", "Ann");
+  const B = make("B", "Bob");
+  assert.ok(A.online && B.online);
+  try {
+    A.online.open();
+    await until(() => /onlineStatusSeed|onlineStatusOnline/.test(A.gameEl.querySelector(".lobby-status")?.textContent || ""), 5000, "A lobby ready");
+    await new Promise((r) => setTimeout(r, 300));
+    B.online.open();
+    await until(() => /onlineStatusOnline/.test(B.gameEl.querySelector(".lobby-status")?.textContent || ""), 10000, "B connected");
+
+    A.gameEl.querySelector("#lobby-ruleset").value = "british";
+    A.gameEl.querySelector("#lobby-color").value = "white";
+    A.gameEl.querySelector("#lobby-host").click();
+    await until(() => A.gameEl.querySelector(".lobby-waiting:not([hidden])"), 5000, "A waiting for an opponent");
+    await until(() => B.gameEl.querySelector(".lobby-join"), 8000, "B to see Ann's game");
+    assert.match(B.gameEl.querySelector(".lobby-game-name").textContent, /Ann/);
+    B.gameEl.querySelector(".lobby-join").click();
+
+    await until(() => A.session.status === "playing" && B.session.status === "playing", 10000, "both games started");
+    assert.equal(A.session.opponentKind, "remote");
+    assert.equal(A.session.ruleset, "british");
+    assert.equal(A.session.humanColor, "white");
+    assert.equal(B.session.humanColor, "black");
+    assert.equal(A.panel.persona, "Bob");
+    assert.equal(B.panel.persona, "Ann");
+    assert.equal(A.started(), 1);
+    assert.equal(A.gameEl.querySelector("#lobby"), null, "lobby closed when the game starts");
+    assert.ok(A.center.querySelector("#online-resign"));
+
+    const [from, moves] = [...A.session.getLegalMoves()][0];
+    assert.equal(A.session.tryMove(from, moves[0].to).valid, true);
+    await until(() => B.session.state.toNotation() === A.session.state.toNotation(), 3000, "B sees A's move");
+    const [f2, m2] = [...B.session.getLegalMoves()][0];
+    assert.equal(B.session.tryMove(f2, m2[0].to).valid, true);
+    await until(() => A.session.state.toNotation() === B.session.state.toNotation() && A.session.isHumanTurn(), 3000, "A sees B's move");
+
+    // chat travels on the other channel
+    A.panel.submit("bonne partie");
+    await until(() => B.panel.log.some((l) => l.text === "bonne partie" && l.author === "computer"), 3000, "chat delivered");
+
+    // resign, then agree to a rematch: colours swap
+    const over = [];
+    B.bus.on("game:over", (e) => over.push(e));
+    A.center.querySelector("#online-resign").click();
+    await until(() => over.length === 1, 3000, "B told about the resignation");
+    assert.deepEqual([over[0].winner, over[0].reason], ["player", "resign"]);
+    assert.equal(B.center.querySelector("#online-resign"), null, "game buttons removed after the game");
+    A.online.rematch();
+    await until(() => B.center.querySelector("#online-accept"), 3000, "B sees the rematch offer");
+    B.center.querySelector("#online-accept").click();
+    await until(() => A.session.status === "playing" && B.session.status === "playing", 5000, "rematch started");
+    assert.equal(A.session.humanColor, "black");
+    assert.equal(B.session.humanColor, "white");
+  } finally {
+    A.online.stop(); B.online.stop();
+    A.session.dispose(); B.session.dispose();
+    for (const x of [A, B]) x.gameEl.replaceChildren();
+  }
+});

@@ -6,7 +6,8 @@ import {
   isRuleset,
   toSquareNumber
 } from "../core/rulesets.js";
-import { chooseMove, getThinkDelay, isDifficulty } from "../core/ai/index.js";
+import { isDifficulty } from "../core/ai/index.js";
+import { ComputerOpponent } from "./opponent.js";
 
 /**
  * Events emitted on the bus (all payloads are plain data):
@@ -18,6 +19,8 @@ import { chooseMove, getThinkDelay, isDifficulty } from "../core/ai/index.js";
  *                    capturedByColor, revision }
  *  game:turn       { turn, color, continuing, revision }
  *  game:over       { winner, winnerColor, reason }
+ *                    winner is null for a draw or an aborted game;
+ *                    reason: pieces | no-moves | resign | abandon | draw | desync | illegal-move
  *
  * `by` / `turn` / `winner` are roles ("player" | "computer"), never CSS classes.
  */
@@ -57,6 +60,7 @@ export class GameSession {
     this.ruleset = isRuleset(savedRuleset) ? savedRuleset : DEFAULT_RULESET;
     this.difficulty = isDifficulty(savedDifficulty) ? savedDifficulty : "easy";
     this.humanColor = "white";
+    this.opponent = new ComputerOpponent();
     this.engine = new RulesEngine(this.ruleset);
     this.state = GameState.empty(this.ruleset);
     this.status = "idle"; // idle | playing | over
@@ -68,6 +72,11 @@ export class GameSession {
     this.history = [];
     this.turnsPlayed = 0;
     this.#legalCache = null;
+  }
+
+  /** "computer" or "remote": who plays the other side. */
+  get opponentKind() {
+    return this.opponent.kind;
   }
 
   get computerColor() {
@@ -82,7 +91,7 @@ export class GameSession {
     return this.status === "playing" && this.state.turn === this.humanColor;
   }
 
-  configure({ ruleset, difficulty, humanColor } = {}) {
+  configure({ ruleset, difficulty, humanColor, opponent } = {}) {
     const changed = [];
     if (ruleset !== undefined && ruleset !== this.ruleset) {
       if (!isRuleset(ruleset)) throw new RangeError(`Unsupported ruleset: ${ruleset}`);
@@ -108,12 +117,20 @@ export class GameSession {
       this.humanColor = humanColor;
       changed.push("humanColor");
     }
+    if (opponent !== undefined && opponent !== this.opponent) {
+      if (this.status === "playing") throw new Error("Cannot change the opponent during a game");
+      this.opponent.dispose();
+      this.opponent = opponent;
+      changed.push("opponent");
+    }
     if (changed.length > 0) {
+      if (changed.includes("opponent") && this.opponent.attach) this.opponent.attach(this);
       this.bus.emit("game:configured", {
         changed,
         ruleset: this.ruleset,
         difficulty: this.difficulty,
-        humanColor: this.humanColor
+        humanColor: this.humanColor,
+        opponentKind: this.opponent.kind
       });
     }
   }
@@ -125,7 +142,8 @@ export class GameSession {
     this.#reset();
     this.bus.emit("game:started", { snapshot: this.snapshot() });
     this.bus.emit("game:turn", this.#turnPayload(false));
-    this.#scheduleComputer(false);
+    if (this.opponent.onGameStart) this.opponent.onGameStart(this);
+    this.#scheduleOpponent(false);
   }
 
   /** Legal moves of the side to move: Map<from, [{to, captures, capture}]>. */
@@ -159,6 +177,47 @@ export class GameSession {
     return this.#applyMove(from, to, "player");
   }
 
+  /** Move chosen by the opponent (computer or remote). Returns { valid, error? }. */
+  applyOpponentMove(from, to) {
+    if (this.status !== "playing" || this.state.turn === this.humanColor) {
+      return { valid: false, error: "It is not the opponent's turn" };
+    }
+    return this.#applyMove(from, to, "computer");
+  }
+
+  /** Tracked timer for opponents; cancelled when the game ends or restarts. */
+  schedule(ms, callback) {
+    const handle = { cancel: null };
+    handle.cancel = this.scheduler.after(ms, () => {
+      this.#pending.delete(handle);
+      callback();
+    });
+    this.#pending.add(handle);
+    return () => {
+      handle.cancel();
+      this.#pending.delete(handle);
+    };
+  }
+
+  /** Re-check "no pieces / no legal moves" (used when an opponent has nothing to play). */
+  evaluateOutcome() {
+    return this.status === "playing" && this.#checkGameOver();
+  }
+
+  /**
+   * End the game from outside the rules: resign, draw, abandon, desync.
+   * winner: "player" | "computer" | null (draw or aborted).
+   */
+  finish(winner, reason) {
+    if (this.status !== "playing") return false;
+    const winnerColor =
+      winner === "player" ? this.humanColor : winner === "computer" ? this.computerColor : null;
+    this.status = "over";
+    this.#cancelTimers();
+    this.bus.emit("game:over", { winner: winner || null, winnerColor, reason });
+    return true;
+  }
+
   snapshot() {
     const material = this.state.getMaterial();
     const humanColor = this.humanColor;
@@ -167,6 +226,7 @@ export class GameSession {
       ruleset: this.ruleset,
       difficulty: this.difficulty,
       status: this.status,
+      opponentKind: this.opponent.kind,
       humanColor,
       turn: this.roleOf(this.state.turn),
       turnColor: this.state.turn,
@@ -194,6 +254,7 @@ export class GameSession {
 
   dispose() {
     this.#cancelTimers();
+    this.opponent.dispose();
   }
 
   // --- internals ---------------------------------------------------------
@@ -252,6 +313,7 @@ export class GameSession {
     this.captured[color] += validation.captures.length;
     if (!keepTurn) this.turnsPlayed += 1;
     this.history.push({ by, from, to, captures: validation.captures.length, promoted });
+    if (by === "player") this.opponent.onLocalMove({ from, to });
     if (this.history.length > this.historyLimit * 2) {
       this.history.splice(0, this.history.length - this.historyLimit);
     }
@@ -279,7 +341,7 @@ export class GameSession {
       return { ...validation, keepTurn };
     }
     this.bus.emit("game:turn", this.#turnPayload(keepTurn));
-    this.#scheduleComputer(keepTurn);
+    this.#scheduleOpponent(keepTurn);
     return { ...validation, keepTurn };
   }
 
@@ -310,28 +372,9 @@ export class GameSession {
     return true;
   }
 
-  #scheduleComputer(continuing) {
+  #scheduleOpponent(continuing) {
     if (this.status !== "playing" || this.state.turn === this.humanColor) return;
-    const delay = continuing ? 500 : getThinkDelay(this.difficulty, this.rng);
-    const handle = { cancel: null };
-    handle.cancel = this.scheduler.after(delay, () => {
-      this.#pending.delete(handle);
-      this.#computerStep();
-    });
-    this.#pending.add(handle);
-  }
-
-  #computerStep() {
-    if (this.status !== "playing" || this.state.turn === this.humanColor) return;
-    const move = chooseMove(this.engine, this.state, this.difficulty, this.rng);
-    if (!move) {
-      this.#checkGameOver();
-      return;
-    }
-    const result = this.#applyMove(move.from, move.to, "computer");
-    if (!result.valid) {
-      throw new Error(`The computer chose an illegal move: ${result.error}`);
-    }
+    this.opponent.onTurnStart(this, continuing);
   }
 
   #cancelTimers() {

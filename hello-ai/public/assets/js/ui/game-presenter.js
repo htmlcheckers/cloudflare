@@ -80,17 +80,17 @@ export class GamePresenter {
     }
   }
 
-  #onOver({ winnerColor }) {
+  #onOver({ winnerColor, reason }) {
     this.boardView.setInteractive({ movable: [], forced: [] });
     // Let the last move be seen before the dialog appears.
     const timer = setTimeout(() => {
       this.timers.delete(timer);
-      this.#showGameOver(winnerColor);
+      this.#showGameOver(winnerColor, reason);
     }, 1000);
     this.timers.add(timer);
   }
 
-  #showGameOver(winnerColor) {
+  #showGameOver(winnerColor, reason) {
     const t = (key) => this.i18n.t(key);
     const rematchButton = el("button", { class: "game-over-button", type: "button" }, t("rematchGame"));
     const restartButton = el("button", { class: "game-over-button", type: "button" }, t("restartGame"));
@@ -111,7 +111,7 @@ export class GamePresenter {
         "div",
         { class: "game-over-card" },
         el("h2", { id: "game-over-title" }, t("gameOver")),
-        el("p", {}, t(winnerColor === "white" ? "whiteWins" : "blackWins")),
+        el("p", {}, winnerColor ? t(winnerColor === "white" ? "whiteWins" : "blackWins") : t(reason === "draw" ? "drawGame" : "gameAborted")),
         el("p", { class: "game-over-score" }, `${persona ? `${persona.firstName} · ` : ""}${t("player")} ${Number(score.player) || 0} · ${t("computer")} ${Number(score.computer) || 0}`),
         el("div", { class: "game-over-actions" }, rematchButton, restartButton)
       )

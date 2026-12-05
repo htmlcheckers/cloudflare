@@ -14,6 +14,7 @@ import { ChatPanel } from "./ui/chat-panel.js";
 import { ChatController } from "./chat/chat-controller.js";
 import { CompanionBot } from "./chat/bot/companion-bot.js";
 import { PlayerMemory } from "./chat/bot/player-memory.js";
+import { createOnline } from "./online.js";
 
 /**
  * Composition root: the only place that knows about every module.
@@ -40,6 +41,7 @@ export function createApp({
   const session = new GameSession({ bus, storage, scheduler, rng });
   let chat = null;
   let menu = null;
+  let online = null;
 
   // --- board ---
   const gameEl = byId("game");
@@ -62,7 +64,7 @@ export function createApp({
     messagesEl: byId("messages"),
     gameEl,
     onExit: reload,
-    onRematch: () => menu?.rematch()
+    onRematch: () => (online && online.active ? online.rematch() : menu?.rematch())
   });
   presenter.init();
   new LastMoveView({ bus, i18n, doc });
@@ -75,6 +77,7 @@ export function createApp({
     messagesEl: byId("messages")
   });
   bus.on("game:over", ({ winner }) => {
+    if (session.opponentKind !== "computer") return; // online results are not verified
     scores.increment(winner);
     scores.incrementForPersona(winner, chat.persona);
   });
@@ -98,6 +101,7 @@ export function createApp({
     panel,
     i18n,
     contextBuilder,
+    isActive: () => session.opponentKind === "computer",
     createBot: (options) =>
       new CompanionBot({
         ...options,
@@ -106,12 +110,20 @@ export function createApp({
       })
   });
 
+  // --- online ---
+  online = config && config.online
+    ? createOnline({
+        doc, config, session, bus, i18n, panel, gameEl, center: byId("center"), storage,
+        onGameStarted: () => { menu.isOpen = false; menu.hiddenMenu(); }
+      })
+    : null;
+
   // --- menu ---
-  menu = new Menu({ gameEl, session, i18n, sound, scores, presenter, getPersona: () => chat.persona, setNextPersona: (persona) => chat.setNextPersona(persona), getPersonaChoice: () => chat.personaChoice, setPersonaChoice: (choice) => chat.setPersonaChoice(choice), onRestart: reload, doc });
+  menu = new Menu({ gameEl, session, i18n, sound, scores, presenter, getPersona: () => chat.persona, setNextPersona: (persona) => chat.setNextPersona(persona), getPersonaChoice: () => chat.personaChoice, setPersonaChoice: (choice) => chat.setPersonaChoice(choice), onRestart: reload, onOnline: online ? () => { menu.clearMenu(); online.open({ onBack: () => menu.createMenu() }); } : undefined, doc });
   menu.createMenu();
 
   const versionEl = byId("app-version");
   if (versionEl && config) versionEl.textContent = `v${config.version}`;
 
-  return { bus, session, i18n, chat, menu, presenter, memory, scores, dispose() { chat.dispose(); session.dispose(); presenter.dispose(); } };
+  return { bus, session, i18n, chat, menu, online, presenter, memory, scores, dispose() { chat.dispose(); session.dispose(); presenter.dispose(); } };
 }
