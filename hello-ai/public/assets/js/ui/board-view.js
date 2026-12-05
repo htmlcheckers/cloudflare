@@ -23,6 +23,7 @@ export class BoardView {
     this.selected = null;
     this.suppressClickUntil = 0;
     this.drag = null;
+    this.orientation = "white";
 
     root.addEventListener("click", (event) => this.#onClick(event));
     root.addEventListener("pointerdown", (event) => this.#onPointerDown(event));
@@ -57,11 +58,22 @@ export class BoardView {
     }
     this.movable = new Set();
     this.forced = new Set();
+    this.#applyOrder();
   }
 
   setOrientation(color) {
+    this.orientation = color === "black" ? "black" : "white";
     this.root.classList.remove("player-white", "player-black");
-    this.root.classList.add(`player-${color}`);
+    this.root.classList.add(`player-${this.orientation}`);
+    this.#applyOrder();
+  }
+
+  /** The player's pieces are always at the bottom: with Black the grid is laid out in reverse. */
+  #applyOrder() {
+    const last = this.squares.length - 1;
+    this.squares.forEach((square, index) => {
+      square.style.order = String(this.orientation === "black" ? last - index : index);
+    });
   }
 
   /** Make the DOM match a GameState (pieces only; other square children are left alone). */

@@ -1,9 +1,8 @@
 /** Sound and fullscreen buttons. */
 export class Toolbar {
-  constructor({ soundButton, fullscreenButton, toolsToggleButton = null, sound, i18n, doc = globalThis.document, messagesEl }) {
+  constructor({ soundButton, fullscreenButton, sound, i18n, doc = globalThis.document, messagesEl }) {
     this.soundButton = soundButton;
     this.fullscreenButton = fullscreenButton;
-    this.toolsToggleButton = toolsToggleButton;
     this.sound = sound;
     this.i18n = i18n;
     this.doc = doc;
@@ -11,12 +10,6 @@ export class Toolbar {
 
     soundButton.addEventListener("click", () => sound.toggle());
     fullscreenButton.addEventListener("click", () => this.#toggleFullscreen());
-    if (toolsToggleButton) {
-      toolsToggleButton.addEventListener("click", () => {
-        this.doc.body.classList.toggle("mobile-toolbar-open");
-        this.refresh();
-      });
-    }
     doc.addEventListener("fullscreenchange", () => this.refresh());
     sound.onChange(() => this.refresh());
     i18n.onChange(() => this.refresh());
@@ -34,14 +27,6 @@ export class Toolbar {
     const label = i18n.t(isFullscreen ? "exitFullscreen" : "enterFullscreen");
     this.fullscreenButton.setAttribute("aria-label", label);
     this.fullscreenButton.setAttribute("title", label);
-
-    if (this.toolsToggleButton) {
-      const open = this.doc.body.classList.contains("mobile-toolbar-open");
-      const toolsLabel = i18n.t(open ? "hideGameControls" : "showGameControls");
-      this.toolsToggleButton.setAttribute("aria-expanded", String(open));
-      this.toolsToggleButton.setAttribute("aria-label", toolsLabel);
-      this.toolsToggleButton.setAttribute("title", toolsLabel);
-    }
   }
 
   async #toggleFullscreen() {
