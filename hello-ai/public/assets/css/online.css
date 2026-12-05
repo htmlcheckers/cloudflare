@@ -65,6 +65,15 @@
 .lobby-game, .lobby-empty { display: flex; align-items: center; justify-content: space-between; gap: 0.5em; padding: 0.4em 0; border-bottom: 1px solid rgba(128, 128, 128, 0.3); }
 .lobby-empty { opacity: 0.75; font-style: italic; }
 .lobby-join { min-height: 2.2em; padding: 0 1em; }
+.lobby-game-main { display: flex; align-items: center; min-width: 0; gap: 0.55em; }
+.lobby-game-details { display: flex; align-items: center; flex-wrap: wrap; min-width: 0; gap: 0.35em; }
+.lobby-game-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 12em; }
+.lobby-piece-icon { width: 1em; height: 1em; flex: 0 0 1em; border-radius: 50%; border: 1px solid #666; box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.35); }
+.lobby-piece-white { background: #fff8dc; }
+.lobby-piece-black { background: #262626; }
+.lobby-ruleset-badge, .lobby-your-game, .lobby-play-color { padding: 0.15em 0.45em; border-radius: 999px; border: 1px solid rgba(128, 128, 128, 0.45); font-size: 0.78em; white-space: nowrap; }
+.lobby-your-game { font-weight: 700; }
+.lobby-host-shortcut { flex: 0 0 auto; min-height: 2.2em; }
 .lobby-waiting { margin: 0.5em 0; padding: 0.5em; border: 1px dashed rgba(128, 128, 128, 0.6); }
 .lobby-invite-url { width: 100%; box-sizing: border-box; margin: 0.4em 0; }
 .lobby-privacy { font-size: 0.75em; opacity: 0.75; margin: 0.75em 0; }

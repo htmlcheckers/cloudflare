@@ -121,7 +121,7 @@ Problems found in the current code that drive these steps:
 - **Rollback:** revert.
 
 ### U7. Listing rows
-**Status: [PARTIAL]** Rows show host, ruleset, and colour as text and hide the join button for your own listing; the requested badges/icons, accessible join names, and host shortcut are missing.
+**Status: [DONE]** Rows show the host-colour piece icon, 8x8/10x10 ruleset badge, which colour the joiner would play, and a "Your game" tag for owned listings. Join buttons have unique accessible names. The empty state includes a shortcut that opens the host section.
 - **Files:** `ui/lobby-view.js`, css, locales.
 - **Do:** each row: small coloured piece icon (CSS circle) for the host colour (the joiner gets the opposite, show "You play: Black"), ruleset badge ("8x8" / "10x10"), host name as text only. Join button gets `aria-label="Join {name}'s game"` (new key `onlineJoinAria` with `{name}`). Own game shown with a "Your game" tag and no button. Empty state keeps the existing message plus a "Host a game" shortcut that expands the Host section.
 - **Done when:** rows are distinguishable by ruleset and colour at a glance; the screen reader reads a unique name per join button.

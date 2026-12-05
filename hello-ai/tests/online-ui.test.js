@@ -49,6 +49,13 @@ test("lobby view renders listings, hides my own game and reports choices", () =>
   ], "me");
   assert.equal(root.querySelectorAll(".lobby-game").length, 2);
   assert.equal(root.querySelectorAll(".lobby-join").length, 1, "no join button on my own game");
+  assert.equal(root.querySelectorAll(".lobby-piece-icon").length, 2);
+  assert.equal(root.querySelectorAll(".lobby-ruleset-badge").length, 2);
+  assert.equal(root.querySelector(".lobby-ruleset-badge").textContent, "8x8");
+  assert.match(root.querySelector(".lobby-play-color").textContent, /onlineYouPlay/);
+  assert.match(root.querySelector(".lobby-play-color").textContent, /black/);
+  assert.equal(root.querySelector(".lobby-your-game").textContent, "onlineYourGame");
+  assert.match(root.querySelector(".lobby-join").getAttribute("aria-label"), /Bob/);
   root.querySelector(".lobby-join").click();
   assert.deepEqual(calls.at(-1)[0], "onJoin");
   assert.equal(calls.at(-1)[1].owner, "o1");
@@ -58,6 +65,9 @@ test("lobby view renders listings, hides my own game and reports choices", () =>
   assert.deepEqual(calls.at(-1).slice(0, 2), ["onHost", { ruleset: "british", color: "white", visibility: "private" }]);
   view.setListings([], "me");
   assert.ok(root.querySelector(".lobby-empty"));
+  assert.ok(root.querySelector(".lobby-host-shortcut"));
+  root.querySelector(".lobby-host-shortcut").click();
+  assert.equal(root.querySelector(".lobby-host").open, true);
   view.setWaiting(true, "https://game.test/#join=abc");
   assert.equal(root.querySelector(".lobby-invite-url").value, "https://game.test/#join=abc");
   root.querySelector("#lobby-cancel").click();

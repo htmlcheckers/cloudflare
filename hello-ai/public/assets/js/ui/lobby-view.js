@@ -23,6 +23,7 @@ export class LobbyView {
     this.listings = [];
     this.myId = null;
     this.busy = false;
+    this.hostSection = null;
   }
 
   #t(key, params) {
@@ -81,7 +82,7 @@ export class LobbyView {
       row(t("ruleset"), this.ruleset, "lobby-ruleset"),
       this.quickButton
     );
-    const hostSection = el("details", { class: "lobby-section lobby-host" },
+    this.hostSection = el("details", { class: "lobby-section lobby-host" },
       el("summary", {}, t("onlineHostGame")),
       row(t("playerColor"), this.color, "lobby-color"),
       row(t("onlineHost"), this.visibility, "lobby-visibility"),
@@ -104,7 +105,7 @@ export class LobbyView {
       this.errorEl,
       this.noticeEl,
       playSection,
-      hostSection,
+      this.hostSection,
       inviteSection,
       this.waitingEl,
       el("section", { class: "lobby-section lobby-open-games" },
@@ -196,15 +197,55 @@ export class LobbyView {
     if (!this.root) return;
     const rows = this.listings.map((l) => {
       const mine = l.owner === this.myId;
-      const label = `${l.name} · ${this.#t(l.ruleset === "british" ? "britishDraughts" : "internationalDraughts")} · ${this.#t(l.color)}`;
+      const hostColor = l.color === "black" ? "black" : "white";
+      const joinerColor = hostColor === "white" ? "black" : "white";
+      const joinerPlay = this.#t("onlineYouPlay", { color: this.#t(joinerColor) });
+      const rulesetBadge = l.ruleset === "british" ? "8x8" : "10x10";
+      const details = el(
+        "div",
+        { class: "lobby-game-details" },
+        el("span", { class: "lobby-game-name" }, l.name),
+        el("span", { class: "lobby-ruleset-badge" }, rulesetBadge),
+        mine
+          ? el("span", { class: "lobby-your-game" }, this.#t("onlineYourGame"))
+          : el("span", { class: "lobby-play-color" }, joinerPlay)
+      );
+      const icon = el("span", {
+        class: `lobby-piece-icon lobby-piece-${hostColor}`,
+        "aria-hidden": "true",
+        title: this.#t(hostColor)
+      });
       return el(
         "li",
         { class: "lobby-game", "data-key": l.key },
-        el("span", { class: "lobby-game-name" }, mine ? `${label} ${this.#t("onlineYou")}` : label),
-        mine ? null : el("button", { class: "lobby-join", type: "button", disabled: this.busy, onclick: () => this.actions.onJoin(l) }, this.#t("onlineJoin"))
+        el("div", { class: "lobby-game-main" }, icon, details),
+        mine ? null : el("button", {
+          class: "lobby-join",
+          type: "button",
+          disabled: this.busy,
+          "aria-label": this.#t("onlineJoinAria", { name: l.name }),
+          onclick: () => this.actions.onJoin(l)
+        }, this.#t("onlineJoin"))
       );
     });
-    this.listEl.replaceChildren(...(rows.length ? rows : [el("li", { class: "lobby-empty" }, this.#t("onlineNoGames"))]));
+    if (rows.length) {
+      this.listEl.replaceChildren(...rows);
+      return;
+    }
+    const empty = el(
+      "li",
+      { class: "lobby-empty" },
+      el("span", {}, this.#t("onlineNoGames")),
+      el("button", {
+        class: "lobby-host-shortcut",
+        type: "button",
+        onclick: () => {
+          if (this.hostSection) this.hostSection.open = true;
+          this.hostButton?.focus();
+        }
+      }, this.#t("onlineHost"))
+    );
+    this.listEl.replaceChildren(empty);
   }
 
   /** Waiting for someone to join the game we host. `inviteUrl` is the link for private games. */
