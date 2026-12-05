@@ -44,7 +44,8 @@ body {
 
 #sound-toggle,
 #fullscreen-toggle,
-#chat-toggle {
+#chat-toggle,
+#mobile-tools-toggle {
   position: fixed;
   right: 2vmin;
   z-index: 20;
@@ -76,16 +77,23 @@ body {
   font-size: 22px;
 }
 
+#mobile-tools-toggle {
+  display: none;
+  top: 12px;
+}
+
 #sound-toggle:hover,
 #fullscreen-toggle:hover,
-#chat-toggle:hover {
+#chat-toggle:hover,
+#mobile-tools-toggle:hover {
   transform: scale(1.08);
   background: rgb(155, 91, 46);
 }
 
 #sound-toggle:focus-visible,
 #fullscreen-toggle:focus-visible,
-#chat-toggle:focus-visible {
+#chat-toggle:focus-visible,
+#mobile-tools-toggle:focus-visible {
   outline: 3px solid #fff;
   outline-offset: 3px;
 }
@@ -554,7 +562,8 @@ body {
 
 .menu.menu-main,
 .menu.menu-setup {
-  width: min(390px, calc(100vw - 32px));
+  width: min(390px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
   height: auto;
   min-height: 0;
   max-height: calc(100vh - 16px);

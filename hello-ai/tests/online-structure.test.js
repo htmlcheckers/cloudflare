@@ -13,7 +13,13 @@ const code = (f) => readFileSync(f, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").rep
 // Files that already existed in the repository (their import-map entries are already there).
 const EXISTING = new Set([
   "core/rulesets.js", "core/game-state.js", "core/rules-engine.js", "core/ai/heuristics.js", "core/ai/index.js",
-  "services/event-bus.js", "services/storage.js", "ui/dom.js", "app/game-session.js"
+  "services/event-bus.js", "services/storage.js", "ui/dom.js", "app/game-session.js",
+  "app.js", "app/chat-context.js", "chat/bot/companion-bot.js", "chat/bot/conversation-store.js",
+  "chat/bot/llm-client.js", "chat/bot/message-queue.js", "chat/bot/nlu.js", "chat/bot/packs/en.js",
+  "chat/bot/packs/fr.js", "chat/bot/packs/index.js", "chat/bot/personas.js", "chat/bot/player-memory.js",
+  "chat/bot/safety.js", "chat/chat-controller.js", "config.js", "locales/en.js", "locales/fr.js",
+  "services/i18n.js", "services/scores.js", "services/sound.js", "ui/board-view.js", "ui/chat-panel.js",
+  "ui/game-presenter.js", "ui/last-move-view.js", "ui/menu.js", "ui/toolbar.js"
 ]);
 
 test("the patch registers exactly the new modules in the import map", () => {

@@ -6,7 +6,7 @@ Vibe coding
 
 ## run locally
 node scripts/gen-keys.mjs
-npx wrangler dev --var "ALLOWED_ORIGINS:"
+npx wrangler dev --var "ALLOWED_ORIGINS:" --ip 0.0.0.0
 
 
 ## run locally

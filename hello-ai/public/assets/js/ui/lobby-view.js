@@ -315,12 +315,14 @@ export class LobbyView {
     this.waitingEl.append(el("div", { class: "lobby-waiting-card" }, spinner, text));
     this.#updateElapsed();
     this.waitingInterval = this.setIntervalTimer(() => this.#updateElapsed(), 1000);
+    if (this.waitingInterval && typeof this.waitingInterval.unref === "function") this.waitingInterval.unref();
     this.waitingTimeout = this.setTimer(() => {
       this.waitingTimeout = null;
       this.clearIntervalTimer(this.waitingInterval);
       this.waitingInterval = null;
       this.actions.onWaitingTimeout?.();
     }, this.waitingTimeoutMs);
+    if (this.waitingTimeout && typeof this.waitingTimeout.unref === "function") this.waitingTimeout.unref();
 
     if (inviteUrl) {
       const field = el("input", { class: "lobby-invite-url", type: "text", readonly: true, value: inviteUrl, "aria-label": this.#t("onlineCopyLink") });

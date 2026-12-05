@@ -84,13 +84,233 @@
 @media (prefers-reduced-motion: reduce) { .lobby-waiting-spinner { animation: none; } }
 .lobby-invite-url { width: 100%; box-sizing: border-box; margin: 0.4em 0; }
 .lobby-privacy { font-size: 0.75em; opacity: 0.75; margin: 0.75em 0; }
-.online-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.5em; margin: 0.5em 0; }
+.online-controls-menu { position: relative; width: max-content; margin: 0; color: #fff; }
+.online-controls-menu > summary { display: block; width: fit-content; margin: 0 0 0 auto; padding: 0.3em 0.75em; border: 1px solid rgba(255, 255, 255, 0.45); border-radius: 999px; background: rgba(30, 30, 30, 0.8); cursor: pointer; font-size: 0.8rem; list-style: none; white-space: nowrap; }
+.online-controls-menu > summary::-webkit-details-marker { display: none; }
+.online-controls-menu[open] > .online-controls { position: absolute; top: calc(100% + 0.35em); right: 0; z-index: 101; width: min(240px, calc(100vw - 24px)); }
+.online-controls { display: flex; flex-direction: column; align-items: stretch; gap: 0.5em; margin: 0.35em 0; padding: 0.5em; border-radius: 10px; background: rgba(30, 30, 30, 0.9); }
 .online-notice { min-height: 1.2em; font-size: 0.9em; }
-.online-actions { display: flex; gap: 0.5em; }
+.online-actions { display: flex; flex-direction: column; gap: 0.5em; }
 .online-button { min-height: 2.4em; padding: 0 1em; }
+.online-actions .online-button { width: 100%; }
 .chat-message-system { font-size: 0.8em; opacity: 0.8; font-style: italic; text-align: center; }
 .chat-control { margin-left: 0.4em; font-size: 0.75em; }
 @media (prefers-reduced-motion: no-preference) { .menu-lobby { transition: opacity 0.15s; } }
+
+.opponent-bar { position: relative; z-index: 4; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 0.6em; width: calc(100% - 24px); box-sizing: border-box; margin: 8px 12px 0; padding: 0.35em 0.65em; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 10px; background: rgba(30, 30, 30, 0.88); color: #fff; font-size: 0.85rem; text-align: left; }
+.opponent-status { display: flex; align-items: center; justify-self: start; gap: 0.35em; min-width: 0; overflow: hidden; white-space: nowrap; }
+.opponent-matchup { display: flex; align-items: center; justify-self: center; gap: 0.45em; min-width: 0; white-space: nowrap; }
+.opponent-side { display: flex; align-items: center; gap: 0.3em; min-width: 0; }
+.opponent-actions { position: relative; display: flex; align-items: center; justify-self: end; gap: 0.4em; min-width: 0; }
+.opponent-piece { width: 0.95em; height: 0.95em; flex: 0 0 0.95em; border: 1px solid #ddd; border-radius: 50%; }
+.opponent-piece-white { background: #fff8dc; }
+.opponent-piece-black { background: #262626; }
+.opponent-color { flex: 0 0 auto; opacity: 0.8; }
+.opponent-name,
+.opponent-player-name { max-width: 12em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.opponent-vs { opacity: 0.7; }
+.opponent-turn { max-width: 12em; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.opponent-turn:not(:empty)::before { content: "·"; margin-right: 0.35em; }
+.opponent-connection-dot { width: 0.55em; height: 0.55em; border-radius: 50%; background: #62d879; }
+.opponent-bar[data-connection="reconnecting"] .opponent-connection-dot { background: #ffc247; }
+.opponent-bar[data-connection="disconnected"] .opponent-connection-dot { background: #f05b56; }
+.opponent-countdown { font-variant-numeric: tabular-nums; }
+.opponent-claim-win { min-height: 2em; padding: 0.2em 0.65em; }
+@media (prefers-reduced-motion: reduce) { .opponent-bar * { scroll-behavior: auto; } }
+@media (min-width: 901px) and (min-height: 721px) { .opponent-bar { font-size: clamp(0.9rem, 1.3vmin, 1.1rem); } }
+@media (max-width: 600px) {
+  .opponent-bar {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto;
+    gap: 0.25em;
+    width: calc(100% - 8px);
+    margin: 6px 4px 0;
+    padding: 0.3em 0.35em;
+    font-size: clamp(0.56rem, 2.5vw, 0.72rem);
+    white-space: nowrap;
+  }
+  .opponent-status { gap: 0.2em; }
+  .opponent-connection-dot { flex: 0 0 0.5em; }
+  .opponent-matchup { gap: 0.2em; overflow: hidden; }
+  .opponent-side { gap: 0.15em; overflow: hidden; }
+  .opponent-piece { width: 0.8em; height: 0.8em; flex-basis: 0.8em; }
+  .opponent-name,
+  .opponent-player-name { max-width: clamp(1.5rem, 10vw, 5rem); }
+  .opponent-turn { max-width: 5em; }
+  .online-controls-menu > summary { max-width: calc(100vw - 24px); padding: 0.25em 0.4em; font-size: 0.75rem; }
+  .online-controls-menu[open] > .online-controls { width: min(200px, calc(100vw - 12px)); }
+  .opponent-claim-win { min-height: 1.8em; padding: 0.15em 0.35em; font-size: 0.78em; white-space: nowrap; }
+}
+@media (max-width: 600px) {
+  body:not(.mobile-toolbar-open) #sound-toggle,
+  body:not(.mobile-toolbar-open) #fullscreen-toggle,
+  body:not(.mobile-toolbar-open) #chat-toggle,
+  body:not(.mobile-toolbar-open) .menu-hidden { display: none; }
+  #mobile-tools-toggle { display: grid; width: 40px; height: 40px; font-size: 20px; }
+  #sound-toggle,
+  #fullscreen-toggle,
+  #chat-toggle { width: 40px; height: 40px; font-size: 18px; }
+  #sound-toggle { top: calc(50% - 72px); }
+  #fullscreen-toggle { top: calc(50% - 20px); }
+  #chat-toggle { top: calc(50% + 32px); }
+  .menu-hidden { top: calc(50% + 84px); right: 2vmin; width: 40px; height: 40px; }
+}
+@media (max-width: 540px) {
+  .opponent-bar {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto auto;
+    justify-items: center;
+    gap: 0.3em;
+    text-align: center;
+  }
+  .opponent-status,
+  .opponent-matchup,
+  .opponent-actions { grid-column: 1; justify-self: center; }
+  .opponent-status,
+  .opponent-matchup { justify-content: center; }
+}
+@media (max-width: 900px) {
+  #center.has-opponent-bar {
+    box-sizing: border-box;
+    grid-template-columns: minmax(0, 1fr) 48px;
+    grid-template-rows: auto auto;
+    grid-template-areas:
+      "online-header ."
+      "online-board .";
+    column-gap: 8px;
+    row-gap: clamp(8px, 2vmin, 16px);
+    align-content: center;
+    padding-right: 2vmin;
+  }
+  #center.has-opponent-bar > .opponent-bar { grid-area: online-header; width: 100%; margin: 0; }
+  #center.has-opponent-bar > #board-row { grid-area: online-board; min-width: 0; margin-top: 0; }
+  #computer-chat:not([hidden]) {
+    right: calc(12px + 48px + 8px);
+    width: min(420px, calc(100vw - 24px - 56px));
+  }
+  #center.has-opponent-bar #game[data-board-size="8"] { --fit-square-size: min(10vmin, calc((100vw - 6vmin - 88px) / 8)); }
+  #center.has-opponent-bar #game[data-board-size="10"] { --fit-square-size: min(10vmin, calc((100vw - 6vmin - 88px) / 10)); }
+  #center.has-opponent-bar #game > .square { width: var(--fit-square-size) !important; height: var(--fit-square-size) !important; }
+  #center.has-opponent-bar #game .piece,
+  #center.has-opponent-bar #game .last-captured-ghost {
+    width: calc(var(--fit-square-size) * 0.75) !important;
+    height: calc(var(--fit-square-size) * 0.75) !important;
+  }
+}
+@media (min-width: 901px) {
+  #center.has-opponent-bar.chat-open {
+    height: 100dvh;
+    min-height: 100dvh;
+    box-sizing: border-box;
+    grid-template-columns: minmax(0, 1fr) minmax(260px, min(32vw, 420px)) 48px;
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-areas:
+      "online-header online-header ."
+      "online-board online-chat .";
+    gap: clamp(12px, 2vmin, 24px) clamp(12px, 1.5vw, 24px);
+    padding: 12px max(16px, 2vmin) 12px 16px;
+    align-content: center;
+  }
+  #center.has-opponent-bar.chat-open > .opponent-bar { grid-area: online-header; width: 100%; margin: 0; }
+  #center.has-opponent-bar.chat-open > #board-row { grid-area: online-board; min-width: 0; margin-top: 0; }
+  #center.has-opponent-bar.chat-open > #computer-chat:not([hidden]) {
+    position: static;
+    grid-area: online-chat;
+    align-self: center;
+    width: 100%;
+    height: min(360px, calc(100dvh - 140px));
+    min-height: 140px;
+    max-height: calc(100dvh - 140px);
+  }
+}
+@media (max-height: 720px) {
+  #center.has-opponent-bar #game[data-board-size="8"] { --fit-square-size: min(10vmin, calc((100dvh - 112px) / 8), calc((100vw - 6vmin - 88px) / 8)); }
+  #center.has-opponent-bar #game[data-board-size="10"] { --fit-square-size: min(10vmin, calc((100dvh - 112px) / 10), calc((100vw - 6vmin - 88px) / 10)); }
+  #center.has-opponent-bar #game > .square { width: var(--fit-square-size) !important; height: var(--fit-square-size) !important; }
+  #center.has-opponent-bar #game .piece,
+  #center.has-opponent-bar #game .last-captured-ghost {
+    width: calc(var(--fit-square-size) * 0.75) !important;
+    height: calc(var(--fit-square-size) * 0.75) !important;
+  }
+  @media (min-width: 901px) and (min-height: 721px) {
+    #center.has-opponent-bar.chat-active #game[data-board-size="8"] { --fit-square-size: min(8.5vmin, calc((100dvh - 360px) / 8)); }
+    #center.has-opponent-bar.chat-active #game[data-board-size="10"] { --fit-square-size: min(6.8vmin, calc((100dvh - 360px) / 10)); }
+    #center.has-opponent-bar.chat-active #game > .square { width: var(--fit-square-size) !important; height: var(--fit-square-size) !important; }
+    #center.has-opponent-bar.chat-active #game .piece,
+    #center.has-opponent-bar.chat-active #game .last-captured-ghost {
+      width: calc(var(--fit-square-size) * 0.75) !important;
+      height: calc(var(--fit-square-size) * 0.75) !important;
+    }
+  }
+}
+@media (min-height: 650px) {
+  #center.chat-open {
+    height: 100dvh;
+    min-height: 100dvh;
+    box-sizing: border-box;
+    grid-template-columns: minmax(0, 1fr) 48px;
+    grid-template-rows: auto auto auto;
+    grid-template-areas:
+      "online-header ."
+      "online-board ."
+      "online-chat .";
+    gap: clamp(8px, 2vmin, 16px) 0;
+    padding: 12px max(16px, 2vmin) 12px 16px;
+    align-content: center;
+  }
+  #center.chat-open:not(.has-opponent-bar) {
+    grid-template-rows: auto auto;
+    grid-template-areas:
+      "online-board ."
+      "online-chat .";
+  }
+  #center.chat-open > .opponent-bar { grid-area: online-header; width: 100%; margin: 0; }
+  #center.chat-open > #board-row { grid-area: online-board; min-width: 0; margin-top: 0; }
+  #center.chat-open > #computer-chat:not([hidden]) {
+    position: static;
+    grid-area: online-chat;
+    justify-self: center;
+    align-self: start;
+    width: min(640px, 100%);
+    height: min(220px, 24vh);
+    min-height: 140px;
+    max-height: calc(100dvh - 200px);
+  }
+  #center.chat-open #game[data-board-size="8"] { --fit-square-size: min(10vmin, calc((100dvh - 24vh - 124px) / 8), calc((100vw - 6vmin - 88px) / 8)); }
+  #center.chat-open #game[data-board-size="10"] { --fit-square-size: min(10vmin, calc((100dvh - 24vh - 124px) / 10), calc((100vw - 6vmin - 88px) / 10)); }
+  #center.chat-open #game > .square { width: var(--fit-square-size) !important; height: var(--fit-square-size) !important; }
+  #center.chat-open #game .piece,
+  #center.chat-open #game .last-captured-ghost {
+    width: calc(var(--fit-square-size) * 0.75) !important;
+    height: calc(var(--fit-square-size) * 0.75) !important;
+  }
+}
+@media (max-width: 600px) and (min-height: 650px) {
+  body:not(.mobile-toolbar-open) #center.chat-open {
+    grid-template-columns: minmax(0, 1fr);
+    padding-right: 16px;
+  }
+  body:not(.mobile-toolbar-open) #center.has-opponent-bar.chat-open {
+    grid-template-areas:
+      "online-header"
+      "online-board"
+      "online-chat";
+  }
+  body:not(.mobile-toolbar-open) #center.chat-open:not(.has-opponent-bar) {
+    grid-template-areas:
+      "online-board"
+      "online-chat";
+  }
+  body:not(.mobile-toolbar-open) #center.has-opponent-bar.chat-open > .opponent-bar {
+    width: calc(100% - 48px);
+    justify-self: start;
+  }
+  body:not(.mobile-toolbar-open) #center.chat-open #game[data-board-size="8"] {
+    --fit-square-size: min(10vmin, calc((100dvh - 24vh - 124px) / 8), calc((100vw - 6vmin - 32px) / 8));
+  }
+  body:not(.mobile-toolbar-open) #center.chat-open #game[data-board-size="10"] {
+    --fit-square-size: min(10vmin, calc((100dvh - 24vh - 124px) / 10), calc((100vw - 6vmin - 32px) / 10));
+  }
+}
 
 /* phase1:U1 */
 .menu-lobby .lobby-notice { min-height: 1.2em; color: #eaffea; font-size: 0.9em; }
@@ -104,6 +324,8 @@
 /* phase1:U5 */
 .menu-lobby {
   width: min(390px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+  box-sizing: border-box;
   max-height: calc(100vh - 24px);
   max-height: calc(100dvh - 24px);
   padding: 12px 16px;
@@ -281,8 +503,9 @@
 
 @media (max-height: 520px), (max-width: 380px) {
   .menu-lobby {
-    width: calc(100vw - 12px);
-    max-height: calc(100dvh - 12px);
+    width: calc(100vw - 24px);
+    max-width: calc(100vw - 24px);
+    max-height: calc(100dvh - 24px);
     padding: 8px 10px;
   }
   .menu-lobby .lobby-header .menu-title { font-size: 20px; }

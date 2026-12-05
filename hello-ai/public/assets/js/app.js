@@ -72,6 +72,7 @@ export function createApp({
   new Toolbar({
     soundButton: byId("sound-toggle"),
     fullscreenButton: byId("fullscreen-toggle"),
+    toolsToggleButton: byId("mobile-tools-toggle"),
     sound,
     i18n,
     doc,

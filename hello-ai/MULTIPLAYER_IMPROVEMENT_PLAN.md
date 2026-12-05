@@ -137,7 +137,7 @@ Problems found in the current code that drive these steps:
 - **Rollback:** revert.
 
 ### U9. In-game opponent bar and turn messages
-**Status: [NOT STARTED]**
+**Status: [DONE]** Online games show the opponent's name/colour and connection status, with a 60-second claim-win countdown after disconnection. Turn messages appear in this header on all screen sizes; local computer-game wording is unchanged.
 - **Files (new):** `ui/opponent-bar.js` (+ add to `index.html` modules and `NEW_MODULES`). **Edit:** `online.js`, `ui/game-presenter.js`, css, locales.
 - **Do:** a slim bar above the board shown only for `session.opponentKind === "remote"`: opponent name, their colour piece icon, connection dot (green / amber "reconnecting" / red "disconnected") driven by `RemoteOpponent` events (`disconnected`, `reconnected`, `abandon-available`), and later the relay indicator (T4). Turn message for online: "Your turn" or "Waiting for {name}..." (new keys `yourTurn`, `waitingFor`); keep white/black wording for local computer games unchanged. Show a countdown to "Claim the win" (60 s) in the bar once disconnected.
 - **Done when:** during an online game the bar always shows who you play and the link state; the messages element is never empty on the opponent's turn.

@@ -14,9 +14,12 @@ export class ChatPanel {
     this.pending = false;
     this.thinking = null;
     this.submitHandler = null;
-    this.compact = typeof matchMedia === "function"
-      ? matchMedia.call(globalThis, "(max-width: 900px), (max-height: 720px)")
-      : { matches: false, addEventListener() {} };
+    const mediaQuery = typeof matchMedia === "function"
+      ? (query) => matchMedia.call(globalThis, query)
+      : () => ({ matches: false, addEventListener() {} });
+    this.compact = mediaQuery("(max-width: 900px), (max-height: 720px)");
+    this.tallPhone = mediaQuery("(max-width: 600px) and (min-height: 800px)");
+    this.stackedViewport = mediaQuery("(min-height: 650px)");
 
     toggleButton.addEventListener("click", () => this.toggle());
     form.addEventListener("submit", (event) => {
@@ -26,9 +29,12 @@ export class ChatPanel {
       this.submitHandler(text);
     });
     input.addEventListener("input", () => this.#updateSend());
-    this.compact.addEventListener("change", () => {
-      if (this.active) this.setOpen(!this.compact.matches);
-    });
+    const updateViewport = () => {
+      if (this.active) this.setOpen(this.#shouldOpenByDefault());
+    };
+    this.compact.addEventListener("change", updateViewport);
+    this.tallPhone.addEventListener("change", updateViewport);
+    this.stackedViewport.addEventListener("change", updateViewport);
     i18n.onChange(() => this.applyLanguage());
     this.applyLanguage();
   }
@@ -42,7 +48,7 @@ export class ChatPanel {
     this.active = true;
     this.center.classList.add("chat-active");
     this.toggleButton.hidden = false;
-    this.setOpen(!this.compact.matches);
+    this.setOpen(this.#shouldOpenByDefault());
   }
 
   clear() {
@@ -65,6 +71,7 @@ export class ChatPanel {
 
   setOpen(open) {
     this.panel.hidden = !open;
+    this.center.classList.toggle("chat-open", open);
     this.toggleButton.setAttribute("aria-expanded", String(open));
     this.toggleButton.setAttribute("aria-label", this.i18n.t(open ? "chatHide" : "chatShow"));
     if (open && !this.pending) this.input.focus();
@@ -111,6 +118,12 @@ export class ChatPanel {
 
   focusIfOpen() {
     if (!this.panel.hidden) this.input.focus();
+  }
+
+  #shouldOpenByDefault() {
+    return this.tallPhone.matches ||
+      this.stackedViewport.matches ||
+      !this.compact.matches;
   }
 
   applyLanguage() {
