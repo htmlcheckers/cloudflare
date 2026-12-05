@@ -101,6 +101,46 @@ test("direct ICE candidate pairs are accepted; missing pair stats still fail clo
   await assert.rejects(verifyIceConnection({ getStats: async () => { const m = new Map(); m.forEach = Map.prototype.forEach.bind(m); return m; } }), /no selected/);
 });
 
+test("selected ICE pair reports whether relay is in use", async () => {
+  const relayed = makeFakeRtc({ pairTypes: ["relay", "relay"] });
+  const direct = makeFakeRtc({ pairTypes: ["host", "srflx"] });
+  assert.equal((await verifyIceConnection(new relayed.FakePC({}))).relayed, true);
+  const pair = await verifyIceConnection(new direct.FakePC({}));
+  assert.deepEqual([pair.local.candidateType, pair.remote.candidateType, pair.relayed], ["host", "srflx", false]);
+});
+
+test("connector requests ICE servers for the connection kind and reports selected pair", async () => {
+  const rtc = makeFakeRtc({ pairTypes: ["host", "srflx"] });
+  const kinds = [];
+  const infos = [];
+  const connectors = createRtcConnectors({
+    getIceServers: async (kind) => { kinds.push(kind); return ICE; },
+    onConnectionInfo: (info) => infos.push(info),
+    RTCPeerConnectionCtor: rtc.FakePC,
+    gatherMs: 200,
+    openMs: 500
+  });
+  const offer = await connectors.game.offer("B");
+  const answer = await createRtcConnectors({ getIceServers: async (kind) => { kinds.push(kind); return ICE; }, RTCPeerConnectionCtor: rtc.FakePC }).game.answer("A", offer.sdp);
+  await Promise.all([offer.finish(answer.sdp), answer.channels]);
+  assert.deepEqual(kinds, ["game", "game"]);
+  assert.ok(infos.length > 0);
+  assert.equal(infos[0].relayed, false);
+  assert.equal(infos[0].kind, "game");
+});
+
+test("relay-only policy is applied only to the requested connector kind", async () => {
+  const rtc = makeFakeRtc();
+  const connectors = createRtcConnectors({
+    getIceServers: async () => ICE,
+    getIceTransportPolicy: (kind) => kind === "game" ? "relay" : "all",
+    RTCPeerConnectionCtor: rtc.FakePC
+  });
+  await connectors.mesh.offer("B").then((offer) => offer.cancel());
+  await connectors.game.offer("B").then((offer) => offer.cancel());
+  assert.deepEqual(rtc.created.map((pc) => pc.config.iceTransportPolicy), ["all", "relay"]);
+});
+
 test("a channel that never opens times out instead of hanging", async () => {
   const rtc = makeFakeRtc();
   const a = connectorsFor(rtc).mesh;

@@ -26,7 +26,7 @@ new tests use your `tests/helpers.js` exports `manualScheduler`, `memoryBackend`
 
 1. `node scripts/gen-keys.mjs` prints the certificate signing key, a session secret and the public key.
 2. Merge `wrangler.online.snippet.jsonc` into `wrangler.jsonc`: the `BOOTSTRAP` Durable Object binding plus its migration, and the vars.
-3. Create a **TURN key** (Cloudflare Realtime) and store `TURN_KEY_ID` and `TURN_KEY_API_TOKEN` as secrets.
+3. Optional TURN setup: leave `ICE_PROVIDER=stun` for the default. To stage Metered, create a TURN credential in its dashboard, set `METERED_APP`, and store its credential API key as the Worker secret `METERED_API_KEY`. The account-wide Metered Secret Key is not used by request-time code. See `docs/turn-provider.md`.
 4. `TURNSTILE_SECRET`: when set, `/api/session` requires a Turnstile token. **The client widget is not included** (see section 5);
    until you add it, leave the secret unset (development only) or the session call will be refused.
 5. `npx wrangler deploy`. Online play is on by default; set `window.APP_ONLINE = false` in `index.html` to hide it.
@@ -39,8 +39,8 @@ new tests use your `tests/helpers.js` exports `manualScheduler`, `memoryBackend`
 | Chat | `chat/peer-chat-controller.js` | human chat on its own data channel: sanitising, 280 chars, rate limit, link/number screening, mute, block, report payload |
 | Mesh | `net/mesh.js`, `net/gossip.js`, `net/greeter.js`, `net/node.js` | partial mesh (4 links), Plumtree-style eager/lazy gossip, anti-entropy digests, per-link byte budget, routed end-to-end encrypted signaling, rotating greeters, leaf mode while playing, island healing |
 | Crypto | `net/crypto-suite.js`, `net/canon.js` | WebCrypto: ECDSA P-256 identities and certificates, ECDH+HKDF+AES-GCM for routed signaling |
-| WebRTC | `net/peer-link.js`, `net/sdp.js` | direct ICE with public STUN, one full offer/answer, candidate validation, selected-pair check |
-| Server | `src/online.js`, `src/bootstrap-store.js` | `/api/session`, `/api/keys`, `/api/bootstrap/*`; optional `/api/turn` is not used by the client; `Bootstrap` Durable Object (ephemeral, no listings, no chat) |
+| WebRTC | `net/peer-link.js`, `net/sdp.js` | ICE uses public STUN plus optional provider TURN for games, one full offer/answer, candidate validation, selected-pair check and relay diagnostics |
+| Server | `src/online.js`, `src/ice.js`, `src/bootstrap-store.js` | `/api/session`, `/api/keys`, `/api/turn`, `/api/bootstrap/*`; `/api/turn` uses a configurable provider with STUN fallback and a dedicated limiter; `Bootstrap` Durable Object (ephemeral, no listings, no chat) |
 | UI | `online.js`, `ui/lobby-view.js`, `ui/online-controls.js`, `assets/css/online.css` | lobby, private invite links, quick match, resign, draw, rematch (colours swap), disconnect notices; en + fr strings |
 
 ## 4. Test results (68 tests, all passing in the rebuilt tree)
@@ -71,9 +71,11 @@ Simulation figures (80 peers, fake crypto, 30 to 100 ms link latency; not a pred
 
 ## 5. Not verified or not done: read before launch
 
-- **Real browsers and real STUN/direct ICE networks were not available.** WebRTC is tested only with a fake `RTCPeerConnection`.
-  Direct peer-to-peer ICE can expose your IP address to the other player, and some NATs/firewalls may prevent a connection
-  because there is no TURN fallback. TURN credentials and `/api/turn` are not required by the client.
+- **Real browsers and provider relay networks were not available.** WebRTC is tested only with a fake `RTCPeerConnection`.
+  The checked-in Worker setting remains `ICE_PROVIDER=stun`; the client requests `/api/turn` for games and falls back to public STUN.
+  If Metered is enabled, TURN credentials are used for games while lobby mesh remains STUN-only by default. Direct ICE can expose
+  your IP address to the other player; relay diagnostics do not collect candidate IPs.
+  When TURN credentials are available, game connections default to relay-only to hide your IP; the compact lobby checkbox opts out. Mesh links stay direct. This mode has not yet been checked in a real browser.
 - **Turnstile widget missing.** `BootstrapClient` accepts `getTurnstileToken`, and `createOnline` passes it through, but no widget code is included.
 - **Styling was not checked against your `style.css`**; `online.css` only adds what the existing menu look lacks.
   Run the app in a browser, including iOS Safari (background timers, WebRTC permissions).

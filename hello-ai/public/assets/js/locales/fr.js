@@ -113,6 +113,8 @@ export const fr = {
   onlineGameTaken: "Cette partie n'est plus disponible.",
   onlineNoMatch: "Aucune partie ouverte pour le moment.",
   onlinePrivacyNotice: "WebRTC connecte directement les joueurs : votre adresse IP peut être visible par votre adversaire. Les autres joueurs du salon voient le prénom que vous choisissez. Les conversations ne sont pas conservées.",
+  onlinePrivacyNoticeRelay: "Cette partie utilise uniquement un relais depuis votre appareil, ce qui masque votre adresse IP à votre adversaire. Les paramètres de connexion de l'autre joueur déterminent si son adresse est visible. Les connexions du salon restent directes.",
+  onlineHideIp: "Masquer mon IP",
   onlineChatWarning: "Ne communiquez ni données personnelles ni argent à des personnes rencontrées en ligne.",
   onlineOpponentLeft: "Votre adversaire a quitté la conversation.",
   onlineOpponentDisconnected: "Votre adversaire semble déconnecté…",

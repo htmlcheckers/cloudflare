@@ -209,14 +209,14 @@ Design decisions (apply unless the owner overrides):
 - Metered.ca API details below are from memory. **Verify them against the current Metered docs before coding** (endpoint names, parameters, free-tier quota, regions). Record what you verified in `CHANGELOG_ONLINE.md`.
 
 ### T0. Choose the provider and gather facts (no code)
-**Status: [NOT STARTED]**
+**Status: [PARTIAL]** Metered REST API behavior is verified and documented; the project account's plan, quota, pricing, and owner confirmation are pending.
 - **Do:** create a Metered account/app. Note: app name (`<app>.metered.live`), the secret key, free-tier monthly TURN bandwidth, connection limits, and whether credentials can be created with an expiry. Decide expected usage: a 10x10 game is tiny (a few KB/min), chat is tiny; relayed traffic is dominated by keepalives, so monthly usage should be small, but mesh links multiply it.
 - **Alternatives to note in the changelog:** Xirsys, Twilio Network Traversal, self-hosted coturn on a small VPS (full control, you operate it).
 - **Done when:** a short "Provider facts" section is added to `docs/turn-provider.md` (new file) with the verified limits, and the owner confirms the provider.
 - **Rollback:** none.
 
 ### T1. Server: ICE provider module (pure, no wiring yet)
-**Status: [NOT STARTED]**
+**Status: [DONE]** `src/ice.js` validates Metered and retained Cloudflare responses, caches per isolate, and falls back to public STUN.
 - **Files (new):** `src/ice.js`, `tests/ice.test.js`.
 - **Do:** export `async function getIceServers(env, { fetch = globalThis.fetch, now = Date.now } = {})` returning `{ iceServers: RTCIceServer[], ttl: seconds }`.
   - `stun`: `[{ urls: "stun:stun.cloudflare.com:3478" }]`, ttl 3600.
@@ -229,7 +229,7 @@ Design decisions (apply unless the owner overrides):
 - **Rollback:** delete files (not wired yet).
 
 ### T2. Server: wire `/api/turn` to the provider
-**Status: [PARTIAL]** A Cloudflare-specific `/api/turn` exists, but there is no provider abstraction, STUN fallback response, or dedicated TURN limiter.
+**Status: [DONE]** `/api/turn` is provider-backed, returns STUN on provider errors, and has a dedicated per-IP limiter.
 - **Files:** `src/online.js`, `tests/worker-online.test.js`, `wrangler.jsonc` (vars only: `ICE_PROVIDER`, `METERED_APP`), `wrangler.online.snippet.jsonc`.
 - **Do:** replace the Cloudflare-specific body of `/api/turn` with `getIceServers(env, { fetch: fetchImpl, now })`; response `{ iceServers, ttl }` (same shape as today). Add a dedicated limiter bucket for this route (e.g. 10/min/IP, in addition to the existing 240/min "api" bucket). On provider failure return `200` with STUN-only (never `5xx` for this route). Secrets: `npx wrangler secret put METERED_SECRET_KEY` (and optionally `METERED_API_KEY`). Keep `ICE_PROVIDER` unset or `stun` for now.
 - **Done when:** with `ICE_PROVIDER=stun` the route returns STUN-only; with a fake provider env it returns the fake list; auth (401 without token) and origin checks unchanged.
@@ -237,7 +237,7 @@ Design decisions (apply unless the owner overrides):
 - **Rollback:** revert commit; client does not call the route yet.
 
 ### T3. Client: fetch ICE servers from `/api/turn` with cache and fallback
-**Status: [NOT STARTED]** The client still returns only the static public STUN server.
+**Status: [DONE]** The authenticated client shares in-flight requests, caches success for half its TTL, and caches fallback for 30 seconds.
 - **Files:** `public/assets/js/net/bootstrap-client.js`, `tests/worker-online.test.js` (the test "direct ICE uses public STUN without calling the TURN API" must be **replaced** by tests below).
 - **Do:** `iceServers()` becomes: if no `this.token` return STUN; otherwise one shared in-flight promise + cache until `ttl*1000*0.5` (greeters and the mesh create many `RTCPeerConnection`s; they must not each call the API); on any error return the STUN list (and do not cache the failure for more than 30 s).
 - **Done when:** with the Worker still on `ICE_PROVIDER=stun`, behaviour is identical to today; the number of `/api/turn` calls during the 80-peer simulation is bounded (add `stats.turn` in `tests/helpers/sim.js` `simApi` and assert it is at most 1 per peer per half-ttl).
@@ -245,14 +245,14 @@ Design decisions (apply unless the owner overrides):
 - **Rollback:** revert; client returns static STUN.
 
 ### T4. Observe how connections are actually made (before enabling TURN everywhere)
-**Status: [PARTIAL]** ICE candidate-pair verification exists, but connection type is not returned, logged, or exposed to the UI.
+**Status: [DONE]** The selected candidate pair reports relay use and logs only connection kind and candidate types; no IPs are logged.
 - **Files:** `net/peer-link.js`, `online.js`, `ui/opponent-bar.js` (if U9 done), `tests/peer-link.test.js`.
 - **Do:** make `verifyIceConnection(pc)` **return** `{ local, remote, relayed: boolean }` (still throws on failure). Thread it through `finishLink` as an optional `onConnectionInfo({ kind, relayed, localType, remoteType })` callback given to `createRtcConnectors`. In `online.js` log it with `console.info` and expose `state.lastConnection`. If U9 exists, show a small "relayed" tag in the opponent bar. No network reporting yet.
 - **Done when:** the fake RTC tests assert correct `relayed` for pair types `["relay","relay"]` vs `["host","srflx"]`.
 - **Rollback:** revert.
 
 ### T5. Enable `metered` for **game** connections only (feature flag)
-**Status: [NOT STARTED]**
+**Status: [PARTIAL]** Client game-only TURN selection and the default-off mesh flag exist; production remains on `ICE_PROVIDER=stun` pending provider account setup and manual rollout.
 - **Files:** `net/peer-link.js` (accept `iceServersFor(kind)`), `net/bootstrap-client.js`, `online.js`, `config.js` (`turnForMesh`, default `false`).
 - **Do:** `createRtcConnectors({ getIceServers })` calls `getIceServers(kind)`. `BootstrapClient.iceServers(kind)` returns STUN+TURN for `kind === "game"` and STUN-only for `"mesh"` unless `config.turnForMesh` is true (window flag `APP_TURN_MESH`). Rationale: mesh has up to 8 links per peer, constantly alive; game has 1.
 - **Server switch:** set `ICE_PROVIDER=metered` in `wrangler.jsonc` vars, `wrangler deploy`.
@@ -260,15 +260,15 @@ Design decisions (apply unless the owner overrides):
 - **Rollback (kill switch):** set `ICE_PROVIDER=stun` and redeploy; no client release needed.
 
 ### T6. Optional "hide my IP" (relay-only) mode
-**Status: [NOT STARTED]**
+**Status: [PARTIAL]** Lobby option and game-only relay policy are implemented, but real-browser relay-only SDP verification is pending.
 - **Files:** `net/peer-link.js` (`iceTransportPolicy` option), `online.js`, `ui/lobby-view.js`, `config.js`, locales (`onlineHideIp`, `onlineHideIpHint`, update `onlinePrivacyNotice` in EN **and** FR).
-- **Do:** a checkbox in the lobby "Hide my IP address (uses a relay, may add latency)". When on, **game** connections use `iceTransportPolicy: "relay"` (only works when TURN is configured; if the server returned STUN-only, disable the checkbox and explain). Default off. Keep mesh links `"all"`. Update the privacy notice so it states exactly which mode is active. Note: a relay-only side does not publish host/srflx candidates, so its IP is not revealed to the opponent; the opponent in `"all"` mode still reveals theirs unless they also opt in.
+- **Do:** a compact checkbox in the lobby. When TURN is available, enable relay-only mode by default for **game** connections (`iceTransportPolicy: "relay"`), with an opt-out checkbox. When TURN is unavailable, leave it off and hide the checkbox without an error message. Keep mesh links `"all"`. Update the privacy notice so it states exactly which mode is active. Note: a relay-only side does not publish host/srflx candidates, so its IP is not revealed to the opponent; the opponent in `"all"` mode still reveals theirs unless they also opt in.
 - **Done when:** with the box on, `webrtc-internals` shows only relay candidates for that peer; SDP shown to the opponent contains no host/srflx lines.
 - **Tests:** `peer-link` tests: config has `iceTransportPolicy: "relay"` when requested; `assertIceCandidates` still passes with relay-only SDP.
 - **Rollback:** revert.
 
 ### T7. Verification, budget guard, documentation
-**Status: [NOT STARTED]**
+**Status: [PARTIAL]** Provider setup and docs are updated. Account-specific quota/alerts, the X0 real-network checklist, and production rollout remain pending.
 - **Do:**
   1. Run the whole X0 checklist, record results in `CHANGELOG_ONLINE.md`.
   2. Test the failure path: set a wrong `METERED_SECRET_KEY`; lobby and games must still work with STUN (TURN-less peers on easy NATs).

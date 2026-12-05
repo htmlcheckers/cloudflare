@@ -54,7 +54,11 @@ export function createOnline({
     visibilityHandler: null,
     rematchRequested: false,
     rematchIncoming: false,
-    opponentBar: null
+    opponentBar: null,
+    lastConnection: null,
+    client: null,
+    hideIp: false,
+    turnAvailable: false
   };
   const opponentBar = new OpponentBar({
     container: center,
@@ -79,7 +83,12 @@ export function createOnline({
 
   async function ensureNode() {
     if (state.node && ["connecting", "seed", "online"].includes(state.node.state)) return state.node;
-    const client = new BootstrapClient({ fetchImpl, base: config.apiBase || "", getTurnstileToken });
+    const client = new BootstrapClient({ fetchImpl, base: config.apiBase || "", getTurnstileToken, turnForMesh: config.turnForMesh === true });
+    state.client = client;
+    state.turnAvailable = false;
+    state.hideIp = false;
+    view.setHideIpAvailable(false);
+    view.setHideIp(false);
     let pub;
     try {
       ({ pub } = await client.keys());
@@ -90,7 +99,15 @@ export function createOnline({
     const node = new OnlineNode({
       suite: createSuite({ serverPublicJwk: pub }),
       api: client,
-      connectors: createRtcConnectors({ getIceServers: () => client.iceServers(), RTCPeerConnectionCtor: RTC }),
+      connectors: createRtcConnectors({
+        getIceServers: (kind) => client.iceServers(kind),
+        getIceTransportPolicy: (kind) => kind === "game" && state.hideIp ? "relay" : "all",
+        onConnectionInfo: (info) => {
+          state.lastConnection = info;
+          console.info("Online ICE connection", info);
+        },
+        RTCPeerConnectionCtor: RTC
+      }),
       clock,
       name: state.name,
       visible: () => doc.visibilityState !== "hidden",
@@ -104,6 +121,14 @@ export function createOnline({
     doc.addEventListener("visibilitychange", state.visibilityHandler);
     state.node = node;
     await node.start();
+    const servers = await client.iceServers("game");
+    state.turnAvailable = servers.some((server) => {
+      const urls = Array.isArray(server.urls) ? server.urls : [server.urls];
+      return urls.some((url) => typeof url === "string" && (url.startsWith("turn:") || url.startsWith("turns:")));
+    });
+    state.hideIp = state.turnAvailable;
+    view.setHideIpAvailable(state.turnAvailable);
+    view.setHideIp(state.hideIp);
     return node;
   }
 
@@ -113,6 +138,10 @@ export function createOnline({
   }
 
   const actions = {
+    onHideIp(enabled) {
+      state.hideIp = state.turnAvailable && Boolean(enabled);
+      view.setHideIp(state.hideIp);
+    },
     onName(name) {
       state.name = sanitizeName(name, "Player");
       if (storage) storage.set("onlineName", state.name);

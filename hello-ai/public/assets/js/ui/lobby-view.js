@@ -47,6 +47,8 @@ export class LobbyView {
     this.waitingTimeout = null;
     this.waitingInterval = null;
     this.waitingStartedAt = 0;
+    this.hideIpAvailable = false;
+    this.hideIpEnabled = false;
   }
 
   #t(key, params) {
@@ -77,6 +79,10 @@ export class LobbyView {
     this.color.addEventListener("change", () => this.#store("onlineColor", this.color.value));
     this.visibility.addEventListener("change", () => this.#store("onlineVisibility", this.visibility.value));
     this.inviteInput = input("lobby-invite", "", t("onlineInviteLabel"));
+    this.hideIpInput = el("input", { id: "lobby-hide-ip", type: "checkbox", disabled: true });
+    this.hideIpInput.addEventListener("change", () => this.actions.onHideIp(this.hideIpInput.checked));
+    this.hideIpLabel = el("label", { class: "lobby-hide-ip", for: "lobby-hide-ip", hidden: true }, this.hideIpInput, ` ${t("onlineHideIp")}`);
+    this.privacyNotice = el("p", { class: "lobby-privacy" }, t("onlinePrivacyNotice"));
     this.statusEl = el("div", { class: "lobby-status", role: "status", "aria-live": "polite" });
     this.retryButton = el("button", {
       class: "lobby-retry",
@@ -130,12 +136,13 @@ export class LobbyView {
       playSection,
       this.hostSection,
       inviteSection,
+      this.hideIpLabel,
       this.waitingEl,
       el("section", { class: "lobby-section lobby-open-games" },
         el("h3", {}, t("onlineOpenGames")),
         this.listEl
       ),
-      el("p", { class: "lobby-privacy" }, t("onlinePrivacyNotice")),
+      this.privacyNotice,
       el("button", { class: "submenu setup-back", id: "lobby-back", type: "button", onclick: () => this.actions.onBack() }, t("back"))
     );
     this.gameEl.appendChild(this.root);
@@ -159,6 +166,20 @@ export class LobbyView {
 
   get visible() {
     return Boolean(this.root && this.root.isConnected);
+  }
+
+  setHideIpAvailable(available) {
+    this.hideIpAvailable = Boolean(available);
+    if (!this.root) return;
+    this.hideIpInput.disabled = !this.hideIpAvailable;
+    this.hideIpLabel.hidden = !this.hideIpAvailable;
+  }
+
+  setHideIp(enabled) {
+    this.hideIpEnabled = Boolean(enabled);
+    if (!this.root) return;
+    this.hideIpInput.checked = this.hideIpEnabled;
+    this.privacyNotice.textContent = this.#t(this.hideIpEnabled ? "onlinePrivacyNoticeRelay" : "onlinePrivacyNotice");
   }
 
   #host() {

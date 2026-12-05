@@ -36,3 +36,12 @@ Format: **what changed / how to verify / how to roll back**.
 ## U6
 - Lobby connection state is now shown as a colored status pill, with a Retry action after failure; connecting animation respects reduced-motion preferences. Online peer counts now say "About … players online" in English and French.
 - Verify: test each status, force the first session request to fail, then Retry; see tests/phase1-u6.test.js. Roll back: revert the U6 source, style, locale, and test changes.
+
+## T1–T7 (code staged; provider remains off)
+- Added Metered/Cloudflare ICE provider handling, authenticated `/api/turn` with STUN fallback and a dedicated limiter, shared client caching, selected-pair relay diagnostics, game-only TURN, and an optional relay-only game privacy setting. Lobby mesh remains STUN-only by default.
+- Updated `docs/turn-provider.md`, `ONLINE_README.md`, Wrangler setup, key generation output, and this plan. Focused tests passed (32 tests); the full suite reports 162/163 passing, with one unrelated existing `worker.test.js` language-string assertion failure. Real-browser checks are pending.
+- Production config remains `ICE_PROVIDER=stun`. Roll back provider use with the same setting; Metered dashboard facts, secret setup, usage alerts, and real network checks are still required before rollout.
+
+## T6 follow-up
+- Relay-only game connections now default on whenever TURN is available. The lobby control is a compact “Hide my IP” checkbox; it is hidden when TURN is unavailable, with no unavailable warning. Mesh connections remain direct-capable.
+- Verify: `node --test tests/online-ui.test.js`; its two-browser fixture checks the default relay policy for game links and `all` for mesh links. Roll back by restoring `state.hideIp` to false as the default.

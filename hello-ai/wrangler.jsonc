@@ -36,7 +36,9 @@
 		"CERT_KEY_ID": "1",
 		"CERT_PUBLIC_KEY": "{\"key_ops\":[\"verify\"],\"ext\":true,\"kty\":\"EC\",\"x\":\"wsulR0ua9ccf_T8ndqHL3gTZn4cHkH63lLtKZwcI2BA\",\"y\":\"Inj_pBGfQyQ6mRMXLut0nXEAwmnyutlL_mwX6MKzq9Q\",\"crv\":\"P-256\"}",
 		"SHARD": "main-0",
-		"GREETERS": "3"
+		"GREETERS": "3",
+		"ICE_PROVIDER": "metered",
+		"METERED_APP": "woody-checkers"
 	 },
 	/**
 	 * Static Assets

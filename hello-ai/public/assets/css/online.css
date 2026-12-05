@@ -84,6 +84,8 @@
 @media (prefers-reduced-motion: reduce) { .lobby-waiting-spinner { animation: none; } }
 .lobby-invite-url { width: 100%; box-sizing: border-box; margin: 0.4em 0; }
 .lobby-privacy { font-size: 0.75em; opacity: 0.75; margin: 0.75em 0; }
+.lobby-hide-ip { display: flex; align-items: center; gap: 0.35rem; margin: 0.35rem 0; font-size: 0.8rem; opacity: 0.72; }
+.lobby-hide-ip input { width: auto; margin: 0; }
 .online-controls-menu { position: relative; width: max-content; margin: 0; color: #fff; }
 .online-controls-menu > summary { display: block; width: fit-content; margin: 0 0 0 auto; padding: 0.3em 0.75em; border: 1px solid rgba(255, 255, 255, 0.45); border-radius: 999px; background: rgba(30, 30, 30, 0.8); cursor: pointer; font-size: 0.8rem; list-style: none; white-space: nowrap; }
 .online-controls-menu > summary::-webkit-details-marker { display: none; }

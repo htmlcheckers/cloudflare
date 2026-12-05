@@ -113,6 +113,8 @@ export const en = {
   onlineGameTaken: "That game is no longer available.",
   onlineNoMatch: "No open game found right now.",
   onlinePrivacyNotice: "WebRTC connects players directly, so your IP address may be visible to your opponent. Other players in the lobby can see the name you choose. Chat is not stored.",
+  onlinePrivacyNoticeRelay: "This game uses relay-only ICE from your device, which hides your IP address from your opponent. Their connection settings determine whether they reveal theirs. Lobby mesh connections remain direct.",
+  onlineHideIp: "Hide my IP",
   onlineChatWarning: "Do not share personal details or money with people you meet online.",
   onlineOpponentLeft: "Your opponent has left the conversation.",
   onlineOpponentDisconnected: "Your opponent seems to be disconnected…",

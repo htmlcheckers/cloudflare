@@ -44,6 +44,17 @@ test("lobby view renders listings, hides my own game and reports choices", () =>
   const root = doc.createElement("div");
   const view = new LobbyView({ gameEl: root, i18n, actions, name: "Ann" });
   view.show();
+  assert.equal(root.querySelector(".lobby-hide-ip").hidden, true, "the checkbox stays hidden until TURN is confirmed");
+  assert.equal(root.querySelector("#lobby-hide-ip-hint"), null, "no unavailable notice is shown");
+  view.setHideIpAvailable(true);
+  assert.equal(root.querySelector(".lobby-hide-ip").hidden, false);
+  view.setHideIp(true);
+  assert.equal(root.querySelector("#lobby-hide-ip").checked, true, "relay-only mode can default on once TURN is available");
+  root.querySelector("#lobby-hide-ip").checked = false;
+  root.querySelector("#lobby-hide-ip").dispatchEvent(new dom.window.Event("change"));
+  assert.equal(calls.at(-1)[0], "onHideIp");
+  view.setHideIp(false);
+  assert.equal(root.querySelector(".lobby-privacy").textContent, "onlinePrivacyNotice");
   view.setStatus({ state: "online", peers: 7 });
   assert.match(root.querySelector(".lobby-status").textContent, /onlineStatusOnline.*7/);
   view.setListings([
@@ -320,7 +331,8 @@ test("peer chat: validates, filters links, rate limits, mutes and blocks", async
 });
 
 test("two browsers: host in the lobby, join from the list, play, resign, rematch with swapped colours", { timeout: 60000 }, async () => {
-  const { env } = await makeEnv();
+  const { env } = await makeEnv({ ICE_PROVIDER: "metered", METERED_APP: "game", METERED_API_KEY: "test-key" });
+  const deps = { fetch: async () => ({ ok: true, json: async () => [{ urls: "turn:relay.metered.example", username: "u", credential: "p" }] }) };
   const rtc = makeFakeRtc();
   const fast = {
     greeter: { epochMs: 400, tickMs: 80, hotMs: 30, minUptimeMs: 0 },
@@ -338,7 +350,7 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
     const online = createOnline({
       doc, config: {}, session, bus, i18n, panel, gameEl, center,
       storage: { get: (k, d) => (store.has(k) ? store.get(k) : d), set: (k, v) => store.set(k, v) },
-      fetchImpl: workerFetch(env),
+      fetchImpl: workerFetch(env, deps),
       RTC: rtc.FakePC,
       locationRef: { origin: "https://game.test", pathname: "/", hash: "" },
       clipboard: { writeText: async () => {} },
@@ -353,9 +365,11 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
   try {
     A.online.open();
     await until(() => /onlineStatusSeed|onlineStatusOnline/.test(A.gameEl.querySelector(".lobby-status")?.textContent || ""), 5000, "A lobby ready");
+    await until(() => A.gameEl.querySelector("#lobby-hide-ip")?.checked, 5000, "A defaults to relay-only when TURN is available");
     await new Promise((r) => setTimeout(r, 300));
     B.online.open();
     await until(() => /onlineStatusOnline/.test(B.gameEl.querySelector(".lobby-status")?.textContent || ""), 10000, "B connected");
+    await until(() => B.gameEl.querySelector("#lobby-hide-ip")?.checked, 5000, "B defaults to relay-only when TURN is available");
 
     A.gameEl.querySelector("#lobby-ruleset").value = "british";
     A.gameEl.querySelector("#lobby-color").value = "white";
@@ -366,6 +380,8 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
     B.gameEl.querySelector(".lobby-join").click();
 
     await until(() => A.session.status === "playing" && B.session.status === "playing", 10000, "both games started");
+    assert.ok(rtc.created.filter((pc) => pc.channels.length === 2).every((pc) => pc.config.iceTransportPolicy === "relay"), "game connections default to relay-only");
+    assert.ok(rtc.created.filter((pc) => pc.channels.length === 1).every((pc) => pc.config.iceTransportPolicy === "all"), "mesh connections stay direct-capable");
     assert.equal(A.session.opponentKind, "remote");
     assert.equal(A.session.ruleset, "british");
     assert.equal(A.session.humanColor, "white");
