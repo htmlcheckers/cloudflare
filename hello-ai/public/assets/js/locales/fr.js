@@ -69,6 +69,9 @@ export const fr = {
   chatShow: "Afficher la conversation",
   chatPersonaFallback: "Adversaire",
   onlineLobby: "Salon en ligne",
+  onlinePlayNow: "Jouer maintenant",
+  onlineHostGame: "Créer une partie",
+  onlineInviteSection: "Rejoindre avec un lien",
   onlineName: "Votre prénom",
   onlineHost: "Proposer une partie",
   onlineHostPublic: "Partie publique",
@@ -114,5 +117,11 @@ export const fr = {
   unmute: "Réafficher",
   block: "Bloquer",
   chatFiltered: "[message masqué : lien ou numéro]",
+  onlineCopyManual: "Appuyez sur Ctrl+C (ou maintenez appuyé sur le champ) pour copier le lien.",
+  onlineShare: "Partager",
+  resignConfirm: "Abandonner la partie ?",
+  resignYes: "Oui, abandonner",
+  resignNo: "Non, continuer",
+  onlineJoiningInvite: "Connexion à la partie de votre ami…",
   capturedCount: "Pièces capturées : {count}"
 };

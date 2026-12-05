@@ -69,6 +69,9 @@ export const en = {
   chatShow: "Show the conversation",
   chatPersonaFallback: "Opponent",
   onlineLobby: "Online lobby",
+  onlinePlayNow: "Play now",
+  onlineHostGame: "Host a game",
+  onlineInviteSection: "Join with an invite link",
   onlineName: "Your name",
   onlineHost: "Host a game",
   onlineHostPublic: "Public game",
@@ -114,5 +117,11 @@ export const en = {
   unmute: "Unmute",
   block: "Block",
   chatFiltered: "[message hidden: link or number]",
+  onlineCopyManual: "Press Ctrl+C (or long-press the field) to copy the link.",
+  onlineShare: "Share",
+  resignConfirm: "Resign the game?",
+  resignYes: "Yes, resign",
+  resignNo: "No, keep playing",
+  onlineJoiningInvite: "Joining your friend's game…",
   capturedCount: "Pieces captured: {count}"
 };

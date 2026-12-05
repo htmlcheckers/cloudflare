@@ -27,7 +27,8 @@ export function createApp({
   scheduler,
   rng,
   createAudio,
-  reload = () => globalThis.location.reload()
+  reload = () => globalThis.location.reload(),
+  locationRef = globalThis.location
 } = {}) {
   const byId = (id) => doc.getElementById(id);
 
@@ -113,7 +114,8 @@ export function createApp({
   // --- online ---
   online = config && config.online
     ? createOnline({
-        doc, config, session, bus, i18n, panel, gameEl, center: byId("center"), storage,
+        doc, config, session, bus, i18n, panel, gameEl, center: byId("center"), storage, presenter,
+        locationRef,
         onGameStarted: () => { menu.isOpen = false; menu.hiddenMenu(); }
       })
     : null;
@@ -121,6 +123,12 @@ export function createApp({
   // --- menu ---
   menu = new Menu({ gameEl, session, i18n, sound, scores, presenter, getPersona: () => chat.persona, setNextPersona: (persona) => chat.setNextPersona(persona), getPersonaChoice: () => chat.personaChoice, setPersonaChoice: (choice) => chat.setPersonaChoice(choice), onRestart: reload, onOnline: online ? () => { menu.clearMenu(); online.open({ onBack: () => menu.createMenu() }); } : undefined, doc });
   menu.createMenu();
+
+  // An invite link (#join=...) opens the online lobby straight away and joins that game.
+  if (online && locationRef && typeof locationRef.hash === "string" && locationRef.hash.startsWith("#join=")) {
+    menu.clearMenu();
+    online.open({ onBack: () => menu.createMenu() });
+  }
 
   const versionEl = byId("app-version");
   if (versionEl && config) versionEl.textContent = `v${config.version}`;

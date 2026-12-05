@@ -1,14 +1,25 @@
 import { el } from "./dom.js";
 
+const RESIGN_CONFIRM_MS = 5000;
+
+const defaultSchedule = (callback, ms) => {
+  const id = setTimeout(callback, ms);
+  return () => clearTimeout(id);
+};
+
 /**
- * In-game controls for online play: resign, draw offers, rematch offers,
- * connection notices. Driven by RemoteOpponent events.
+ * In-game controls for online play: resign (with inline confirmation), draw offers,
+ * rematch offers, connection notices. Driven by RemoteOpponent events.
+ *
+ * `schedule(callback, ms)` returns a cancel function (injectable for tests).
  */
 export class OnlineControls {
-  constructor({ container, i18n, remote, onRematchAgreed = () => {} }) {
+  constructor({ container, i18n, remote, onRematchAgreed = () => {}, schedule = defaultSchedule }) {
     this.container = container;
     this.i18n = i18n;
     this.remote = remote;
+    this.schedule = schedule;
+    this.cancelConfirm = null;
     this.notice = el("div", { class: "online-notice", role: "status", "aria-live": "polite" });
     this.actionsEl = el("div", { class: "online-actions" });
     this.root = el("div", { id: "online-controls", class: "online-controls" }, this.notice, this.actionsEl);
@@ -24,13 +35,22 @@ export class OnlineControls {
     return el("button", { class: "online-button", type: "button", id, onclick }, this.#t(key));
   }
 
+  /** Every change of the action row goes through here so a pending confirmation is always dropped. */
+  #setActions(...nodes) {
+    if (this.cancelConfirm) {
+      this.cancelConfirm();
+      this.cancelConfirm = null;
+    }
+    this.actionsEl.replaceChildren(...nodes);
+  }
+
   setNotice(key) {
     this.notice.textContent = key ? this.#t(key) : "";
   }
 
   showIdle() {
-    this.actionsEl.replaceChildren(
-      this.#button("resign", () => this.remote.resign(), "online-resign"),
+    this.#setActions(
+      this.#button("resign", () => this.#askResign(), "online-resign"),
       this.#button("offerDraw", () => {
         this.remote.offerDraw();
         this.setNotice("onlineDrawSent");
@@ -38,8 +58,30 @@ export class OnlineControls {
     );
   }
 
+  /** First click on Resign: ask "Resign the game?" and revert by itself after a few seconds. */
+  #askResign() {
+    const yes = this.#button("resignYes", () => {
+      this.#setActions();
+      this.setNotice("");
+      this.remote.resign();
+    }, "online-resign-yes");
+    const no = this.#button("resignNo", () => this.#revertResign(), "online-resign-no");
+    this.setNotice("resignConfirm");
+    this.#setActions(yes, no);
+    this.cancelConfirm = this.schedule(() => {
+      this.cancelConfirm = null;
+      this.#revertResign();
+    }, RESIGN_CONFIRM_MS);
+    no.focus();
+  }
+
+  #revertResign() {
+    this.setNotice("");
+    this.showIdle();
+  }
+
   showOffer(acceptKey, onAccept, onDecline) {
-    this.actionsEl.replaceChildren(
+    this.#setActions(
       this.#button("drawAccept", onAccept, "online-accept"),
       this.#button("drawDecline", onDecline, "online-decline")
     );
@@ -47,7 +89,7 @@ export class OnlineControls {
 
   /** Remove the game buttons once the game is over (rematch is offered by the overlay). */
   gameOver() {
-    this.actionsEl.replaceChildren();
+    this.#setActions();
   }
 
   handle(event) {
@@ -78,7 +120,7 @@ export class OnlineControls {
         break;
       case "abandon-available":
         this.setNotice("onlineOpponentDisconnected");
-        this.actionsEl.replaceChildren(this.#button("onlineClaimWin", () => this.remote.claimAbandon(), "online-claim"));
+        this.#setActions(this.#button("onlineClaimWin", () => this.remote.claimAbandon(), "online-claim"));
         break;
       case "problem":
         this.setNotice("onlineProblem");
@@ -90,6 +132,7 @@ export class OnlineControls {
   }
 
   dispose() {
+    this.#setActions();
     this.root.remove();
   }
 }

@@ -35,6 +35,8 @@ export function createOnline({
   RTC = globalThis.RTCPeerConnection,
   locationRef = globalThis.location,
   clipboard = globalThis.navigator && globalThis.navigator.clipboard,
+  share = globalThis.navigator && typeof globalThis.navigator.share === "function" ? (data) => globalThis.navigator.share(data) : null,
+  presenter = null,
   onGameStarted = () => {},
   getTurnstileToken = null,
   nodeOptions = {}
@@ -48,7 +50,9 @@ export function createOnline({
     hostId: null,
     onBack: () => {},
     name: sanitizeName(storage ? storage.get("onlineName", "") : "", "Player"),
-    visibilityHandler: null
+    visibilityHandler: null,
+    rematchRequested: false,
+    rematchIncoming: false
   };
 
   const run = async (task, errorKey) => {
@@ -120,10 +124,20 @@ export function createOnline({
       run(async () => (await ensureNode()).joinInvite(inviteFrom(text)), "onlineGameTaken"),
     async onCopy(url) {
       try {
+        if (!clipboard || typeof clipboard.writeText !== "function") throw new Error("no clipboard");
         await clipboard.writeText(url);
-        view.setError("onlineLinkCopied");
+        view.setNotice("onlineLinkCopied");
       } catch {
-        /* the link stays visible in the field */
+        view.selectInviteField();
+        view.setNotice("onlineCopyManual");
+      }
+    },
+    async onShare(url) {
+      if (!share) return;
+      try {
+        await share({ url, title: i18n.t("title") });
+      } catch {
+        /* cancelled by the player: nothing to report */
       }
     },
     onBack() {
@@ -134,9 +148,34 @@ export function createOnline({
     }
   };
 
-  const view = new LobbyView({ gameEl, i18n, actions, name: state.name });
+  const view = new LobbyView({ gameEl, i18n, actions, name: state.name, canShare: Boolean(share), storage });
+
+  const resetRematch = () => {
+    state.rematchRequested = false;
+    state.rematchIncoming = false;
+  };
+
+  /** Mirror rematch events into the game-over dialog (the overlay hides #online-controls). */
+  function trackRematch(event) {
+    if (event.type === "rematch-offer" && !state.rematchRequested) {
+      state.rematchIncoming = true;
+      if (presenter) {
+        presenter.setGameOverNotice(i18n.t("rematchOffered"));
+        presenter.setRematchLabel(i18n.t("drawAccept"));
+        presenter.disableRematch(false);
+      }
+    } else if (event.type === "rematch-declined") {
+      resetRematch();
+      if (presenter) {
+        presenter.setGameOverNotice(i18n.t("rematchDeclined"));
+        presenter.setRematchLabel("");
+        presenter.disableRematch(false);
+      }
+    }
+  }
 
   function startGame(game) {
+    resetRematch();
     view.hide();
     if (state.controls) state.controls.dispose();
     const remote = new RemoteOpponent({
@@ -144,6 +183,7 @@ export function createOnline({
       name: state.name,
       onEvent: (event) => {
         if (state.controls) state.controls.handle(event);
+        trackRematch(event);
         if (event.type === "rematch-agreed") startRematch();
       }
     });
@@ -158,6 +198,7 @@ export function createOnline({
   function startRematch() {
     const overlay = gameEl.querySelector("#game-over");
     if (overlay) overlay.remove();
+    resetRematch();
     state.controls.setNotice("");
     state.controls.showIdle();
     session.configure({ humanColor: opposite(session.humanColor) });
@@ -174,19 +215,31 @@ export function createOnline({
       view.show();
       view.setStatus({ state: "connecting" });
       const pending = locationRef && locationRef.hash && locationRef.hash.startsWith("#join=") ? locationRef.hash : null;
+      if (pending) view.setNotice("onlineJoiningInvite");
+      let joining = false;
       return run(async () => {
         const node = await ensureNode();
         if (pending) {
           locationRef.hash = "";
+          joining = true;
           await node.joinInvite(inviteFrom(pending));
         }
-      }, "onlineFailed");
+      }, () => (joining ? "onlineGameTaken" : "onlineFailed"));
     },
     /** Rematch button of the game-over dialog during an online game. */
     rematch() {
       if (!state.remote) return;
       state.controls.setNotice("rematchWaiting");
-      state.remote.offerRematch();
+      if (presenter) {
+        presenter.setGameOverNotice(i18n.t("rematchWaiting"));
+        presenter.disableRematch(true);
+      }
+      if (state.rematchIncoming) {
+        state.remote.answerRematch(true); // the opponent asked first: this is "Accept"
+      } else {
+        state.rematchRequested = true;
+        state.remote.offerRematch();
+      }
     },
     /** Leave the lobby and release every timer and connection. */
     stop() {
