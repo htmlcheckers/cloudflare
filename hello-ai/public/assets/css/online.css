@@ -2,6 +2,63 @@
 .menu-lobby { max-height: 92vh; overflow-y: auto; text-align: left; }
 .menu-lobby .lobby-status { font-size: 0.9em; opacity: 0.85; margin: 0.25em 0 0.5em; }
 .menu-lobby .lobby-status[data-state="failed"] { color: #b3261e; opacity: 1; }
+.menu-lobby .lobby-status-row {
+  grid-row: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45em;
+}
+.menu-lobby .lobby-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45em;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 24px;
+  box-sizing: border-box;
+  padding: 3px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 999px;
+  background: rgba(55, 29, 14, 0.2);
+  color: #fff;
+  font-size: 11px;
+  line-height: 1.25;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.menu-lobby .lobby-status::before {
+  content: "";
+  flex: 0 0 0.5rem;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: #d7d7d7;
+}
+.menu-lobby .lobby-status[data-state="connecting"]::before,
+.menu-lobby .lobby-status[data-state="seed"]::before { background: #ffe078; }
+.menu-lobby .lobby-status[data-state="online"]::before { background: #6ee187; }
+.menu-lobby .lobby-status[data-state="failed"]::before { background: #b3261e; }
+.menu-lobby #lobby-retry {
+  min-height: 30px;
+  padding: 3px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  border-radius: 999px;
+  background: #fff5e3;
+  color: #3d281b;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+@keyframes lobby-status-pulse {
+  50% { opacity: 0.35; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .menu-lobby .lobby-status[data-state="connecting"]::before {
+    animation: lobby-status-pulse 1.2s ease-in-out infinite;
+  }
+}
 .menu-lobby .lobby-error { min-height: 1.2em; color: #b3261e; font-size: 0.9em; }
 .menu-lobby input[type="text"], .menu-lobby select { max-width: 100%; box-sizing: border-box; }
 .lobby-list { list-style: none; margin: 0.25em 0 0.75em; padding: 0; max-height: 28vh; overflow-y: auto; }
@@ -51,7 +108,7 @@
   font-size: clamp(21px, 5vw, 27px);
 }
 .menu-lobby .lobby-status {
-  grid-row: 2;
+  grid-row: auto;
 }
 .menu-lobby .lobby-player {
   grid-row: 3;

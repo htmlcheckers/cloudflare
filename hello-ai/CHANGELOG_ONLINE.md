@@ -32,3 +32,7 @@ Format: **what changed / how to verify / how to roll back**.
 - The lobby is now a compact, viewport-fitted layout: Quick match is the primary action, Host and invite-link controls are collapsed sections, and open games are a short scrollable list.
 - Files: ui/lobby-view.js, online.js, online.css, locales. Tests: tests/phase1-u1.test.js.
 - Verify: open Online on a 360x640 viewport; no manual scrolling should be needed to reach Quick match. Roll back: revert the lobby view and CSS changes.
+
+## U6
+- Lobby connection state is now shown as a colored status pill, with a Retry action after failure; connecting animation respects reduced-motion preferences. Online peer counts now say "About … players online" in English and French.
+- Verify: test each status, force the first session request to fail, then Retry; see tests/phase1-u6.test.js. Roll back: revert the U6 source, style, locale, and test changes.

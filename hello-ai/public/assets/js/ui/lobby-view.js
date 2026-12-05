@@ -4,7 +4,7 @@ import { el } from "./dom.js";
  * The online lobby screen. Pure view: it renders what it is told (status,
  * open games) and reports what the player chose through `actions`.
  *
- * actions: { onHost({ruleset, color, visibility}), onQuickMatch(ruleset), onJoin(listing),
+ * actions: { onHost({ruleset, color, visibility}), onQuickMatch(ruleset), onJoin(listing), onRetry(),
  *            onJoinInvite(text), onCancelHost(), onName(name), onBack(), onCopy(url), onShare(url) }
  *
  * Messages: `setError` (red, role="alert") and `setNotice` (neutral, role="status") are
@@ -54,6 +54,14 @@ export class LobbyView {
     this.visibility.addEventListener("change", () => this.#store("onlineVisibility", this.visibility.value));
     this.inviteInput = input("lobby-invite", "", t("onlineInviteLabel"));
     this.statusEl = el("div", { class: "lobby-status", role: "status", "aria-live": "polite" });
+    this.retryButton = el("button", {
+      class: "lobby-retry",
+      id: "lobby-retry",
+      type: "button",
+      hidden: true,
+      onclick: () => this.actions.onRetry()
+    }, t("onlineRetry"));
+    const statusRow = el("div", { class: "lobby-status-row" }, this.statusEl, this.retryButton);
     this.errorEl = el("div", { class: "lobby-error", role: "alert" });
     this.noticeEl = el("div", { class: "lobby-notice", role: "status", "aria-live": "polite" });
     this.listEl = el("ul", { class: "lobby-list", id: "lobby-list", "aria-label": t("onlineOpenGames") });
@@ -91,7 +99,7 @@ export class LobbyView {
       el("header", { class: "lobby-header" },
         el("div", { class: "menu-title", id: "lobby-title" }, t("onlineLobby")),
         nameRow,
-        this.statusEl
+        statusRow
       ),
       this.errorEl,
       this.noticeEl,
@@ -144,6 +152,7 @@ export class LobbyView {
     }[state] || "onlineStatusOffline";
     this.statusEl.textContent = this.#t(key, { peers });
     this.statusEl.dataset.state = state;
+    this.retryButton.hidden = state !== "failed";
   }
 
   /** Red message for failures. Showing one clears the neutral notice. */
@@ -172,7 +181,7 @@ export class LobbyView {
   setBusy(busy) {
     this.busy = busy;
     if (!this.root) return;
-    for (const button of [this.hostButton, this.quickButton, this.joinInviteButton]) button.disabled = busy;
+    for (const button of [this.hostButton, this.quickButton, this.joinInviteButton, this.retryButton]) button.disabled = busy;
     this.root.setAttribute("aria-busy", String(busy));
     this.#renderListings();
   }

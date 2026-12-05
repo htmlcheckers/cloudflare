@@ -71,7 +71,13 @@ export function createOnline({
   async function ensureNode() {
     if (state.node && ["connecting", "seed", "online"].includes(state.node.state)) return state.node;
     const client = new BootstrapClient({ fetchImpl, base: config.apiBase || "", getTurnstileToken });
-    const { pub } = await client.keys();
+    let pub;
+    try {
+      ({ pub } = await client.keys());
+    } catch (error) {
+      view.setStatus({ state: "failed" });
+      throw error;
+    }
     const node = new OnlineNode({
       suite: createSuite({ serverPublicJwk: pub }),
       api: client,
@@ -122,6 +128,16 @@ export function createOnline({
       run(async () => (await ensureNode()).joinListing({ owner: listing.owner, id: listing.id }), "onlineGameTaken"),
     onJoinInvite: (text) =>
       run(async () => (await ensureNode()).joinInvite(inviteFrom(text)), "onlineGameTaken"),
+    onRetry: () =>
+      run(async () => {
+        if (state.node) state.node.stop();
+        if (state.visibilityHandler) doc.removeEventListener("visibilitychange", state.visibilityHandler);
+        state.visibilityHandler = null;
+        state.node = null;
+        state.hostId = null;
+        view.setWaiting(false);
+        await ensureNode();
+      }, "onlineFailed"),
     async onCopy(url) {
       try {
         if (!clipboard || typeof clipboard.writeText !== "function") throw new Error("no clipboard");
