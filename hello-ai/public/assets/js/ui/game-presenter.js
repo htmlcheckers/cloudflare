@@ -52,7 +52,7 @@ export class GamePresenter {
   dispose() {
     this.timers.forEach((timer) => clearTimeout(timer));
     this.timers.clear();
-    this.gameEl.querySelector("#game-over")?.remove();
+    this.gameEl.ownerDocument.getElementById("game-over")?.remove();
   }
 
   /** Feedback line inside the game-over dialog (online rematch). Remembered until the next game starts. */
@@ -176,7 +176,7 @@ export class GamePresenter {
         el("div", { class: "game-over-actions" }, rematchButton, restartButton)
       )
     );
-    this.gameEl.appendChild(overlay);
+    this.gameEl.ownerDocument.body.appendChild(overlay);
     rematchButton.addEventListener("click", () => this.onRematch());
     restartButton.addEventListener("click", () => this.onExit());
     this.overNoticeEl = noticeEl;

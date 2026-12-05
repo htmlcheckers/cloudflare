@@ -232,6 +232,32 @@ test("chat-open layout state follows the chat panel visibility", () => {
   normalChat.activate();
   assert.equal(normalPanel.hidden, false, "chat opens by default at 650px viewport height in every game mode");
   assert.equal(normalCenter.classList.contains("chat-open"), true);
+
+  const overlayCenter = doc.createElement("div");
+  const overlayPanel = doc.createElement("section");
+  overlayPanel.hidden = true;
+  const overlayToggle = doc.createElement("button");
+  const overlayChat = new ChatPanel({
+    center: overlayCenter,
+    toggleButton: overlayToggle,
+    panel: overlayPanel,
+    log: doc.createElement("div"),
+    personaLabel: doc.createElement("span"),
+    form: doc.createElement("form"),
+    input: doc.createElement("input"),
+    sendButton: doc.createElement("button"),
+    i18n,
+    matchMedia: (query) => ({
+      matches: query === "(max-width: 900px), (max-height: 720px)" ||
+        query === "(min-height: 650px)" ||
+        query === "(max-width: 600px) and (max-height: 720px)",
+      addEventListener() {}
+    })
+  });
+  overlayChat.activate();
+  assert.equal(overlayPanel.hidden, true, "short mobile screens keep chat closed by default");
+  overlayToggle.click();
+  assert.equal(overlayPanel.hidden, false, "the chat toggle opens the overlay on short mobile screens");
 });
 
 test("small-screen toolbar toggle reveals and hides the game controls", () => {

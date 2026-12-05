@@ -68,6 +68,7 @@ test("the game-over dialog shows rematch feedback and disables the button", asyn
   const { bus, presenter } = make();
   bus.emit("game:over", over);
   await wait(1100); // the dialog appears one second after the game ends
+  assert.equal(overlay().parentElement, doc.body, "dialog is outside the board's stacking context");
   const button = overlay().querySelector(".game-over-button");
   const notice = overlay().querySelector(".game-over-notice");
   assert.equal(notice.getAttribute("role"), "status");
@@ -88,6 +89,7 @@ test("the game-over dialog shows rematch feedback and disables the button", asyn
   presenter.setRematchLabel("");
   assert.equal(button.textContent, "rematchGame", "empty label restores the default");
   presenter.dispose();
+  assert.equal(overlay(), null, "disposing the presenter removes the dialog from the document");
 });
 
 test("feedback set before the dialog exists is applied when it opens, and a new game clears it", async () => {

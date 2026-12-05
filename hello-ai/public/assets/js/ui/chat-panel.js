@@ -20,6 +20,7 @@ export class ChatPanel {
     this.compact = mediaQuery("(max-width: 900px), (max-height: 720px)");
     this.tallPhone = mediaQuery("(max-width: 600px) and (min-height: 800px)");
     this.stackedViewport = mediaQuery("(min-height: 650px)");
+    this.mobileOverlay = mediaQuery("(max-width: 600px) and (max-height: 720px)");
 
     toggleButton.addEventListener("click", () => this.toggle());
     form.addEventListener("submit", (event) => {
@@ -35,6 +36,7 @@ export class ChatPanel {
     this.compact.addEventListener("change", updateViewport);
     this.tallPhone.addEventListener("change", updateViewport);
     this.stackedViewport.addEventListener("change", updateViewport);
+    this.mobileOverlay.addEventListener("change", updateViewport);
     i18n.onChange(() => this.applyLanguage());
     this.applyLanguage();
   }
@@ -122,8 +124,7 @@ export class ChatPanel {
 
   #shouldOpenByDefault() {
     return this.tallPhone.matches ||
-      this.stackedViewport.matches ||
-      !this.compact.matches;
+      (!this.mobileOverlay.matches && (this.stackedViewport.matches || !this.compact.matches));
   }
 
   applyLanguage() {
