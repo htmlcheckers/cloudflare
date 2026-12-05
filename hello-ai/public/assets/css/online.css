@@ -27,3 +27,196 @@
 .game-over-card .game-over-notice { margin: -12px 0 16px; min-height: 1.2em; font-size: 15px; }
 .game-over-card .game-over-notice:empty { margin: 0; min-height: 0; }
 .game-over-button:disabled { opacity: 0.6; cursor: wait; transform: none; }
+
+/* phase1:U5 */
+.menu-lobby {
+  width: min(390px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
+  padding: 12px 16px;
+  overflow-y: auto;
+  border-radius: 18px;
+  background: rgb(155, 91, 46);
+  scrollbar-gutter: stable;
+}
+.menu-lobby .lobby-header {
+  display: grid;
+  grid-template-columns: 1fr;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 6px;
+}
+.menu-lobby .lobby-header .menu-title {
+  margin: 0;
+  font-size: clamp(21px, 5vw, 27px);
+}
+.menu-lobby .lobby-status {
+  grid-row: 2;
+}
+.menu-lobby .lobby-player {
+  grid-row: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.menu-lobby .lobby-player-label {
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.menu-lobby #lobby-name {
+  width: min(170px, 55%);
+  min-height: 36px;
+  padding: 5px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  border-radius: 8px;
+  background: rgba(255, 250, 240, 0.96);
+  color: #3d281b;
+}
+.menu-lobby .lobby-status {
+  min-height: 16px;
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.25;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.menu-lobby .lobby-error,
+.menu-lobby .lobby-notice {
+  min-height: 0;
+  margin: 3px 0;
+  font-size: 12px;
+}
+.menu-lobby .lobby-error:empty,
+.menu-lobby .lobby-notice:empty { display: none; }
+.menu-lobby .lobby-section {
+  margin-top: 7px;
+  padding: 8px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 10px;
+  background: rgba(55, 29, 14, 0.12);
+}
+.menu-lobby .lobby-section h3 {
+  margin: 0 0 4px;
+  color: #fff;
+  font-size: 14px;
+  line-height: 1.2;
+}
+.menu-lobby .lobby-section summary {
+  min-height: 32px;
+  padding: 6px 2px 2px;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.menu-lobby .lobby-section .setup-control {
+  margin-top: 5px;
+  font-size: 13px;
+}
+.menu-lobby .lobby-section .setup-control .submenu {
+  margin: 0;
+  font-size: 12px;
+  text-shadow: none;
+}
+.menu-lobby select,
+.menu-lobby input[type="text"] {
+  min-height: 36px;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  border-radius: 8px;
+  background: #fffaf0;
+  color: #3d281b;
+  font: inherit;
+  padding: 5px 8px;
+}
+.menu-lobby #lobby-quick,
+.menu-lobby #lobby-host,
+.menu-lobby #lobby-join-invite {
+  width: 100%;
+  min-height: 44px;
+  margin: 7px 0 0;
+  border: 1px solid #fff5e3;
+  border-radius: 9px;
+  background: #fff5e3;
+  box-shadow: 0 3px 0 #c6a575;
+  color: #3d281b;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.1;
+  text-shadow: none;
+}
+.menu-lobby #lobby-quick {
+  min-height: 48px;
+  font-size: 16px;
+}
+.menu-lobby #lobby-host,
+.menu-lobby #lobby-join-invite {
+  min-height: 40px;
+  background: rgba(255, 250, 240, 0.9);
+  font-size: 14px;
+}
+.menu-lobby .lobby-waiting {
+  margin: 7px 0;
+  padding: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 12px;
+}
+.menu-lobby .lobby-waiting button {
+  min-height: 36px;
+  font-size: 12px;
+}
+.menu-lobby .lobby-open-games { padding-top: 6px; }
+.menu-lobby .lobby-list {
+  max-height: 84px;
+  margin: 2px 0 0;
+  overflow-y: auto;
+}
+.menu-lobby .lobby-game,
+.menu-lobby .lobby-empty {
+  min-height: 38px;
+  padding: 4px 0;
+  border-bottom-color: rgba(255, 255, 255, 0.18);
+  font-size: 12px;
+  color: #fff;
+}
+.menu-lobby .lobby-game-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-lobby .lobby-join {
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  border-radius: 8px;
+  background: #fffaf0;
+  color: #3d281b;
+}
+.menu-lobby .lobby-privacy {
+  max-height: 32px;
+  margin: 6px 0 2px;
+  overflow: hidden;
+  font-size: 10px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+}
+.menu-lobby #lobby-back {
+  min-height: 36px;
+  margin-top: 4px;
+  font-size: 13px;
+}
+
+@media (max-height: 520px), (max-width: 380px) {
+  .menu-lobby {
+    width: calc(100vw - 12px);
+    max-height: calc(100dvh - 12px);
+    padding: 8px 10px;
+  }
+  .menu-lobby .lobby-header .menu-title { font-size: 20px; }
+  .menu-lobby .lobby-section { margin-top: 5px; padding: 6px 8px; }
+  .menu-lobby .lobby-section h3,
+  .menu-lobby .lobby-section summary { font-size: 13px; }
+  .menu-lobby #lobby-quick { min-height: 44px; }
+  .menu-lobby .lobby-list { max-height: 52px; }
+  .menu-lobby .lobby-privacy { display: none; }
+}

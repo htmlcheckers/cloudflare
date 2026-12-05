@@ -11,12 +11,13 @@ import { el } from "./dom.js";
  * mutually exclusive: showing one clears the other.
  */
 export class LobbyView {
-  constructor({ gameEl, i18n, actions, name = "", canShare = false }) {
+  constructor({ gameEl, i18n, actions, name = "", canShare = false, storage = null }) {
     this.gameEl = gameEl;
     this.i18n = i18n;
     this.actions = actions;
     this.name = name;
     this.canShare = canShare;
+    this.storage = storage;
     this.root = null;
     this.inviteField = null;
     this.listings = [];
@@ -37,11 +38,20 @@ export class LobbyView {
       choices.forEach(([value, label]) => node.append(el("option", { value }, label)));
       return node;
     };
+    const rememberedRuleset = this.#stored("onlineRuleset", "international");
+    const rememberedColor = this.#stored("onlineColor", "white");
+    const rememberedVisibility = this.#stored("onlineVisibility", "public");
     this.nameInput = input("lobby-name", this.name);
     this.nameInput.addEventListener("change", () => this.actions.onName(this.nameInput.value));
     this.ruleset = select("lobby-ruleset", [["international", t("internationalDraughts")], ["british", t("britishDraughts")]]);
     this.color = select("lobby-color", [["white", t("white")], ["black", t("black")]]);
     this.visibility = select("lobby-visibility", [["public", t("onlineHostPublic")], ["private", t("onlineHostPrivate")]]);
+    this.ruleset.value = ["international", "british"].includes(rememberedRuleset) ? rememberedRuleset : "international";
+    this.color.value = ["white", "black"].includes(rememberedColor) ? rememberedColor : "white";
+    this.visibility.value = ["public", "private"].includes(rememberedVisibility) ? rememberedVisibility : "public";
+    this.ruleset.addEventListener("change", () => this.#store("onlineRuleset", this.ruleset.value));
+    this.color.addEventListener("change", () => this.#store("onlineColor", this.color.value));
+    this.visibility.addEventListener("change", () => this.#store("onlineVisibility", this.visibility.value));
     this.inviteInput = input("lobby-invite", "", t("onlineInviteLabel"));
     this.statusEl = el("div", { class: "lobby-status", role: "status", "aria-live": "polite" });
     this.errorEl = el("div", { class: "lobby-error", role: "alert" });
@@ -54,29 +64,58 @@ export class LobbyView {
     const row = (label, control, id) =>
       el("div", { class: "setup-control", id: `${id}-control` }, el("label", { class: "submenu", for: control.id }, label), control);
 
+    const nameRow = el("div", { class: "lobby-player" },
+      el("span", { class: "lobby-player-label" }, t("onlineName")),
+      this.nameInput
+    );
+    const playSection = el("section", { class: "lobby-section lobby-play" },
+      el("h3", {}, t("onlinePlayNow")),
+      row(t("ruleset"), this.ruleset, "lobby-ruleset"),
+      this.quickButton
+    );
+    const hostSection = el("details", { class: "lobby-section lobby-host" },
+      el("summary", {}, t("onlineHostGame")),
+      row(t("playerColor"), this.color, "lobby-color"),
+      row(t("onlineHost"), this.visibility, "lobby-visibility"),
+      this.hostButton
+    );
+    const inviteSection = el("details", { class: "lobby-section lobby-invite" },
+      el("summary", {}, t("onlineInviteSection")),
+      row(t("onlineInviteLabel"), this.inviteInput, "lobby-invite"),
+      this.joinInviteButton
+    );
+
     this.root = el(
       "div",
       { id: "lobby", class: "menu menu-lobby", role: "dialog", "aria-labelledby": "lobby-title" },
-      el("div", { class: "menu-title", id: "lobby-title" }, t("onlineLobby")),
-      this.statusEl,
+      el("header", { class: "lobby-header" },
+        el("div", { class: "menu-title", id: "lobby-title" }, t("onlineLobby")),
+        nameRow,
+        this.statusEl
+      ),
       this.errorEl,
       this.noticeEl,
-      row(t("onlineName"), this.nameInput, "lobby-name"),
-      row(t("ruleset"), this.ruleset, "lobby-ruleset"),
-      row(t("playerColor"), this.color, "lobby-color"),
-      row(t("onlineHost"), this.visibility, "lobby-visibility"),
-      this.hostButton,
-      this.quickButton,
+      playSection,
+      hostSection,
+      inviteSection,
       this.waitingEl,
-      el("div", { class: "lobby-games-title submenu" }, t("onlineOpenGames")),
-      this.listEl,
-      row(t("onlineInviteLabel"), this.inviteInput, "lobby-invite"),
-      this.joinInviteButton,
+      el("section", { class: "lobby-section lobby-open-games" },
+        el("h3", {}, t("onlineOpenGames")),
+        this.listEl
+      ),
       el("p", { class: "lobby-privacy" }, t("onlinePrivacyNotice")),
       el("button", { class: "submenu setup-back", id: "lobby-back", type: "button", onclick: () => this.actions.onBack() }, t("back"))
     );
     this.gameEl.appendChild(this.root);
     this.#renderListings();
+  }
+
+  #stored(key, fallback) {
+    return this.storage ? this.storage.get(key, fallback) : fallback;
+  }
+
+  #store(key, value) {
+    if (this.storage) this.storage.set(key, value);
   }
 
   hide() {

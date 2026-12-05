@@ -70,3 +70,33 @@ test("Copy always shown for private games; Share only when the browser can share
   view.setWaiting(true, null);
   assert.equal(root.querySelector("#lobby-share"), null, "public games have no link to share");
 });
+
+test("the compact lobby restores and remembers game selections", () => {
+  const values = new Map([
+    ["onlineRuleset", "british"],
+    ["onlineColor", "black"],
+    ["onlineVisibility", "private"]
+  ]);
+  const storage = {
+    get: (key, fallback) => values.has(key) ? values.get(key) : fallback,
+    set: (key, value) => values.set(key, value)
+  };
+  const { root } = make({ storage });
+  assert.equal(root.querySelector("#lobby-ruleset").value, "british");
+  assert.equal(root.querySelector("#lobby-color").value, "black");
+  assert.equal(root.querySelector("#lobby-visibility").value, "private");
+  assert.ok(root.querySelector(".lobby-play"));
+  assert.ok(root.querySelector(".lobby-host"));
+  assert.ok(root.querySelector(".lobby-invite"));
+  assert.equal(root.querySelector(".lobby-host").open, false);
+
+  root.querySelector("#lobby-ruleset").value = "international";
+  root.querySelector("#lobby-ruleset").dispatchEvent(new dom.window.Event("change"));
+  root.querySelector("#lobby-color").value = "white";
+  root.querySelector("#lobby-color").dispatchEvent(new dom.window.Event("change"));
+  root.querySelector("#lobby-visibility").value = "public";
+  root.querySelector("#lobby-visibility").dispatchEvent(new dom.window.Event("change"));
+  assert.equal(values.get("onlineRuleset"), "international");
+  assert.equal(values.get("onlineColor"), "white");
+  assert.equal(values.get("onlineVisibility"), "public");
+});

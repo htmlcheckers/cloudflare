@@ -148,7 +148,7 @@ export function createOnline({
     }
   };
 
-  const view = new LobbyView({ gameEl, i18n, actions, name: state.name, canShare: Boolean(share) });
+  const view = new LobbyView({ gameEl, i18n, actions, name: state.name, canShare: Boolean(share), storage });
 
   const resetRematch = () => {
     state.rematchRequested = false;

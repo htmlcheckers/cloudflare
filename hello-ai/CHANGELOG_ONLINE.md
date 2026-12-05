@@ -27,3 +27,8 @@ Format: **what changed / how to verify / how to roll back**.
 - Opening an invite URL (`#join=...`) in a fresh tab opens the online lobby by itself, shows "Joining your friend's game…" and joins. A failed join shows "That game is no longer available." and stays in the lobby.
 - Files: app.js, online.js, locales. Tests: tests/phase1-u4.test.js (createOnline level; the app.js startup hook is covered by manual case d).
 - Verify: manual checklist case (d). Roll back: revert; the manual path still works.
+
+## U5
+- The lobby is now a compact, viewport-fitted layout: Quick match is the primary action, Host and invite-link controls are collapsed sections, and open games are a short scrollable list.
+- Files: ui/lobby-view.js, online.js, online.css, locales. Tests: tests/phase1-u1.test.js.
+- Verify: open Online on a 360x640 viewport; no manual scrolling should be needed to reach Quick match. Roll back: revert the lobby view and CSS changes.
