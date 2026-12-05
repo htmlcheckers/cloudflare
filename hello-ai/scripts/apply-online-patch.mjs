@@ -23,6 +23,7 @@ export const NEW_MODULES = [
   "net/protocol.js",
   "net/sdp.js",
   "ui/lobby-view.js",
+  "ui/opponent-bar.js",
   "ui/online-controls.js"
 ];
 
@@ -42,7 +43,7 @@ const EN_KEYS = {
   onlineChatWarning: "Do not share personal details or money with people you meet online.",
   onlineOpponentLeft: "Your opponent has left the conversation.",
   onlineOpponentDisconnected: "Your opponent seems to be disconnected…", onlineReconnected: "Your opponent is back.",
-  onlineClaimWin: "Claim the win", onlineDrawSent: "Draw offered.",
+  onlineClaimWin: "Claim the win", onlineGameActions: "Game actions", onlineDrawSent: "Draw offered.",
   onlineProblem: "The game was stopped because the two positions no longer match.",
   resign: "Resign", offerDraw: "Offer a draw", drawOffered: "Your opponent offers a draw.",
   drawAccept: "Accept", drawDecline: "Decline", drawDeclined: "Draw declined.",
@@ -66,7 +67,7 @@ const FR_KEYS = {
   onlineChatWarning: "Ne communiquez ni données personnelles ni argent à des personnes rencontrées en ligne.",
   onlineOpponentLeft: "Votre adversaire a quitté la conversation.",
   onlineOpponentDisconnected: "Votre adversaire semble déconnecté…", onlineReconnected: "Votre adversaire est de retour.",
-  onlineClaimWin: "Réclamer la victoire", onlineDrawSent: "Nulle proposée.",
+  onlineClaimWin: "Réclamer la victoire", onlineGameActions: "Actions de la partie", onlineDrawSent: "Nulle proposée.",
   onlineProblem: "La partie est arrêtée : les deux positions ne correspondent plus.",
   resign: "Abandonner", offerDraw: "Proposer nulle", drawOffered: "Votre adversaire propose nulle.",
   drawAccept: "Accepter", drawDecline: "Refuser", drawDeclined: "Nulle refusée.",

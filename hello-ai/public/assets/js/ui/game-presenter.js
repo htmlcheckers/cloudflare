@@ -14,6 +14,7 @@ export class GamePresenter {
     this.getPersona = getPersona;
     this.messagesEl = messagesEl;
     this.gameEl = gameEl;
+    this.opponentBar = null;
     this.onExit = onExit;
     this.onRematch = onRematch;
     this.timers = new Set();
@@ -39,6 +40,11 @@ export class GamePresenter {
     this.boardView.highlightForced = enabled;
   }
 
+  setOpponentBar(bar) {
+    this.opponentBar = bar;
+    if (this.session.opponentKind === "remote") this.refreshTurn();
+  }
+
   get forcedHighlight() {
     return this.boardView.highlightForced;
   }
@@ -46,7 +52,7 @@ export class GamePresenter {
   dispose() {
     this.timers.forEach((timer) => clearTimeout(timer));
     this.timers.clear();
-    this.gameEl.querySelector("#game-over")?.remove();
+    this.gameEl.ownerDocument.getElementById("game-over")?.remove();
   }
 
   /** Feedback line inside the game-over dialog (online rematch). Remembered until the next game starts. */
@@ -103,21 +109,37 @@ export class GamePresenter {
   refreshTurn() {
     const session = this.session;
     if (session.status !== "playing") return;
+    let message = "";
     if (session.isHumanTurn()) {
       const legal = session.getLegalMoves();
       this.boardView.setInteractive({
         movable: [...legal.keys()],
         forced: session.getForcedCaptureSquares()
       });
-      this.messagesEl.textContent = this.i18n.t(session.humanColor === "white" ? "whiteTurn" : "blackTurn");
+      message = this.i18n.t(
+        session.opponentKind === "remote"
+          ? "yourTurn"
+          : session.humanColor === "white" ? "whiteTurn" : "blackTurn"
+      );
     } else {
       this.boardView.setInteractive({ movable: [], forced: [] });
+      if (session.opponentKind === "remote") {
+        message = this.i18n.t("waitingFor", {
+          name: session.opponent.peerName || this.i18n.t("onlineOpponent")
+        });
+      }
+    }
+    if (session.opponentKind === "remote" && this.opponentBar) {
+      this.opponentBar.setTurnMessage(message);
       this.messagesEl.textContent = "";
+    } else {
+      this.messagesEl.textContent = message;
     }
   }
 
   #onOver({ winnerColor, reason }) {
     this.boardView.setInteractive({ movable: [], forced: [] });
+    if (this.session.opponentKind === "remote" && this.opponentBar) this.opponentBar.setTurnMessage("");
     // Let the last move be seen before the dialog appears.
     const timer = setTimeout(() => {
       this.timers.delete(timer);
@@ -154,7 +176,7 @@ export class GamePresenter {
         el("div", { class: "game-over-actions" }, rematchButton, restartButton)
       )
     );
-    this.gameEl.appendChild(overlay);
+    this.gameEl.ownerDocument.body.appendChild(overlay);
     rematchButton.addEventListener("click", () => this.onRematch());
     restartButton.addEventListener("click", () => this.onExit());
     this.overNoticeEl = noticeEl;

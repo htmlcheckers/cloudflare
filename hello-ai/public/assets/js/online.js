@@ -6,6 +6,7 @@ import { OnlineNode } from "./net/node.js";
 import { createRtcConnectors } from "./net/peer-link.js";
 import { sanitizeName } from "./net/protocol.js";
 import { LobbyView } from "./ui/lobby-view.js";
+import { OpponentBar } from "./ui/opponent-bar.js";
 import { OnlineControls } from "./ui/online-controls.js";
 
 const clock = {
@@ -52,8 +53,20 @@ export function createOnline({
     name: sanitizeName(storage ? storage.get("onlineName", "") : "", "Player"),
     visibilityHandler: null,
     rematchRequested: false,
-    rematchIncoming: false
+    rematchIncoming: false,
+    opponentBar: null,
+    lastConnection: null,
+    client: null,
+    hideIp: false,
+    turnAvailable: false
   };
+  const opponentBar = new OpponentBar({
+    container: center,
+    i18n,
+    onClaimWin: () => state.remote && state.remote.claimAbandon()
+  });
+  state.opponentBar = opponentBar;
+  if (presenter) presenter.setOpponentBar(opponentBar);
 
   const run = async (task, errorKey) => {
     view.setError(null);
@@ -70,12 +83,31 @@ export function createOnline({
 
   async function ensureNode() {
     if (state.node && ["connecting", "seed", "online"].includes(state.node.state)) return state.node;
-    const client = new BootstrapClient({ fetchImpl, base: config.apiBase || "", getTurnstileToken });
-    const { pub } = await client.keys();
+    const client = new BootstrapClient({ fetchImpl, base: config.apiBase || "", getTurnstileToken, turnForMesh: config.turnForMesh === true });
+    state.client = client;
+    state.turnAvailable = false;
+    state.hideIp = false;
+    view.setHideIpAvailable(false);
+    view.setHideIp(false);
+    let pub;
+    try {
+      ({ pub } = await client.keys());
+    } catch (error) {
+      view.setStatus({ state: "failed" });
+      throw error;
+    }
     const node = new OnlineNode({
       suite: createSuite({ serverPublicJwk: pub }),
       api: client,
-      connectors: createRtcConnectors({ getIceServers: () => client.iceServers(), RTCPeerConnectionCtor: RTC }),
+      connectors: createRtcConnectors({
+        getIceServers: (kind) => client.iceServers(kind),
+        getIceTransportPolicy: (kind) => kind === "game" && state.hideIp ? "relay" : "all",
+        onConnectionInfo: (info) => {
+          state.lastConnection = info;
+          console.info("Online ICE connection", info);
+        },
+        RTCPeerConnectionCtor: RTC
+      }),
       clock,
       name: state.name,
       visible: () => doc.visibilityState !== "hidden",
@@ -89,6 +121,14 @@ export function createOnline({
     doc.addEventListener("visibilitychange", state.visibilityHandler);
     state.node = node;
     await node.start();
+    const servers = await client.iceServers("game");
+    state.turnAvailable = servers.some((server) => {
+      const urls = Array.isArray(server.urls) ? server.urls : [server.urls];
+      return urls.some((url) => typeof url === "string" && (url.startsWith("turn:") || url.startsWith("turns:")));
+    });
+    state.hideIp = state.turnAvailable;
+    view.setHideIpAvailable(state.turnAvailable);
+    view.setHideIp(state.hideIp);
     return node;
   }
 
@@ -98,6 +138,10 @@ export function createOnline({
   }
 
   const actions = {
+    onHideIp(enabled) {
+      state.hideIp = state.turnAvailable && Boolean(enabled);
+      view.setHideIp(state.hideIp);
+    },
     onName(name) {
       state.name = sanitizeName(name, "Player");
       if (storage) storage.set("onlineName", state.name);
@@ -116,12 +160,29 @@ export function createOnline({
       state.hostId = null;
       view.setWaiting(false);
     },
+    onWaitingTimeout: () =>
+      run(async () => {
+        if (state.node && state.hostId) await state.node.withdraw(state.hostId);
+        state.hostId = null;
+        view.setWaiting(false);
+        view.setNotice("onlineHostingTimedOut");
+      }, "onlineFailed"),
     onQuickMatch: (ruleset) =>
       run(async () => (await ensureNode()).quickMatch({ ruleset }), (error) => (error.message === "none-available" ? "onlineNoMatch" : "onlineFailed")),
     onJoin: (listing) =>
       run(async () => (await ensureNode()).joinListing({ owner: listing.owner, id: listing.id }), "onlineGameTaken"),
     onJoinInvite: (text) =>
       run(async () => (await ensureNode()).joinInvite(inviteFrom(text)), "onlineGameTaken"),
+    onRetry: () =>
+      run(async () => {
+        if (state.node) state.node.stop();
+        if (state.visibilityHandler) doc.removeEventListener("visibilitychange", state.visibilityHandler);
+        state.visibilityHandler = null;
+        state.node = null;
+        state.hostId = null;
+        view.setWaiting(false);
+        await ensureNode();
+      }, "onlineFailed"),
     async onCopy(url) {
       try {
         if (!clipboard || typeof clipboard.writeText !== "function") throw new Error("no clipboard");
@@ -183,12 +244,21 @@ export function createOnline({
       name: state.name,
       onEvent: (event) => {
         if (state.controls) state.controls.handle(event);
+        opponentBar.handleEvent(event);
         trackRematch(event);
         if (event.type === "rematch-agreed") startRematch();
       }
     });
+    remote.peerName = game.peerName;
     state.remote = remote;
     state.controls = new OnlineControls({ container: center, i18n, remote });
+    opponentBar.show({
+      name: game.peerName,
+      color: opposite(game.color),
+      playerName: state.name,
+      playerColor: game.color,
+      actions: state.controls.root
+    });
     session.configure({ ruleset: game.ruleset, humanColor: game.color, opponent: remote });
     session.start();
     new PeerChatController({ panel, i18n, doc }).start({ channel: game.channels.chat, peerName: game.peerName });
@@ -199,6 +269,7 @@ export function createOnline({
     const overlay = gameEl.querySelector("#game-over");
     if (overlay) overlay.remove();
     resetRematch();
+    opponentBar.resetConnection();
     state.controls.setNotice("");
     state.controls.showIdle();
     session.configure({ humanColor: opposite(session.humanColor) });
@@ -245,6 +316,8 @@ export function createOnline({
     stop() {
       if (state.visibilityHandler) doc.removeEventListener("visibilitychange", state.visibilityHandler);
       if (state.node) state.node.stop();
+      if (presenter) presenter.setOpponentBar(null);
+      opponentBar.dispose();
       state.node = null;
     },
     get active() {

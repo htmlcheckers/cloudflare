@@ -22,7 +22,13 @@ export class OnlineControls {
     this.cancelConfirm = null;
     this.notice = el("div", { class: "online-notice", role: "status", "aria-live": "polite" });
     this.actionsEl = el("div", { class: "online-actions" });
-    this.root = el("div", { id: "online-controls", class: "online-controls" }, this.notice, this.actionsEl);
+    this.content = el("div", { id: "online-controls", class: "online-controls" }, this.notice, this.actionsEl);
+    this.root = el(
+      "details",
+      { id: "online-controls-menu", class: "online-controls-menu" },
+      el("summary", {}, this.#t("onlineGameActions")),
+      this.content
+    );
     container.appendChild(this.root);
     this.showIdle();
   }
@@ -81,6 +87,7 @@ export class OnlineControls {
   }
 
   showOffer(acceptKey, onAccept, onDecline) {
+    this.root.open = true;
     this.#setActions(
       this.#button("drawAccept", onAccept, "online-accept"),
       this.#button("drawDecline", onDecline, "online-decline")
@@ -90,6 +97,7 @@ export class OnlineControls {
   /** Remove the game buttons once the game is over (rematch is offered by the overlay). */
   gameOver() {
     this.#setActions();
+    this.root.open = false;
   }
 
   handle(event) {
@@ -121,6 +129,7 @@ export class OnlineControls {
       case "abandon-available":
         this.setNotice("onlineOpponentDisconnected");
         this.#setActions(this.#button("onlineClaimWin", () => this.remote.claimAbandon(), "online-claim"));
+        this.root.open = true;
         break;
       case "problem":
         this.setNotice("onlineProblem");

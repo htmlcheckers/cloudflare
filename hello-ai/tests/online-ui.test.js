@@ -5,6 +5,9 @@ import { GameSession } from "../public/assets/js/app/game-session.js";
 import { EventBus } from "../public/assets/js/services/event-bus.js";
 import { createOnline } from "../public/assets/js/online.js";
 import { LobbyView } from "../public/assets/js/ui/lobby-view.js";
+import { OpponentBar } from "../public/assets/js/ui/opponent-bar.js";
+import { ChatPanel } from "../public/assets/js/ui/chat-panel.js";
+import { Toolbar } from "../public/assets/js/ui/toolbar.js";
 import { PeerChatController } from "../public/assets/js/chat/peer-chat-controller.js";
 import { makeEnv, workerFetch } from "./helpers/worker-env.js";
 import { makeFakeRtc } from "./helpers/fake-rtc.js";
@@ -41,6 +44,17 @@ test("lobby view renders listings, hides my own game and reports choices", () =>
   const root = doc.createElement("div");
   const view = new LobbyView({ gameEl: root, i18n, actions, name: "Ann" });
   view.show();
+  assert.equal(root.querySelector(".lobby-hide-ip").hidden, true, "the checkbox stays hidden until TURN is confirmed");
+  assert.equal(root.querySelector("#lobby-hide-ip-hint"), null, "no unavailable notice is shown");
+  view.setHideIpAvailable(true);
+  assert.equal(root.querySelector(".lobby-hide-ip").hidden, false);
+  view.setHideIp(true);
+  assert.equal(root.querySelector("#lobby-hide-ip").checked, true, "relay-only mode can default on once TURN is available");
+  root.querySelector("#lobby-hide-ip").checked = false;
+  root.querySelector("#lobby-hide-ip").dispatchEvent(new dom.window.Event("change"));
+  assert.equal(calls.at(-1)[0], "onHideIp");
+  view.setHideIp(false);
+  assert.equal(root.querySelector(".lobby-privacy").textContent, "onlinePrivacyNotice");
   view.setStatus({ state: "online", peers: 7 });
   assert.match(root.querySelector(".lobby-status").textContent, /onlineStatusOnline.*7/);
   view.setListings([
@@ -49,6 +63,13 @@ test("lobby view renders listings, hides my own game and reports choices", () =>
   ], "me");
   assert.equal(root.querySelectorAll(".lobby-game").length, 2);
   assert.equal(root.querySelectorAll(".lobby-join").length, 1, "no join button on my own game");
+  assert.equal(root.querySelectorAll(".lobby-piece-icon").length, 2);
+  assert.equal(root.querySelectorAll(".lobby-ruleset-badge").length, 2);
+  assert.equal(root.querySelector(".lobby-ruleset-badge").textContent, "8x8");
+  assert.match(root.querySelector(".lobby-play-color").textContent, /onlineYouPlay/);
+  assert.match(root.querySelector(".lobby-play-color").textContent, /black/);
+  assert.equal(root.querySelector(".lobby-your-game").textContent, "onlineYourGame");
+  assert.match(root.querySelector(".lobby-join").getAttribute("aria-label"), /Bob/);
   root.querySelector(".lobby-join").click();
   assert.deepEqual(calls.at(-1)[0], "onJoin");
   assert.equal(calls.at(-1)[1].owner, "o1");
@@ -58,8 +79,16 @@ test("lobby view renders listings, hides my own game and reports choices", () =>
   assert.deepEqual(calls.at(-1).slice(0, 2), ["onHost", { ruleset: "british", color: "white", visibility: "private" }]);
   view.setListings([], "me");
   assert.ok(root.querySelector(".lobby-empty"));
+  assert.ok(root.querySelector(".lobby-host-shortcut"));
+  root.querySelector(".lobby-host-shortcut").click();
+  assert.equal(root.querySelector(".lobby-host").open, true);
   view.setWaiting(true, "https://game.test/#join=abc");
   assert.equal(root.querySelector(".lobby-invite-url").value, "https://game.test/#join=abc");
+  assert.ok(root.querySelector(".lobby-waiting-card"));
+  assert.ok(root.querySelector(".lobby-waiting-spinner"));
+  assert.equal(root.querySelector("#lobby-host").disabled, true);
+  assert.equal(root.querySelector("#lobby-quick").disabled, true);
+  assert.equal(root.querySelector("#lobby-join-invite").disabled, true);
   root.querySelector("#lobby-cancel").click();
   assert.equal(calls.at(-1)[0], "onCancelHost");
   view.setBusy(true);
@@ -67,6 +96,203 @@ test("lobby view renders listings, hides my own game and reports choices", () =>
   // names from other players are text, never markup
   view.setListings([{ key: "x:1", owner: "x", id: "1", name: "<img src=x onerror=alert(1)>", ruleset: "british", color: "white" }], "me");
   assert.equal(root.querySelector("img"), null);
+});
+
+test("waiting card elapsed timer and timeout callback", () => {
+  let now = 1000;
+  let timeoutCallback = null;
+  let timeoutMs = null;
+  let intervalCallback = null;
+  const calls = [];
+  const root = doc.createElement("div");
+  const view = new LobbyView({
+    gameEl: root,
+    i18n,
+    actions: new Proxy({}, { get: (_, name) => (...args) => calls.push([name, ...args]) }),
+    now: () => now,
+    setTimer: (callback, ms) => { timeoutCallback = callback; timeoutMs = ms; return 1; },
+    clearTimer: () => {},
+    setIntervalTimer: (callback) => { intervalCallback = callback; return 2; },
+    clearIntervalTimer: () => {}
+  });
+  view.show();
+  view.setWaiting(true, null);
+  assert.equal(timeoutMs, 600000);
+  assert.match(root.querySelector(".lobby-waiting-elapsed").textContent, /0:00/);
+  now += 65000;
+  intervalCallback();
+  assert.match(root.querySelector(".lobby-waiting-elapsed").textContent, /1:05/);
+  timeoutCallback();
+  assert.equal(calls.at(-1)[0], "onWaitingTimeout");
+});
+
+test("opponent bar reflects connection events and offers the claim after the grace period", () => {
+  let now = 1000;
+  let tick = null;
+  let claimed = 0;
+  const root = doc.createElement("div");
+  const boardRow = doc.createElement("div");
+  boardRow.id = "board-row";
+  root.appendChild(boardRow);
+  const bar = new OpponentBar({
+    container: root,
+    i18n,
+    now: () => now,
+    setIntervalTimer: (callback) => { tick = callback; return 1; },
+    clearIntervalTimer: () => {},
+    onClaimWin: () => claimed++
+  });
+  bar.show({ name: "Bob", color: "black", playerName: "Ann", playerColor: "white" });
+  assert.equal(root.firstElementChild.className, "opponent-bar");
+  assert.equal(root.querySelector(".opponent-name").textContent, "Bob");
+  assert.equal(root.querySelector(".opponent-player-name").textContent, "Ann");
+  assert.equal(root.querySelector(".opponent-player .opponent-color").textContent, "white");
+  assert.equal(root.querySelector(".opponent-other-player .opponent-color").textContent, "black");
+  assert.ok(
+    [...root.querySelector(".opponent-player").children].indexOf(root.querySelector(".opponent-player .opponent-color")) <
+    [...root.querySelector(".opponent-player").children].indexOf(root.querySelector(".opponent-player-name"))
+  );
+  assert.ok(
+    [...root.querySelector(".opponent-other-player").children].indexOf(root.querySelector(".opponent-name")) <
+    [...root.querySelector(".opponent-other-player").children].indexOf(root.querySelector(".opponent-other-player .opponent-color"))
+  );
+  assert.ok(root.querySelector(".opponent-piece-black"));
+  assert.equal(root.querySelector(".opponent-bar").dataset.connection, "connected");
+  bar.setTurnMessage('waitingFor{"name":"Bob"}');
+  assert.equal(root.querySelector(".opponent-turn").textContent, 'waitingFor{"name":"Bob"}');
+
+  bar.handleEvent({ type: "disconnected", kind: "timeout" });
+  assert.equal(root.querySelector(".opponent-bar").dataset.connection, "reconnecting");
+  assert.match(root.querySelector(".opponent-countdown").textContent, /1:00/);
+  now += 1000;
+  tick();
+  assert.match(root.querySelector(".opponent-countdown").textContent, /0:59/);
+
+  bar.handleEvent({ type: "reconnected" });
+  assert.equal(root.querySelector(".opponent-bar").dataset.connection, "connected");
+  assert.equal(root.querySelector(".opponent-countdown").textContent, "");
+  bar.handleEvent({ type: "disconnected", kind: "closed" });
+  bar.handleEvent({ type: "abandon-available" });
+  assert.equal(root.querySelector(".opponent-bar").dataset.connection, "disconnected");
+  root.querySelector(".opponent-claim-win").click();
+  assert.equal(claimed, 1);
+  bar.dispose();
+  assert.equal(root.querySelector(".opponent-bar"), null);
+});
+
+test("chat-open layout state follows the chat panel visibility", () => {
+  const center = doc.createElement("div");
+  const toggleButton = doc.createElement("button");
+  const panel = doc.createElement("section");
+  const form = doc.createElement("form");
+  const input = doc.createElement("input");
+  const sendButton = doc.createElement("button");
+  const chat = new ChatPanel({
+    center, toggleButton, panel, log: doc.createElement("div"),
+    personaLabel: doc.createElement("span"), form, input, sendButton, i18n,
+    matchMedia: () => ({ matches: false, addEventListener() {} })
+  });
+  chat.activate();
+  assert.equal(center.classList.contains("chat-open"), true);
+  chat.setOpen(false);
+  assert.equal(center.classList.contains("chat-open"), false);
+  assert.equal(panel.hidden, true);
+
+  const phoneCenter = doc.createElement("div");
+  const phonePanel = doc.createElement("section");
+  phonePanel.hidden = true;
+  const phoneChat = new ChatPanel({
+    center: phoneCenter,
+    toggleButton: doc.createElement("button"),
+    panel: phonePanel,
+    log: doc.createElement("div"),
+    personaLabel: doc.createElement("span"),
+    form: doc.createElement("form"),
+    input: doc.createElement("input"),
+    sendButton: doc.createElement("button"),
+    i18n,
+    matchMedia: (query) => ({
+      matches: query === "(max-width: 900px), (max-height: 720px)" ||
+        query === "(max-width: 600px) and (min-height: 800px)",
+      addEventListener() {}
+    })
+  });
+  phoneChat.activate();
+  assert.equal(phonePanel.hidden, false, "tall phone layout opens chat by default");
+  assert.equal(phoneCenter.classList.contains("chat-open"), true);
+
+  const normalCenter = doc.createElement("div");
+  const normalPanel = doc.createElement("section");
+  normalPanel.hidden = true;
+  const normalChat = new ChatPanel({
+    center: normalCenter,
+    toggleButton: doc.createElement("button"),
+    panel: normalPanel,
+    log: doc.createElement("div"),
+    personaLabel: doc.createElement("span"),
+    form: doc.createElement("form"),
+    input: doc.createElement("input"),
+    sendButton: doc.createElement("button"),
+    i18n,
+    matchMedia: (query) => ({
+      matches: query === "(max-width: 900px), (max-height: 720px)" ||
+        query === "(min-height: 650px)",
+      addEventListener() {}
+    })
+  });
+  normalChat.activate();
+  assert.equal(normalPanel.hidden, false, "chat opens by default at 650px viewport height in every game mode");
+  assert.equal(normalCenter.classList.contains("chat-open"), true);
+
+  const overlayCenter = doc.createElement("div");
+  const overlayPanel = doc.createElement("section");
+  overlayPanel.hidden = true;
+  const overlayToggle = doc.createElement("button");
+  const overlayChat = new ChatPanel({
+    center: overlayCenter,
+    toggleButton: overlayToggle,
+    panel: overlayPanel,
+    log: doc.createElement("div"),
+    personaLabel: doc.createElement("span"),
+    form: doc.createElement("form"),
+    input: doc.createElement("input"),
+    sendButton: doc.createElement("button"),
+    i18n,
+    matchMedia: (query) => ({
+      matches: query === "(max-width: 900px), (max-height: 720px)" ||
+        query === "(min-height: 650px)" ||
+        query === "(max-width: 600px) and (max-height: 720px)",
+      addEventListener() {}
+    })
+  });
+  overlayChat.activate();
+  assert.equal(overlayPanel.hidden, true, "short mobile screens keep chat closed by default");
+  overlayToggle.click();
+  assert.equal(overlayPanel.hidden, false, "the chat toggle opens the overlay on short mobile screens");
+});
+
+test("small-screen toolbar toggle reveals and hides the game controls", () => {
+  const soundButton = doc.createElement("button");
+  const fullscreenButton = doc.createElement("button");
+  const toolsToggleButton = doc.createElement("button");
+  doc.body.classList.remove("mobile-toolbar-open");
+  new Toolbar({
+    soundButton,
+    fullscreenButton,
+    toolsToggleButton,
+    sound: { enabled: true, toggle() {}, onChange() {} },
+    i18n,
+    doc,
+    messagesEl: doc.createElement("div")
+  });
+  assert.equal(toolsToggleButton.getAttribute("aria-expanded"), "false");
+  assert.equal(toolsToggleButton.getAttribute("aria-label"), "showGameControls");
+  toolsToggleButton.click();
+  assert.equal(doc.body.classList.contains("mobile-toolbar-open"), true);
+  assert.equal(toolsToggleButton.getAttribute("aria-expanded"), "true");
+  toolsToggleButton.click();
+  assert.equal(doc.body.classList.contains("mobile-toolbar-open"), false);
+  assert.equal(toolsToggleButton.getAttribute("aria-expanded"), "false");
 });
 
 test("peer chat: validates, filters links, rate limits, mutes and blocks", async () => {
@@ -105,7 +331,8 @@ test("peer chat: validates, filters links, rate limits, mutes and blocks", async
 });
 
 test("two browsers: host in the lobby, join from the list, play, resign, rematch with swapped colours", { timeout: 60000 }, async () => {
-  const { env } = await makeEnv();
+  const { env } = await makeEnv({ ICE_PROVIDER: "metered", METERED_APP: "game", METERED_API_KEY: "test-key" });
+  const deps = { fetch: async () => ({ ok: true, json: async () => [{ urls: "turn:relay.metered.example", username: "u", credential: "p" }] }) };
   const rtc = makeFakeRtc();
   const fast = {
     greeter: { epochMs: 400, tickMs: 80, hotMs: 30, minUptimeMs: 0 },
@@ -123,7 +350,7 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
     const online = createOnline({
       doc, config: {}, session, bus, i18n, panel, gameEl, center,
       storage: { get: (k, d) => (store.has(k) ? store.get(k) : d), set: (k, v) => store.set(k, v) },
-      fetchImpl: workerFetch(env),
+      fetchImpl: workerFetch(env, deps),
       RTC: rtc.FakePC,
       locationRef: { origin: "https://game.test", pathname: "/", hash: "" },
       clipboard: { writeText: async () => {} },
@@ -138,9 +365,11 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
   try {
     A.online.open();
     await until(() => /onlineStatusSeed|onlineStatusOnline/.test(A.gameEl.querySelector(".lobby-status")?.textContent || ""), 5000, "A lobby ready");
+    await until(() => A.gameEl.querySelector("#lobby-hide-ip")?.checked, 5000, "A defaults to relay-only when TURN is available");
     await new Promise((r) => setTimeout(r, 300));
     B.online.open();
     await until(() => /onlineStatusOnline/.test(B.gameEl.querySelector(".lobby-status")?.textContent || ""), 10000, "B connected");
+    await until(() => B.gameEl.querySelector("#lobby-hide-ip")?.checked, 5000, "B defaults to relay-only when TURN is available");
 
     A.gameEl.querySelector("#lobby-ruleset").value = "british";
     A.gameEl.querySelector("#lobby-color").value = "white";
@@ -151,6 +380,8 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
     B.gameEl.querySelector(".lobby-join").click();
 
     await until(() => A.session.status === "playing" && B.session.status === "playing", 10000, "both games started");
+    assert.ok(rtc.created.filter((pc) => pc.channels.length === 2).every((pc) => pc.config.iceTransportPolicy === "relay"), "game connections default to relay-only");
+    assert.ok(rtc.created.filter((pc) => pc.channels.length === 1).every((pc) => pc.config.iceTransportPolicy === "all"), "mesh connections stay direct-capable");
     assert.equal(A.session.opponentKind, "remote");
     assert.equal(A.session.ruleset, "british");
     assert.equal(A.session.humanColor, "white");
@@ -159,6 +390,9 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
     assert.equal(B.panel.persona, "Ann");
     assert.equal(A.started(), 1);
     assert.equal(A.gameEl.querySelector("#lobby"), null, "lobby closed when the game starts");
+    assert.equal(A.center.querySelector(".opponent-actions #online-controls-menu"), A.center.querySelector("#online-controls-menu"), "game actions menu appears in the right side of the opponent header");
+    assert.equal(A.center.querySelector(".opponent-player-name").textContent, "Ann");
+    assert.equal(A.center.querySelector(".opponent-other-player .opponent-name").textContent, "Bob");
     assert.ok(A.center.querySelector("#online-resign"));
 
     const [from, moves] = [...A.session.getLegalMoves()][0];

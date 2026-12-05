@@ -40,7 +40,10 @@ function make() {
 const resigned = (calls) => calls.filter(([name]) => name === "resign").length;
 
 test("one click on Resign only asks for confirmation", () => {
-  const { calls, $, notice, clock } = make();
+  const { calls, $, notice, clock, controls } = make();
+  assert.equal(controls.root.tagName, "DETAILS");
+  assert.equal(controls.root.open, false, "game actions menu starts collapsed");
+  assert.equal(controls.root.querySelector("summary").textContent, "onlineGameActions");
   $("online-resign").click();
   assert.equal(resigned(calls), 0);
   assert.equal(notice(), "resignConfirm");
@@ -78,6 +81,7 @@ test("an incoming draw offer, game over or dispose cancels a pending confirmatio
   t.$("online-resign").click();
   t.controls.handle({ type: "draw-offer" });
   assert.equal(t.clock.active, 0);
+  assert.equal(t.controls.root.open, true, "incoming offer opens the action menu");
   assert.ok(t.$("online-accept"));
   assert.equal(t.notice(), "drawOffered");
 

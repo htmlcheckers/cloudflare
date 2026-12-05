@@ -1,11 +1,12 @@
 import { BootstrapStore } from "./bootstrap-store.js";
+import { getIceServers } from "./ice.js";
 import { assertIceCandidates } from "../public/assets/js/net/sdp.js";
 import { createCertSigner, fromB64u, peerIdOf, toB64u, CERT_LIFETIME_MS } from "../public/assets/js/net/crypto-suite.js";
 
 /**
  * Online multiplayer, server side. Three small jobs, none of which sees moves or chat:
  *   - /api/session   Turnstile check, ephemeral membership certificate, session token
- *   - /api/turn      short-lived Cloudflare TURN credentials
+ *   - /api/turn      validated ICE servers from the configured provider
  *   - /api/bootstrap first-link brokering through a few rotating "greeter" peers
  */
 
@@ -147,11 +148,12 @@ export async function handleOnline(request, env, deps = {}) {
   const fetchImpl = deps.fetch || globalThis.fetch.bind(globalThis);
   const now = (deps.now || Date.now)();
   const { ok, headers: cors } = corsFor(request, env);
-  if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
-  if (!ok) return jsonResponse(cors, { error: "origin" }, 403);
-
   const url = new URL(request.url);
   const path = url.pathname;
+  if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+  const originlessKeyRead = !request.headers.has("Origin") && request.method === "GET" && path === "/api/keys";
+  if (!ok && !originlessKeyRead) return jsonResponse(cors, { error: "origin" }, 403);
+
   try {
     if (path === "/api/keys" && request.method === "GET") {
       if (!env.CERT_PUBLIC_KEY) return jsonResponse(cors, { error: "unavailable" }, 503);
@@ -184,18 +186,8 @@ export async function handleOnline(request, env, deps = {}) {
     if (await limited(request, env, "api", 240, now)) return jsonResponse(cors, { error: "slow-down" }, 429);
 
     if (path === "/api/turn" && request.method === "POST") {
-      if (!env.TURN_KEY_ID || !env.TURN_KEY_API_TOKEN) return jsonResponse(cors, { error: "turn-unavailable" }, 503);
-      const res = await fetchImpl(
-        `https://rtc.live.cloudflare.com/v1/turn/keys/${env.TURN_KEY_ID}/credentials/generate-ice-servers`,
-        {
-          method: "POST",
-          headers: { Authorization: `Bearer ${env.TURN_KEY_API_TOKEN}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ ttl: 86400 })
-        }
-      );
-      if (!res.ok) return jsonResponse(cors, { error: "upstream" }, 502);
-      const data = await res.json();
-      return jsonResponse(cors, { iceServers: data.iceServers || [], ttl: 86400 });
+      if (await limited(request, env, "turn", 10, now)) return jsonResponse(cors, { error: "slow-down" }, 429);
+      return jsonResponse(cors, await getIceServers(env, { fetch: fetchImpl, now: deps.now || Date.now }));
     }
 
     const match = /^\/api\/bootstrap\/(join|answer|greet|leave)$/.exec(path);

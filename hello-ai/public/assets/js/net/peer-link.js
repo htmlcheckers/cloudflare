@@ -40,6 +40,7 @@ export async function verifyIceConnection(pc) {
   if (!local || !remote || !allowedTypes.has(local.candidateType) || !allowedTypes.has(remote.candidateType)) {
     throw new Error(`ICE check failed: ${local && local.candidateType}/${remote && remote.candidateType}`);
   }
+  return { local, remote, relayed: local.candidateType === "relay" || remote.candidateType === "relay" };
 }
 
 function waitOpen(channel, ms) {
@@ -98,11 +99,11 @@ export function wrapChannel(channel, closeAll) {
  * WebRTC connectors for the mesh and for games. Connections use direct ICE
  * candidates, one full (non-trickle) offer and answer, and validated SDP.
  */
-export function createRtcConnectors({ getIceServers, RTCPeerConnectionCtor = globalThis.RTCPeerConnection, gatherMs = 3000, openMs = 15000 }) {
-  async function newPc() {
+export function createRtcConnectors({ getIceServers, getIceTransportPolicy = () => "all", onConnectionInfo = null, RTCPeerConnectionCtor = globalThis.RTCPeerConnection, gatherMs = 3000, openMs = 15000 }) {
+  async function newPc(kind) {
     const pc = new RTCPeerConnectionCtor({
-      iceServers: await getIceServers(),
-      iceTransportPolicy: "all",
+      iceServers: await getIceServers(kind),
+      iceTransportPolicy: getIceTransportPolicy(kind),
       bundlePolicy: "max-bundle"
     });
     return pc;
@@ -120,7 +121,8 @@ export function createRtcConnectors({ getIceServers, RTCPeerConnectionCtor = glo
   /** Wait for the channels, verify the selected ICE pair, and shape the link result. */
   async function finishLink(pc, channels, kind) {
     await Promise.all(channels.map((c) => waitOpen(c, openMs)));
-    await verifyIceConnection(pc);
+    const pair = await verifyIceConnection(pc);
+    if (onConnectionInfo) onConnectionInfo({ kind, relayed: pair.relayed, localType: pair.local.candidateType, remoteType: pair.remote.candidateType });
     const close = () => pc.close();
     return kind === "mesh"
       ? wrapChannel(channels[0], close)
@@ -129,7 +131,7 @@ export function createRtcConnectors({ getIceServers, RTCPeerConnectionCtor = glo
 
   const make = (kind) => ({
     async offer() {
-      const pc = await newPc();
+      const pc = await newPc(kind);
       try {
         const channels = openChannels(pc, kind);
         await pc.setLocalDescription(await pc.createOffer());
@@ -155,7 +157,7 @@ export function createRtcConnectors({ getIceServers, RTCPeerConnectionCtor = glo
     },
 
     async answer(peerId, offerSdp) {
-      const pc = await newPc();
+      const pc = await newPc(kind);
       try {
         const channels = openChannels(pc, kind);
         await pc.setRemoteDescription({ type: "offer", sdp: stripInvalidCandidates(offerSdp) });

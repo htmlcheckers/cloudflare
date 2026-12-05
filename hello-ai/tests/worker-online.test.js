@@ -53,7 +53,7 @@ test("bad public keys and missing Turnstile are refused", async () => {
   assert.equal((await post({ sp: "A".repeat(87), ap: "A".repeat(87), turnstileToken: "good" })).status, 400, "not curve points");
 });
 
-test("direct ICE uses public STUN without calling the TURN API", async () => {
+test("ICE API falls back to STUN by default and client has no unauthenticated fetch", async () => {
   const requests = [];
   const client = new BootstrapClient({
     fetchImpl: async (url) => {
@@ -63,6 +63,95 @@ test("direct ICE uses public STUN without calling the TURN API", async () => {
   });
   assert.deepEqual(await client.iceServers(), [{ urls: "stun:stun.cloudflare.com:3478" }]);
   assert.deepEqual(requests, []);
+});
+
+test("authenticated ICE API returns STUN and Metered ICE with bounded request reuse", async () => {
+  const { env, keys } = await makeEnv({ ICE_PROVIDER: "stun" });
+  const peer = await newPeer(env, keys);
+  const plain = await peer.client.iceServers();
+  assert.deepEqual(plain, [{ urls: "stun:stun.cloudflare.com:3478" }]);
+
+  let turnCalls = 0;
+  const meteredEnv = { ...env, ICE_PROVIDER: "metered", METERED_APP: "game", METERED_API_KEY: "private" };
+  const client = new BootstrapClient({
+    fetchImpl: async (url, init) => {
+      if (url === "/api/turn") {
+        turnCalls++;
+        assert.match(init.headers.Authorization, /^Bearer /);
+        return new Response(JSON.stringify({ iceServers: [{ urls: "stun:stun.metered.ca" }, { urls: "turn:relay.metered.ca", username: "u", credential: "p" }], ttl: 3600 }));
+      }
+      return workerFetch(meteredEnv)(url, init);
+    }
+  });
+  await client.session({ sp: peer.identity.sp, ap: peer.identity.ap });
+  const [a, b] = await Promise.all([client.iceServers(), client.iceServers()]);
+  assert.deepEqual(a, b);
+  assert.equal(a.length, 2);
+  assert.equal(turnCalls, 1, "concurrent calls share one API request");
+  await client.iceServers();
+  assert.equal(turnCalls, 1, "successful credentials are cached");
+});
+
+test("client falls back to STUN and caches failure briefly", async () => {
+  let calls = 0;
+  const client = new BootstrapClient({ fetchImpl: async () => { calls++; throw new Error("offline"); } });
+  client.token = "session-token";
+  const [a, b] = await Promise.all([client.iceServers(), client.iceServers()]);
+  assert.deepEqual(a, [{ urls: "stun:stun.cloudflare.com:3478" }]);
+  assert.deepEqual(b, a);
+  assert.equal(calls, 1);
+});
+
+test("mesh stays on STUN unless explicitly enabled while games request TURN", async () => {
+  const requested = [];
+  const client = new BootstrapClient({ fetchImpl: async (url) => {
+    requested.push(url);
+    return new Response(JSON.stringify({ iceServers: [{ urls: "stun:stun.example" }, { urls: "turn:relay.example", username: "u", credential: "p" }], ttl: 3600 }));
+  } });
+  client.token = "token";
+  assert.equal((await client.iceServers("mesh")).length, 1);
+  assert.equal(requested.length, 0);
+  assert.equal((await client.iceServers("game")).length, 2);
+  assert.equal(requested.length, 1);
+  const meshTurn = new BootstrapClient({ fetchImpl: client.fetchImpl, turnForMesh: true });
+  meshTurn.token = "token";
+  assert.equal((await meshTurn.iceServers("mesh")).length, 2);
+});
+
+test("/api/turn returns provider servers, uses STUN on failure, and has its own limit", async () => {
+  const counts = new Map();
+  const { env, keys } = await makeEnv({
+    ICE_PROVIDER: "metered",
+    METERED_APP: "game",
+    METERED_API_KEY: "server-only",
+    RATE_LIMITER: { limit: async ({ key }) => {
+      const count = (counts.get(key) || 0) + 1;
+      counts.set(key, count);
+      return { success: !key.startsWith("turn:") || count <= 10 };
+    } }
+  });
+  const peer = await newPeer(env, keys);
+  const request = () => handleOnline(new Request("https://game.test/api/turn", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${peer.client.token}`, "CF-Connecting-IP": "198.51.100.55" }
+  }), env, { fetch: async (url) => {
+    assert.match(url, /game\.metered\.live/);
+    return { ok: true, json: async () => [{ urls: "turn:relay.metered.ca", username: "u", credential: "p" }] };
+  } });
+  const first = await request();
+  assert.equal(first.status, 200);
+  assert.deepEqual((await first.json()).iceServers.map((server) => server.urls), ["stun:stun.cloudflare.com:3478", "turn:relay.metered.ca"]);
+  const statuses = [];
+  for (let i = 0; i < 10; i++) statuses.push((await request()).status);
+  assert.ok(statuses.includes(429), "TURN has a 10 request per minute bucket");
+
+  const { env: downEnv } = await makeEnv({ ICE_PROVIDER: "metered", METERED_APP: "game", METERED_API_KEY: "bad" });
+  const downPeer = await newPeer(downEnv, keys);
+  const fallback = await handleOnline(new Request("https://game.test/api/turn", {
+    method: "POST", headers: { Authorization: `Bearer ${downPeer.client.token}` }
+  }), downEnv, { fetch: async () => { throw new Error("provider error with secret"); } });
+  assert.equal(fallback.status, 200);
+  assert.deepEqual((await fallback.json()).iceServers, [{ urls: "stun:stun.cloudflare.com:3478" }]);
 });
 
 test("greeters, joiners and the answer round trip through the Worker", async () => {
@@ -106,6 +195,7 @@ test("Worker forwards valid direct ICE candidates and rejects malformed SDP", as
 test("origins are enforced and requests are rate limited", async () => {
   const { env } = await makeEnv({ ALLOWED_ORIGINS: "https://game.example" });
   const call = workerFetch(env);
+  assert.equal((await call("/api/keys")).status, 200, "same-origin GET may omit Origin");
   const denied = await call("/api/keys", { headers: { Origin: "https://evil.example" } });
   assert.equal(denied.status, 403);
   const ok = await call("/api/keys", { headers: { Origin: "https://game.example" } });
