@@ -139,3 +139,26 @@ Format: **what changed / how to verify / how to roll back**.
 - Added real Worker-route/fake-RTC tests for staggered resume and P2P move delivery, signal-path tests, poll-rate coverage, and opponent replacement without resetting the board.
 - Limitation: new mesh-created games still need a room creation/join path before they can use room persistence or rendezvous.
 - Verify: `node --test tests/game-rendezvous.test.js tests/resume.test.js tests/session.test.js tests/peer-link.test.js` and full `node --test tests/*.test.js`. Roll back: revert the G9 change set.
+
+## G0 revision – peer-first protocol correction (docs only)
+- Corrected the persistence protocol in `docs/persistence-decisions.md` and `RESUMABLE_GAMES_PLAN.md` (§1, §3, §5.2, §5.3, §6.2, §6.3, §7, §8.2, §10 G7/G8/G14, §12). The two browsers are now the only routine holders and synchronisers of a game (`serverSync: "peer-first"`). The server is written only for a pending move that P2P cannot deliver, plus the opponent's latest turn when the server lacks it; game over is not pushed.
+- Drift policy: the opponent's latest turn may be accepted drift; a pending own move is delivered and approved; any other difference is a conflict shown on screen, with the board frozen and nothing overwritten. "Server wins" and the "use the server version" action are withdrawn.
+- Reconnection is `resumeSync()`: sync and rendezvous first, verify against local storage, deliver the pending turn over P2P, push only if P2P fails. `flushOutbox()` must no longer push before reading the server.
+- Superseded by this revision: the G0 entry's "flexible serverSync" wording, and the G7 and G8 statements that `pagehide` pushes all signed pending steps and that the server wins on divergence. Those describe the code as it stands; code alignment is a separate follow-up step.
+- Privacy: the pending-move wording for `onlinePrivacyNotice` (EN/FR) is in `docs/persistence-decisions.md` §3; the locale change is part of the G14 step.
+- Verify: read `RESUMABLE_GAMES_PLAN.md` §7 and §12 and confirm no remaining "server wins" or "on-failure" references outside historical entries (`grep -n "server wins\|on-failure" RESUMABLE_GAMES_PLAN.md docs/persistence-decisions.md`). No code changed; `npm test` unaffected. Roll back: revert this commit.
+
+## G0 alignment 1 - Peer-first move transport
+- `MoveOutbox` no longer pushes to the server when an ack is late. A missing ack resends the move once over the peer channel; only a second missing ack, a closed channel, or a refused send writes the pending tail to the server.
+- `flush()` (reconnect) resends unacknowledged moves over the channel and never reads or writes the server.
+- A peer hello with revision `n` acknowledges every move up to `n`, and marks those moves delivered.
+- Files: `app/move-outbox.js`, `app/remote-opponent.js`, `tests/move-outbox.test.js`, `tests/online-game.test.js`.
+- Not yet changed (later steps): `online.js` leave/reconnect ordering (`flushOnLeave`, `resumeSync`), the resume reconciliation policy, and the server-side push validation.
+- Verify: `npm test` (231 pass); the dropped-ack tests show one resend before any push. Roll back: revert this change set.
+
+## G0 alignment 2 - Leave push carries only pending moves
+- `pendingPushSteps(record)` in `app/resume.js` selects what a push may carry: the local player's undelivered own moves. When the server lacks the opponent's latest turn, that turn is prepended so the push starts at the server's revision; a gap of more than one turn is not composed and the server refuses it with 409.
+- `pagehide` / `visibilitychange=hidden` (`flushOnLeave`) and the server push adapter (`readPendingMoves`) use this helper. A leave push no longer sends a tail whose `baseRev` the server cannot accept.
+- Files: `app/resume.js`, `online.js`, `tests/resume.test.js`.
+- Not yet changed (later steps): the reconnect ordering in `resumeSync`, the resume reconciliation policy (`use-server` / `dropOutbox`), and the server-side push validation. `ensureLegacyGameRoom` still creates a room at revision 0 for a game that already has moves; see the open question in the plan.
+- Verify: `node --test tests/resume.test.js` (three new `pendingPushSteps` tests) and `npm test` (234 pass). Roll back: revert this change set.

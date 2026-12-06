@@ -35,13 +35,14 @@ test("ack cancels timeout and clears the acknowledged checkpoint", () => {
   assert.equal(pushes, 0);
 });
 
-test("a dropped ack triggers exactly one server push for the pending tail", async () => {
+test("a dropped ack resends once over P2P before any server push", async () => {
   const clock = scheduler();
+  const sent = [];
   const pushed = [];
   const delivered = [];
   const pending = [{ rev: 1, from: 40, to: 33, mac: "m1" }];
   const outbox = new MoveOutbox({
-    send() {},
+    send: (message) => sent.push(message),
     push: async (steps) => { pushed.push(steps); return { rev: 1 }; },
     pending: () => pending,
     delivered: (rev) => { delivered.push(rev); pending.splice(0); },
@@ -50,10 +51,50 @@ test("a dropped ack triggers exactly one server push for the pending tail", asyn
   outbox.sendMove({ rev: 1, from: 40, to: 33, mac: "m1" }, { t: "move", rev: 0 });
   assert.equal(clock.runNext(), 3000);
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(pushed.length, 1);
+  assert.equal(sent.length, 2, "the first ack deadline resends the move");
+  assert.equal(pushed.length, 0, "no server write after the first deadline");
+  assert.equal(clock.runNext(), 3000);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(pushed.length, 1, "a second missing ack pushes the pending tail");
   assert.deepEqual(pushed[0], [{ rev: 1, from: 40, to: 33, mac: "m1" }]);
   assert.deepEqual(delivered, [1]);
   assert.equal(clock.runNext(), false);
+});
+
+test("reconnect flush resends unacknowledged moves and never pushes", async () => {
+  const clock = scheduler();
+  const sent = [];
+  let pushes = 0;
+  const outbox = new MoveOutbox({
+    send: (message) => sent.push(message),
+    push: async () => { pushes++; return { rev: 1 }; },
+    pending: () => [{ rev: 1, from: 40, to: 33, mac: "m1" }],
+    schedule: clock.schedule
+  });
+  outbox.sendMove({ rev: 1, from: 40, to: 33, mac: "m1" }, { t: "move", rev: 0 });
+  outbox.flush();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(sent.length, 2);
+  assert.equal(pushes, 0);
+  outbox.close();
+});
+
+test("reconnect flush resends unacknowledged moves and never pushes", async () => {
+  const clock = scheduler();
+  const sent = [];
+  let pushes = 0;
+  const outbox = new MoveOutbox({
+    send: (message) => sent.push(message),
+    push: async () => { pushes++; return { rev: 1 }; },
+    pending: () => [{ rev: 1, from: 40, to: 33, mac: "m1" }],
+    schedule: clock.schedule
+  });
+  outbox.sendMove({ rev: 1, from: 40, to: 33, mac: "m1" }, { t: "move", rev: 0 });
+  outbox.flush();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(sent.length, 2);
+  assert.equal(pushes, 0);
+  outbox.close();
 });
 
 test("failed push leaves moves queued and retries with the planned backoff", async () => {

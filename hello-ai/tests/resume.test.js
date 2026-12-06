@@ -10,7 +10,7 @@ import { makeFakeRtc } from "./helpers/fake-rtc.js";
 import { memoryBackend, manualScheduler } from "./helpers.js";
 import { makeEnv, workerFetch } from "./helpers/worker-env.js";
 import { mac as makeStepMac } from "../public/assets/js/net/crypto-suite.js";
-import { reconcile } from "../public/assets/js/app/resume.js";
+import { pendingPushSteps, reconcile } from "../public/assets/js/app/resume.js";
 
 const local = (log, macs = log.map(() => "m"), extras = {}) => ({
   rev: log.length, log, macs, outbox: [], notation: "same", status: "playing", ...extras
@@ -85,6 +85,47 @@ test("reconcile: portable link with server record restores a local record", () =
 test("reconcile: no local or server record is not found", () => {
   assert.deepEqual(reconcile(null, null), [{ type: "not-found" }]);
   assert.deepEqual(reconcile(null, { found: false }), [{ type: "not-found" }]);
+});
+
+test("pendingPushSteps: own undelivered moves only, ordered and MAC-signed", () => {
+  const record = {
+    serverRev: 2,
+    log: [[1, 2], [3, 4], [5, 6], [7, 8]],
+    macs: ["a", "b", "c", "d"],
+    outbox: [
+      { rev: 4, from: 7, to: 8, mac: "d" },
+      { rev: 3, from: 5, to: 6, mac: "c" },
+      { rev: 4, from: 7, to: 8, mac: "" }
+    ]
+  };
+  assert.deepEqual(pendingPushSteps(record).map((s) => s.rev), [3, 4]);
+  assert.equal(pendingPushSteps({ ...record, serverRev: 4 }).length, 0);
+});
+
+test("pendingPushSteps: prepends the opponent's latest turn when the server lacks it", () => {
+  const record = {
+    serverRev: 1,
+    log: [[1, 2], [3, 4], [5, 6]],
+    macs: ["a", "b", "c"],
+    outbox: [{ rev: 3, from: 5, to: 6, mac: "c" }]
+  };
+  assert.deepEqual(pendingPushSteps(record), [
+    { rev: 2, from: 3, to: 4, mac: "b" },
+    { rev: 3, from: 5, to: 6, mac: "c" }
+  ]);
+});
+
+test("pendingPushSteps: a gap of more than one turn or a missing MAC is not composed", () => {
+  const gap = {
+    serverRev: 0,
+    log: [[1, 2], [3, 4], [5, 6]],
+    macs: ["a", "b", "c"],
+    outbox: [{ rev: 3, from: 5, to: 6, mac: "c" }]
+  };
+  assert.deepEqual(pendingPushSteps(gap).map((s) => s.rev), [3]);
+  const noMac = { ...gap, serverRev: 1, macs: ["a", "", "c"] };
+  assert.deepEqual(pendingPushSteps(noMac).map((s) => s.rev), [3]);
+  assert.deepEqual(pendingPushSteps(null), []);
 });
 
 test("resume opens the local checkpoint immediately when the server is unreachable", async () => {

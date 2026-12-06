@@ -1,7 +1,9 @@
 /**
- * Reliable move delivery over an unreliable lifetime: wait for a peer ack, then
- * push the queued tail through the configured server adapter. The scheduler is
- * injected so tests and callers can control retry time.
+ * Reliable move delivery between the two browsers. A move is sent over the peer
+ * channel and resent once if no ack arrives. The server is written only by
+ * pushPending(), which runs when the channel is closed, a send fails, or the
+ * resend also goes unacknowledged. The scheduler is injected so tests and
+ * callers can control retry time.
  */
 export class MoveOutbox {
   constructor({
@@ -38,14 +40,14 @@ export class MoveOutbox {
     if (this.closed) return false;
     const rev = step.rev;
     if (!Number.isInteger(rev) || rev < 1) throw new TypeError("step.rev must be positive");
-    const entry = { ...step };
+    const entry = { ...step, message, resends: 0, cancel: null };
     this.unacked.set(rev, entry);
     try {
       this.send(message);
       this.#armAck(rev);
       return true;
     } catch {
-      this.#fallback();
+      this.pushPending();
       return false;
     }
   }
@@ -60,36 +62,33 @@ export class MoveOutbox {
     return true;
   }
 
-  /** Try queued local moves now, usually after network connectivity returns. */
+  /** The peer reported it holds every move up to rev (hello exchange). */
+  acknowledgeThrough(rev) {
+    for (const key of [...this.unacked.keys()]) if (key <= rev) this.acknowledge(key);
+    if (this.readPending().some((step) => step.rev <= rev)) this.delivered(rev, null, "peer");
+  }
+
+  /**
+   * Reconnect: resend unacknowledged moves over the peer channel. Never reads or
+   * writes the server; only a refused send pushes (through pushPending).
+   */
   flush() {
-    return this.#fallback();
+    if (this.closed) return false;
+    for (const [rev, entry] of this.unacked) {
+      entry.resends = 0;
+      try {
+        this.send(entry.message);
+      } catch {
+        this.pushPending();
+        return false;
+      }
+      this.#armAck(rev);
+    }
+    return true;
   }
 
-  close() {
-    this.closed = true;
-    for (const entry of this.unacked.values()) if (entry.cancel) entry.cancel();
-    this.unacked.clear();
-    if (this.retryCancel) this.retryCancel();
-    this.retryCancel = null;
-  }
-
-  #armAck(rev) {
-    const entry = this.unacked.get(rev);
-    if (!entry || entry.cancel) return;
-    entry.cancel = this.schedule(this.ackMs, () => {
-      entry.cancel = null;
-      if (this.unacked.has(rev)) this.#fallback();
-    });
-  }
-
-  #clearRetryIfIdle() {
-    if (this.unacked.size || this.readPending().length || !this.retryCancel) return;
-    this.retryCancel();
-    this.retryCancel = null;
-    this.retryIndex = 0;
-  }
-
-  #fallback() {
+  /** Write the queued tail to the server. Called only when P2P delivery has failed. */
+  pushPending() {
     if (this.closed) return Promise.resolve(false);
     const steps = this.readPending();
     if (!steps.length || typeof this.push !== "function") {
@@ -125,13 +124,49 @@ export class MoveOutbox {
     return this.pushing;
   }
 
+  close() {
+    this.closed = true;
+    for (const entry of this.unacked.values()) if (entry.cancel) entry.cancel();
+    this.unacked.clear();
+    if (this.retryCancel) this.retryCancel();
+    this.retryCancel = null;
+  }
+
+  #armAck(rev) {
+    const entry = this.unacked.get(rev);
+    if (!entry) return;
+    if (entry.cancel) entry.cancel();
+    entry.cancel = this.schedule(this.ackMs, () => {
+      entry.cancel = null;
+      if (this.closed || this.unacked.get(rev) !== entry) return;
+      if (entry.resends === 0) {
+        entry.resends = 1;
+        try {
+          this.send(entry.message);
+          this.#armAck(rev);
+          return;
+        } catch {
+          // The channel refused the resend: fall through to the server.
+        }
+      }
+      this.pushPending();
+    });
+  }
+
+  #clearRetryIfIdle() {
+    if (this.unacked.size || this.readPending().length || !this.retryCancel) return;
+    this.retryCancel();
+    this.retryCancel = null;
+    this.retryIndex = 0;
+  }
+
   #scheduleRetry() {
     if (this.closed || this.retryCancel || typeof this.push !== "function") return;
     const delay = this.retryMs[Math.min(this.retryIndex, this.retryMs.length - 1)];
     this.retryIndex += 1;
     this.retryCancel = this.schedule(delay, () => {
       this.retryCancel = null;
-      this.#fallback();
+      this.pushPending();
     });
   }
 }

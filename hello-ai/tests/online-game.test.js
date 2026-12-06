@@ -134,7 +134,7 @@ test("a v1 peer is reported as a protocol configuration mismatch", async () => {
   assert.ok(black.events.some((event) => event.type === "problem" && event.reason === "config-mismatch"));
 });
 
-test("dropping peer acknowledgements falls back to one server push", async () => {
+test("dropping peer acknowledgements resends once, then falls back to one server push", async () => {
   const [ca, cb] = channelPair({ drop: (message) => message.t === "ack" });
   const pending = [];
   const pushed = [];
@@ -164,7 +164,10 @@ test("dropping peer acknowledgements falls back to one server push", async () =>
   pending.push({ rev: 1, from, to: moves[0].to, mac: "signed" });
   await settle();
   assert.equal(black.session.state.revision, 1, "the move still reached the opponent");
-  scheduler.runNext(); // ack deadline
+  scheduler.runNext(); // first ack deadline: resend over P2P
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(pushed.length, 0);
+  scheduler.runNext(); // second ack deadline: server push
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(pushed.length, 1);
   assert.equal(pushed[0][0].mac, "signed");

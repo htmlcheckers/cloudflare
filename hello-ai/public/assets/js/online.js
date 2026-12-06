@@ -1,6 +1,6 @@
 import { RemoteOpponent } from "./app/remote-opponent.js";
 import { createConnectivity } from "./app/connectivity.js";
-import { reconcile } from "./app/resume.js";
+import { pendingPushSteps, reconcile } from "./app/resume.js";
 import { MoveOutbox } from "./app/move-outbox.js";
 import { PeerChatController } from "./chat/peer-chat-controller.js";
 import { BootstrapClient } from "./net/bootstrap-client.js";
@@ -644,7 +644,7 @@ export function createOnline({
     store.flush();
     const record = state.gameId && store.get(state.gameId);
     if (!record || !state.games || !record.seatSecret) return;
-    const steps = record.outbox.filter((step) => step.rev > record.serverRev && step.mac);
+    const steps = pendingPushSteps(record);
     if (steps.length) {
       state.games.pushOnLeave(record.id, {
         seat: record.myColor,
@@ -693,9 +693,7 @@ export function createOnline({
   };
 
   function readPendingMoves(gameId) {
-    const record = store.get(gameId);
-    if (!record) return [];
-    return record.outbox.filter((step) => step.rev > record.serverRev && step.mac).map((step) => ({ ...step }));
+    return pendingPushSteps(store.get(gameId));
   }
 
   function markMovesDelivered(gameId, rev, response, source) {

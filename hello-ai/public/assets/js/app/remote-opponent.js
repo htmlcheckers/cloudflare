@@ -94,6 +94,7 @@ export class RemoteOpponent {
 
   onTurnStart() {}
 
+  /** Resend unacknowledged moves over the channel; the server is written only if a send fails. */
   flushOutbox() {
     return this.moveOutbox.flush();
   }
@@ -226,6 +227,8 @@ export class RemoteOpponent {
           if (msg.rev > session.state.revision) this.#send({ t: "sync-request", fromRev: session.state.revision });
           else if (msg.rev < session.state.revision) this.#sendSteps(msg.rev);
           else if (msg.notation && msg.notation !== session.state.toNotation()) return this.#problem("desync");
+          // The peer holds every move up to its revision, so those moves are delivered.
+          this.moveOutbox.acknowledgeThrough(msg.rev);
         }
         this.peerName = msg.name;
         return this.onEvent({ type: "hello", name: msg.name });
@@ -348,6 +351,8 @@ export class RemoteOpponent {
     this.lost = kind;
     this.lostAt = this.now();
     this.abandonRemaining = this.graceMs;
+    // A closed channel means P2P delivery has failed: only now is the queued tail written to the server.
+    if (kind === "closed") this.moveOutbox.pushPending();
     this.onEvent({ type: "disconnected", kind });
     if (!this.selfOffline && this.session && this.session.status === "playing") this.#scheduleGrace();
   }

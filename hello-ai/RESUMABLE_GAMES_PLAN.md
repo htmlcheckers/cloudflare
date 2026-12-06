@@ -6,18 +6,22 @@ Follows the working rules of `MULTIPLAYER_IMPROVEMENT_PLAN.md` (section 0): one 
 
 ---
 
+> **Revision (peer-first protocol correction; see `CHANGELOG_ONLINE.md`, "G0 revision").** Persistence is peer-to-peer by default: only the two browsers hold and sync the game. Cloudflare is written only for a pending move that P2P could not deliver (§5.2, §6.2). Drift is rejected or flagged, except the opponent's most recent turn (§7). §3, §5.2, §5.3, §6.2, §6.3, §7, §8.2 and §12 were changed. The code still implements the previous policy until the follow-up steps (G7, G8 and G14 alignment).
+
+---
+
 ## 1. Goals (your six requirements)
 
 | # | Requirement | Where it is covered |
 |---|---|---|
 | 1 | A URL points to the game and where to continue; also persisted in local storage | §4.4, §6.1, step G4 |
-| 2 | Opponent disconnected: if sending fails, persist current state and the failed move in Cloudflare | §5.2, §6.2, steps G5 to G7 |
-| 3 | Player disconnected: show it, keep moves in a "to be applied" local queue, apply on reconnection | §6.3, steps G7, G11 |
+| 2 | Opponent disconnected: the mover keeps the move on this device; only the pending turn (plus the opponent's latest turn if the server lacks it) is pushed to Cloudflare | §5.2, §6.2, steps G5 to G7 |
+| 3 | Player disconnected: show it, keep moves in a "to be applied" local queue, deliver and approve on reconnection | §6.3, steps G7, G11 |
 | 4 | Lobby continue: list open games (from local storage), resume, fetch state and last move from Cloudflare and compare | §6.4, §7, steps G8, G12 |
 | 5 | Checkpoint: every move updates local storage first | §5.1, step G3 |
 | 6 | Link opens the game where it was; fix the invite-link race and loading time | §8, steps G9, G10 |
 
-Design stance: **the game becomes playable without a live peer link.** P2P WebRTC stays the fast path; Cloudflare becomes a small store-and-forward mailbox and referee for moves. A player can move while the opponent is away, and the opponent sees that move when they come back.
+Design stance: **the game is held and synchronised by the two browsers.** P2P WebRTC is the only routine path. Cloudflare is a small mailbox for a pending move that could not reach the opponent, and a witness used to check state on reconnection. A player can move while the opponent is away; the move is pushed only if P2P cannot deliver it, and the opponent sees it when they come back (or on their next poll).
 
 ---
 
@@ -59,17 +63,18 @@ flowchart LR
 Source of truth rules:
 
 - **Moves are an append-only log** `[[from, to], ...]`; the position is always `replay(log)` (`rev` = log length = `GameState.revision`).
-- **Local store** is the first write (checkpoint). **Server** is the arbiter when the two disagree (§7).
-- **P2P** is an optimisation. If it is down, the same moves travel through the server.
+- **Local store** is the first write (checkpoint). **The peers are the source of truth**: each browser holds the full log.
+- **Server** is a mailbox for a pending turn and a witness on reconnection. It does not overrule a conflict; conflicts are shown to the players (§7).
+- **P2P** is the only routine path. The server carries a move only when P2P cannot deliver it (§6.2).
 
 ### Decisions this plan makes (change them in G0 if you disagree)
 
 | Topic | Decision | Why |
 |---|---|---|
 | Server storage | **SQLite-backed Durable Object `GameRoom`, one per game id**, with an alarm for expiry | Single-threaded compare-and-set on `rev`; KV is eventually consistent and unsuitable |
-| Server sees moves? | **Yes** (move list, names, timestamps; **not chat**) for up to 14 days after the last activity | Required for async and cross-device resume; README and privacy notice must change |
+| Server sees moves? | **Only pending moves** that P2P could not deliver (and the opponent's latest turn when the server lacks it); room metadata (names, timestamps) at creation; **never chat**. Retention 14 days after the last activity | Peer-first: the server is not a copy of the game. Async and cross-device resume still work for the pending move. README and privacy notice must change |
 | Server validates moves? | **Yes**, using the same pure rules code as the client | Stops forged state; no new rules code |
-| Persistence mode | `serverSync = "on-failure"` (default) plus mandatory triggers: send failure, leaving the page, game over, resume. Configurable (`"always"` for write-behind, or P2P-only fallback when offline/unreachable); retention TTL (default 14 days / 7 days post-finish) is also configurable | Flexible persistency: matches `on-failure` default while allowing `always` write-behind and configurable retention |
+| Persistence mode | `serverSync = "peer-first"` (default): no routine server writes; the server is written only for a pending move P2P cannot deliver, and read on open, reconnect, and while P2P is down. Opt-in `"always"` (write-behind) for measurement only. Retention TTL (default 14 days / 7 days post-finish) is configurable | Keeps the two browsers as the only holders of the game |
 | Seat identity | Random per-seat **seat secret** created at game start, stored in localStorage; the server keeps it | Survives reloads, independent of the 24 h ephemeral identity |
 | Step authenticity | Each move carries `mac = HMAC(seatSecret, gameId\|rev\|from\|to)`; either player may relay the other's steps and the server verifies the MAC | Needed so "persist current state" can include the opponent's moves without letting the uploader forge them |
 | Rendezvous after resume | **Through the GameRoom (HTTP polling)**, not the mesh. White always offers, Black answers | Removes mesh warm-up and the invite race; no WebSocket (repo test forbids it) |
@@ -163,7 +168,7 @@ For every applied step, in this exact order, synchronously:
 3. Emit events / render.
 4. Send (P2P, else server).
 
-Opponent steps received over P2P are checkpointed **before** the `ack` is sent. `pagehide` / `visibilitychange=hidden` flush any dirty record and, in a live game, trigger the "leaving" push (§6.2).
+Opponent steps received over P2P are checkpointed **before** the `ack` is sent. `pagehide` / `visibilitychange=hidden` flush any dirty record. If the local player has a pending move that P2P has not delivered, it is pushed with `keepalive` (§6.2); nothing else is pushed on leave.
 
 ### 5.2 Delivery with acknowledgement and fallback (requirement 2)
 
@@ -177,16 +182,17 @@ sequenceDiagram
   A->>B: move{rev, from, to, mac, n?}
   alt ack{rev} within 3 s
     B-->>A: ack
-    Note over A: outbox entry cleared
-  else channel not open, send error or no ack
-    A->>R: POST /push {baseRev, steps[{from,to,mac}]}
+    Note over A: outbox entry cleared (no server write)
+  else channel closed, send error, or no ack after one P2P resend
+    Note over A: move stays in outbox, UI: "Bob is not connected, your move is saved"
+    A->>R: POST /push {baseRev, steps: [Bob's latest turn if missing, own pending turn]}
     R-->>A: 200 {rev, notation} or 409 {rev, tail}
-    Note over A: outbox cleared, UI: "Bob is offline, move saved"
+    Note over A: 200 approves: outbox cleared. 409: verify with §7
   end
 ```
 
 - New P2P message `ack {rev}`; `move` gains optional `m` (mac). Because `parseGameMessage` returns `null` for unknown types and `RemoteOpponent` then aborts with `bad-message`, **bump `PROTOCOL_VERSION` to 2**, advertise `caps: ["ack","resume"]` in `hello`, send `ack` only when the peer advertised it, and make unknown message types ignorable instead of fatal. Document the rolling-deploy behaviour in the changelog.
-- `push` carries **all unpushed steps** (own steps, and relayed opponent steps with their MACs), not just the last one, so "current state plus the failed move" is persisted in one request.
+- `push` carries **only** the opponent's most recent turn (if the server lacks it, with its MAC) followed by the sender's own pending turn. It never carries older history: the server already has, or can fetch, the rest of the log.
 - The pushed state is the replayed log; the server returns `rev` and `notation` so the client can verify.
 - Retries: exponential backoff 2 s, 5 s, 15 s, 30 s, then every 60 s while the page is visible; retries are idempotent (§5.3). If the push also fails, the step stays in `outbox` (requirement 3).
 
@@ -198,7 +204,7 @@ All routes need the existing **session Bearer token** (rate limiting, Turnstile)
 |---|---|---|
 | `POST /api/games` | Create a game. Match creation: `{ id, ruleset, mode, seats: {white:{name,secret}, black:{name,secret}} }`. Invite creation: one seat plus `inviteSecretHash`, status `waiting`. Idempotent by `id`. | `{ id }` |
 | `POST /api/games/:id/join` | Take the open seat with the invite secret; first caller wins, second gets 409 `taken` (replaces today's lobby "taken" race). | `{ seat, game }` |
-| `POST /api/games/:id/push` | Append steps `{baseRev, steps:[{from,to,mac}]}`. Server replays from its own `rev`, validates each step with the engine, checks the MAC with the mover seat's secret, updates `rev`, `notation`, `turn`, `lastMoveAt`, detects game over. A step already present (same rev, from, to) is accepted silently (idempotent). | `200 {rev, notation, status}`; `409 {rev, tail}` if `baseRev` is behind or ahead; `422 {rejectedAt, error}` |
+| `POST /api/games/:id/push` | Append steps `{baseRev, steps:[{from,to,mac}]}`, shaped as in §5.2 (opponent's latest turn if missing, then the sender's own pending turn). Accepted only when `baseRev` equals the server's `rev`; the server validates each step with the engine, checks the MAC with the mover seat's secret, updates `rev`, `notation`, `turn`, `lastMoveAt`. Steps already present (same rev, from, to, mac) are accepted silently (idempotent). Any other shape is a conflict. | `200 {rev, notation, status}`; `409 {rev, tail}` if `baseRev` is behind or ahead; `422 {rejectedAt, error}` |
 | `POST /api/games/:id/sync` | Poll and heartbeat: `{ haveRev, presence?:{cert}, signalSince }`. Updates `lastSeenAt`. | `{ rev, tail (steps after haveRev), status, result, peer:{lastSeenAt, cert?}, signals[] }` |
 | `POST /api/games/:id/signal` | Store an encrypted SDP signal for the other seat (same ECDH/AES-GCM suite as the mesh; the server cannot read it). | `{ n }` |
 | `POST /api/games/:id/event` | `resign`, `draw-offer/accept/decline`, `claim-abandon`. The server decides `claim-abandon` from `lastSeenAt`/`lastMoveAt`, never from the client's clock. | `{status, result}` |
@@ -229,12 +235,14 @@ Rate limits (suggested, via the existing `limited()` helper): `games` 60/min/IP,
 
 ### 6.2 Opponent disconnected (requirement 2)
 
-1. Mover applies the move: checkpoint, then send over P2P with `ack` tracking.
-2. No `ack` after 3 s, channel not `open`, or `send` throws: **push to the server** (§5.2). UI notice in the opponent bar: "Bob is offline. Your move is saved; Bob will see it when they come back." (`onlineOpponentAwayMoveSaved`).
-3. The game now runs in **async mode**: the mover stays in the game, the board is interactive on their turn, and the room is polled with backoff while the tab is visible (5 s growing to 30 s; 60 s when hidden).
-4. When Bob returns (by URL or lobby), he reconciles (§7) and sees the move highlighted via `LastMoveView`.
-5. Leaving the page during a live game: `pagehide` triggers a `fetch(..., { keepalive: true })` push of any unpushed steps, so the server is as fresh as possible in the most common case (a closed tab).
-6. Game over, resign and draw results are always pushed (terminal state).
+1. Mover applies the move: checkpoint, then send over P2P with `ack` tracking. Nothing is written to the server.
+2. `ack` within 3 s: the move is delivered; it leaves `outbox`. No server write.
+3. No `ack` after 3 s, the channel is not `open`, or `send` throws: resend once over P2P. If there is still no `ack`, the move stays in `outbox` and the mover **pushes only that pending turn** (with the opponent's latest turn if the server lacks it, §5.2). UI notice in the opponent bar: "Bob is not connected. Your move is saved; Bob will see it when they come back." (`onlineOpponentAwayMoveSaved`).
+4. Once the push is accepted (200), the move counts as approved and the game may continue. The opponent may now play even though the mover is gone: when Bob's device reads the server state (poll or resume), it applies the mover's turn as accepted drift (§7) and plays its own turn. Bob's own turn is then delivered the same way (P2P first, else push).
+5. The game runs in **async mode** while a side is away: the board stays interactive on the player's turn, and the room is polled with backoff while the tab is visible (5 s growing to 30 s; 60 s when hidden). Polling reads the server; it does not write to it.
+6. When Bob returns (by URL or lobby), he reconciles (§7) and sees the move highlighted via `LastMoveView`.
+7. Leaving the page during a live game: `pagehide` pushes only the local player's undelivered own move, with `fetch(..., { keepalive: true })`, and only when P2P has not delivered it. Nothing else is pushed on leave.
+8. Game over is not pushed: both browsers derive the result from the same log (§7).
 
 ### 6.3 Player disconnected (requirement 3)
 
@@ -248,12 +256,13 @@ Behaviour:
 
 - Opponent bar and a banner show **"You are offline. Moves you make are saved on this device and sent when you reconnect."** (`onlineYouAreOffline`). The existing claim-win countdown is **paused** while self-offline (today it would run).
 - If it is the player's turn, they can still move. The move is validated locally, applied, checkpointed, and appended to `outbox`. The last move is marked "pending" in the UI (`onlineMovePending`).
-- Reconnection (`online` event, successful request, or visibility change): `flushOutbox()`:
-  1. `sync` first (did the opponent resign, or did the game continue on another device?).
-  2. If the server is at `serverRev` and the game is still `playing`: `push` the outbox with `baseRev = serverRev`; on 200 clear it.
-  3. If the server is ahead and the local log is a prefix: fast-forward; the outbox entries that no longer apply are dropped with a notice ("Your move could not be applied because Bob resigned" / "because the game continued on another device").
-- Page closed while offline: the outbox is in the local record, so the next resume continues the flush.
-- Self-offline while it is the *opponent's* turn: nothing to queue; on reconnection `sync` brings the missed steps.
+- Reconnection (`online` event, successful request, or visibility change): `resumeSync()` (replaces `flushOutbox()`, which must no longer push before it reads):
+  1. `sync` the server state, and reconnect the P2P link through the room rendezvous (§8.2). Both browsers do this.
+  2. Verify the server state against local storage with the rules of §7. A pending own move that the server already holds is approved and leaves `outbox`. An opponent turn that is missing locally is accepted drift and is applied. Any other difference is a conflict: show the error on screen and freeze the game (§7); nothing is overwritten.
+  3. Deliver the remaining own pending turn over P2P (the peer's `hello` repeats the §7 check). The `ack` approves it.
+  4. Only if the P2P rendezvous fails and the pending turn is still in `outbox`: `push` it (§5.2, with the opponent's latest turn if missing). A 200 approves it; the outbox entry is cleared only then.
+- Page closed while offline: the pending move is in the local record, so the next resume repeats steps 1 to 4.
+- Self-offline while it is the *opponent's* turn: nothing to queue; on reconnection step 1 brings the missed turn.
 
 ### 6.4 Lobby continue (requirement 4)
 
@@ -268,18 +277,21 @@ Behaviour:
 
 Inputs: local record `L` (`rev`, `log`, `outbox`), server state `S` (`rev`, `log`, `status`) obtained with `sync`/`summary`, and later the peer's `hello{rev, notation}`.
 
+Definitions: the *common prefix* of two logs is the longest run of steps present at the start of both (same from, to and MAC). The *tail* is what follows the common prefix. A player's own turn is the turn of their seat; the opponent's turn is the other seat's.
+
 | Case | Detection | Action |
 |---|---|---|
-| Same | `L.rev === S.rev` and same notation | Continue. |
-| Server ahead | `L.log` is a prefix of `S.log` | Fast-forward: replay the tail through the engine; highlight the last move; "Bob moved while you were away". |
-| Local ahead | `S.log` is a prefix of `L.log` | Push the missing steps (own steps and relayed opponent steps with MACs). Steps without a MAC (opponent steps from before this feature) cannot be pushed: keep the local state, mark the game "server behind". |
-| Diverged | prefixes differ | **Server wins.** Replace local state, drop the outbox, show a notice. |
-| Game over on server | `S.status === "over"` | Show the result, mark local `over`, remove the hash. |
+| Same | Both tails empty (same `rev` and notation) | Continue. |
+| Accepted drift (opponent's latest turn) | The only difference is one turn of the opponent's seat that the local side lacks | Fast-forward: replay the turn through the engine; highlight the last move; "Bob moved while you were away". This is the only drift that is accepted. |
+| Own pending turn | The local tail is the player's own pending turn, and the server or peer lacks it | Deliver it: P2P first, else `push`. Approved on `ack` or 200; the outbox entry is then removed. |
+| Opponent turn not on server | The server lacks the opponent's latest turn that the local side holds, and a MAC is present | Include it in the next push (relay, §5.2). A step without a MAC (from before this feature) cannot be pushed: keep the local state, mark the game "server behind". |
+| Conflict | Any other difference: two turns of one seat that do not match (for example, offline play on two devices), more than one turn missing, or the same `rev` with different notation or MACs | **Show an error on screen and freeze the game on this device.** Neither side overwrites the other, and nothing is pushed. Rejecting the last move(s) so both sides agree is a later fix (§12). |
+| Game over on server | `S.status === "over"` and the logs agree (prefix rule) | Show the result, mark local `over`, remove the hash. If the logs disagree, it is a conflict. |
 | Server has no record, local exists | 404 (expired or never created) | Play on in P2P-only mode; offer to re-create the room when both seats are known (only possible while connected to the peer). |
 | No local record, server has one | resume URL on a new device | Build the local record from `S` (requires the portable link secret). |
 | Neither | | "Game not found or expired." |
 
-Then the P2P `hello` exchange repeats the same comparison between the two peers (`rev` + `notation`); the lower side asks `sync-request {fromRev}`, the other replies with `steps`; engine validation plus the prefix check apply. A mismatch aborts as `desync` as today, but offers "Use the server version" when a server record exists.
+Then the P2P `hello` exchange repeats the same comparison between the two peers (`rev` + `notation`); the lower side asks `sync-request {fromRev}`, the other replies with `steps`; engine validation plus the rules above apply. A mismatch that is not accepted drift is a conflict: the error is shown on both devices, and the board stays frozen. There is no "use the server version" overwrite.
 
 Opponent-away deadlines (async mode) are decided only by the server (§5.3 `claim-abandon`).
 
@@ -306,7 +318,7 @@ Opponent-away deadlines (async mode) are decided only by the server (§5.3 `clai
 2. `sync` with `presence: { cert }` (the same server-signed certificate; the other side verifies it with the existing `suite.verifyCert`).
 3. When the peer's `cert` is present and `peer.lastSeenAt` is fresh, **White** creates `gameConnector.offer(peerId)`, encrypts the SDP with `suite.sharedKey` (existing end-to-end scheme) and `POST /signal`.
 4. Black's next `sync` returns the signal; it calls `gameConnector.answer(...)`, posts its answer back, and both call `finish` as in the mesh flow. Result: the same `{ game, chat }` channels, so `startGame(...)` is reused.
-5. If the peer is absent, stay in `waiting-opponent` with the async rules (poll with backoff, play on your turn through the server).
+5. If the peer is absent, stay in `waiting-opponent` with the async rules (poll with backoff). A move is pushed to the server only under §6.2 (the pending turn that P2P could not deliver); the opponent reads it from the server when they poll or resume.
 
 ### 8.3 Loading experience
 
@@ -378,14 +390,14 @@ Format as in the existing plan. Every step: run `npm test` before and after, add
 
 ### G7. Move transport: acks, outbox, server fallback (requirements 2, 3)
 - **Files:** `net/protocol.js` (v2: `ack`, `m`, `caps`, `sync-request`/`steps`, tolerant unknown types), `app/move-outbox.js` (new, pure, injected scheduler), `app/remote-opponent.js`, tests (`online-game.test.js` additions with `channelPair({ drop })`).
-- **Do:** implement §5.2 and §6.3 flush; `hello` with `gameId`, `rev`, `notation`, `seatHash`, `caps`.
-- **Done when:** dropping `ack`s causes exactly one server push; killing the channel mid-move persists the move; duplicates are harmless; old-protocol peers get a clear `config-mismatch`.
+- **Do:** implement §5.2 and §6.3 `resumeSync()` (sync and rendezvous before any push); `hello` with `gameId`, `rev`, `notation`, `seatHash`, `caps`.
+- **Done when:** dropping `ack`s causes one P2P resend and then at most one server push of the pending turn only; killing the channel mid-move keeps the move in `outbox` and pushes it; a push of older history is refused; a drift that is not the opponent's latest turn shows the conflict error and freezes the board; duplicates are harmless; old-protocol peers get a clear `config-mismatch`.
 - **Rollback:** revert (protocol version negotiation keeps old behaviour if `caps` is missing).
 
 ### G8. Resume engine (requirement 4.3)
 - **Files:** `app/resume.js` (new, pure reconcile function and state machine), `online.js` (`resume(id)`), locales, tests.
-- **Do:** table of §7 as a pure `reconcile(local, server)` returning an action list; `online.resume` renders from local immediately, signs in, syncs, applies actions, then starts `GameSession.restore`.
-- **Done when:** every row of §7 has a unit test; resume with the server unreachable still opens the local game.
+- **Do:** table of §7 as a pure `reconcile(local, server)` returning an action list (accepted drift, own pending turn, conflict); `online.resume` renders from local immediately, signs in, syncs, applies actions, then starts `GameSession.restore`. A conflict is shown on screen and the board stays frozen; it never overwrites local or server state.
+- **Done when:** every row of §7 has a unit test; resume with the server unreachable still opens the local game; a conflict test shows the error and leaves both logs unchanged.
 - **Rollback:** revert.
 
 ### G9. Room rendezvous (resume reconnects P2P)
@@ -426,7 +438,7 @@ Format as in the existing plan. Every step: run `npm test` before and after, add
 - **Rollback:** revert; fall back to the 60 s client behaviour.
 
 ### G14. Hardening, docs, release checks
-- **Do:** multi-tab lease (`checkers_game_lock_<id>` heartbeat or `BroadcastChannel`; the second tab opens read-only with a notice); per-IP and per-game rate limits; update `README.md` privacy paragraph and `onlinePrivacyNotice` (EN and FR) to say that moves are stored for up to 14 days and chat is not; extend `docs/online-manual-test.md`; update `ONLINE_README.md` (verified vs not); changelog.
+- **Do:** multi-tab lease (`checkers_game_lock_<id>` heartbeat or `BroadcastChannel`; the second tab opens read-only with a notice); per-IP and per-game rate limits; update `README.md` privacy paragraph and `onlinePrivacyNotice` (EN and FR) to say that only pending moves that could not reach the opponent are stored, for up to 14 days, and chat is not (wording in `docs/persistence-decisions.md` §3); extend `docs/online-manual-test.md`; update `ONLINE_README.md` (verified vs not); changelog.
 - **Done when:** manual cases of §11 pass on real devices.
 
 ### G15 (optional). Resume vs-computer games
@@ -465,14 +477,15 @@ Manual additions to `docs/online-manual-test.md`:
 | # | Decision | Confirmed policy |
 |---|---|---|
 | 1 | Server stores moves (privacy change) | Accepted (flexible retention, default 14 days after last activity / 7 days after game over), no chat stored; recorded in `docs/persistence-decisions.md`, UI notice strings updated in G14. |
-| 2 | `serverSync` default | Flexible: `"on-failure"` default plus mandatory leave/game-over/resume pushes, configurable `"always"` write-behind, and P2P-only fallback when server is unreachable. |
-| 3 | Local storage merge conflict | Prefix-based reconciliation (§7): fast-forward when server is ahead, push MAC-signed tail when local is ahead, **server wins** on true divergence (drop conflicting `outbox` with notice), plus multi-tab read-only lock (G14). |
+| 2 | `serverSync` default | `"peer-first"`: the two browsers hold and sync the game; the server is written only for a pending move P2P could not deliver (§6.2) and read on open, reconnect and while P2P is down. Opt-in `"always"` write-behind for measurement only. |
+| 3 | Drift and conflict | Rules of §7: the opponent's latest turn may be accepted drift; a pending own move is delivered and approved; any other difference is a **conflict**: error shown on screen, board frozen, nothing overwritten. Rejecting the last move(s) to resolve conflicts is a later fix. Plus multi-tab read-only lock (G14). |
 | 4 | Per-move limit and abandon deadline | Configurable: default 3 days per move in `async` (off/1/3/7d), 24 h before `claim-abandon` in `live`. |
 | 5 | Resume link in the address bar | Address bar shows only `#game=<id>`; the secret link (`#game=<id>.<seatSecret>`) is an explicit copy action. |
 | 6 | Notifications when the opponent moves | Out of scope; the lobby shows "Your turn". Web Push is a later, separate step. |
 | 7 | Chat when the opponent is away | Live only (not stored). A stored async chat would be a new privacy decision. |
 | 8 | Protocol v2 rollout | Deploy server routes first, then clients; peers on v1 can still play live but cannot persist. |
-| 9 | Cost | A game is ~100 steps; with `on-failure` the DO is touched only on failures, polls and resumes. Measure DO requests after G9 before enabling `always`. |
+| 9 | Cost | A game is ~100 steps; with `peer-first` the DO is touched only for pending moves, polls and resumes. Measure DO requests after G9 before enabling `always`. |
+| 10 | Conflict resolution (future) | Planned: reject the last move(s) so that both sides agree on one log, instead of only freezing the board. Not part of G8; needs its own step and tests. |
 
 Known limits to state in `ONLINE_README.md`: a player who clears local storage without keeping the resume link loses the seat; relayed opponent steps without a MAC (games started before this feature) cannot be persisted by the other player; the 1000-step cap and missing draw rules (E1) end very long games as draws; no certificate/identity continuity beyond the seat secret.
 

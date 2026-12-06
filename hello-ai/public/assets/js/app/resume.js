@@ -63,3 +63,24 @@ export function reconcile(local, server) {
   }
   return [{ type: "use-server", reason: "diverged", log: serverLog, macs: serverMacs, dropOutbox: true }];
 }
+
+/**
+ * The moves a push must carry: the local player's undelivered moves (outbox entries with a MAC
+ * above the server revision). When the server also lacks the opponent's latest turn, that turn
+ * is prepended so the push starts at the server's revision (§5.3, §6.2). A gap of more than one
+ * turn is not composable and is returned unchanged; the server then refuses the push with 409.
+ */
+export function pendingPushSteps(record) {
+  if (!record) return [];
+  const own = (Array.isArray(record.outbox) ? record.outbox : [])
+    .filter((step) => step.rev > record.serverRev && step.mac)
+    .sort((a, b) => a.rev - b.rev)
+    .map((step) => ({ ...step }));
+  if (!own.length) return own;
+  const prevRev = own[0].rev - 1;
+  if (prevRev <= record.serverRev || prevRev - 1 !== record.serverRev) return own;
+  const [from, to] = stepsOf(record.log)[prevRev - 1] || [];
+  const mac = Array.isArray(record.macs) ? record.macs[prevRev - 1] : "";
+  if (from == null || !mac) return own;
+  return [{ rev: prevRev, from, to, mac }, ...own];
+}
