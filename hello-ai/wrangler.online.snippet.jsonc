@@ -9,7 +9,7 @@
 		"CERT_PUBLIC_KEY": "<printed by: node scripts/gen-keys.mjs>",
 		"SHARD": "main-0",
 		"GREETERS": "3",
-		"ICE_PROVIDER": "stun",
+		"ICE_PROVIDER": "metered",
 		"METERED_APP": "<your-app-name>"
 	}
 	// Secrets (wrangler secret put ...): CERT_SIGNING_KEY, SESSION_SECRET, METERED_API_KEY, TURN_KEY_ID, TURN_KEY_API_TOKEN, TURNSTILE_SECRET

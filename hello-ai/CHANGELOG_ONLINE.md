@@ -37,11 +37,25 @@ Format: **what changed / how to verify / how to roll back**.
 - Lobby connection state is now shown as a colored status pill, with a Retry action after failure; connecting animation respects reduced-motion preferences. Online peer counts now say "About … players online" in English and French.
 - Verify: test each status, force the first session request to fail, then Retry; see tests/phase1-u6.test.js. Roll back: revert the U6 source, style, locale, and test changes.
 
-## T1–T7 (code staged; provider remains off)
+## T1–T7 (code staged; provider now on, see R0.2)
 - Added Metered/Cloudflare ICE provider handling, authenticated `/api/turn` with STUN fallback and a dedicated limiter, shared client caching, selected-pair relay diagnostics, game-only TURN, and an optional relay-only game privacy setting. Lobby mesh remains STUN-only by default.
 - Updated `docs/turn-provider.md`, `ONLINE_README.md`, Wrangler setup, key generation output, and this plan. Focused tests passed (32 tests); the full suite reports 162/163 passing, with one unrelated existing `worker.test.js` language-string assertion failure. Real-browser checks are pending.
-- Production config remains `ICE_PROVIDER=stun`. Roll back provider use with the same setting; Metered dashboard facts, secret setup, usage alerts, and real network checks are still required before rollout.
+- Production config is `ICE_PROVIDER=metered` (aligned in R0.2). Roll back with `ICE_PROVIDER=stun` and a redeploy; Metered dashboard facts, secret setup, usage alerts, and real network checks are still required before rollout.
 
 ## T6 follow-up
 - Relay-only game connections now default on whenever TURN is available. The lobby control is a compact “Hide my IP” checkbox; it is hidden when TURN is unavailable, with no unavailable warning. Mesh connections remain direct-capable.
 - Verify: `node --test tests/online-ui.test.js`; its two-browser fixture checks the default relay policy for game links and `all` for mesh links. Roll back by restoring `state.hideIp` to false as the default.
+
+## R0 – UI roadmap, Phase 0 (stabilise and measure)
+- R0.1: `.highlight` now combines `brightness` and `saturate` in one `filter` (the second declaration used to override the first). Removed the never-visible mobile tools toggle: button, `Toolbar` option, CSS, locale keys, old test. The `body:not(.mobile-toolbar-open)` selectors in `online.css` are left on purpose (removing them changes specificity); they go away with the layout rebuild (R5.1).
+- R0.2: documentation and `wrangler.online.snippet.jsonc` now say production uses `ICE_PROVIDER=metered`. Added `scripts/check-turn.mjs` and a guard test so config and docs cannot drift again.
+- R0.3: statuses in `MULTIPLAYER_IMPROVEMENT_PLAN.md` updated.
+- R0.4: Playwright visual baseline (4 viewports) in `tests/e2e/visual.spec.js`; `test:e2e` now runs only the functional project. Verify: `npm run test:visual:update` in CI, commit images, then `npm run test:visual`.
+- R0.5: finding and recommendation recorded in `docs/ui-decisions.md` (board is not flipped for Black); no code change until the owner decides.
+- Verify: `npm test`. Roll back: revert the commit.
+
+## G0 – Resumable games decisions, docs, and test baseline cleanup
+- Applied the pending Phase 0 cleanup (`scripts/apply-phase0.mjs`) and updated the stale French regexes in `tests/worker.test.js` to match the English system prompt in `src/chat/prompt.js`.
+- Recorded confirmed G0 persistence decisions in `docs/persistence-decisions.md` and updated `RESUMABLE_GAMES_PLAN.md`, `README.md`, and `ONLINE_README.md` (flexible `serverSync`/retention and local-storage merge-conflict reconciliation).
+- Verify: `node --test tests/*.test.js` (all 167 tests passing). Roll back: revert the commit.
+

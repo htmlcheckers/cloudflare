@@ -4,6 +4,8 @@ Audience: an AI coding agent (or a human) working in the `hello-ai` repo.
 Scope: online play only (`public/assets/js/net/*`, `online.js`, `ui/lobby-view.js`, `ui/online-controls.js`,
 `chat/peer-chat-controller.js`, `src/online.js`). The companion-bot chat is out of scope except where noted.
 
+**UI follow-up:** remaining UI work (U10 to U15 plus newly found issues) is tracked in the UI roadmap as steps R0 to R7. Decisions are recorded in `docs/ui-decisions.md`.
+
 **Status review (2026-12-05):** `[DONE]` means implemented; `[PARTIAL]` means some behavior exists but the step's
 done criteria are not met; `[NOT STARTED]` means no implementation was found. This is based on the current source,
 tests, and `CHANGELOG_ONLINE.md`; manual/browser checks are not assumed complete.
@@ -252,7 +254,7 @@ Design decisions (apply unless the owner overrides):
 - **Rollback:** revert.
 
 ### T5. Enable `metered` for **game** connections only (feature flag)
-**Status: [PARTIAL]** Client game-only TURN selection and the default-off mesh flag exist; production remains on `ICE_PROVIDER=stun` pending provider account setup and manual rollout.
+**Status: [PARTIAL]** Client game-only TURN selection and the default-off mesh flag exist; `wrangler.jsonc` sets `ICE_PROVIDER=metered`; the `METERED_API_KEY` secret (check with `scripts/check-turn.mjs`) and real-network verification (manual case c) still need confirming.
 - **Files:** `net/peer-link.js` (accept `iceServersFor(kind)`), `net/bootstrap-client.js`, `online.js`, `config.js` (`turnForMesh`, default `false`).
 - **Do:** `createRtcConnectors({ getIceServers })` calls `getIceServers(kind)`. `BootstrapClient.iceServers(kind)` returns STUN+TURN for `kind === "game"` and STUN-only for `"mesh"` unless `config.turnForMesh` is true (window flag `APP_TURN_MESH`). Rationale: mesh has up to 8 links per peer, constantly alive; game has 1.
 - **Server switch:** set `ICE_PROVIDER=metered` in `wrangler.jsonc` vars, `wrangler deploy`.

@@ -26,8 +26,6 @@ export const fr = {
   options: "Options",
   soundOn: "Activer le son",
   soundOff: "Désactiver le son",
-  showGameControls: "Afficher les commandes",
-  hideGameControls: "Masquer les commandes",
   enterFullscreen: "Passer en plein écran",
   exitFullscreen: "Quitter le plein écran",
   fullscreenError: "Impossible de changer le mode plein écran.",

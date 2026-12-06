@@ -206,11 +206,11 @@ test("sanitizeSummary / cleanReply / isUnsafeReply", () => {
 
 test("buildSystem follows the UI language and uses country-neutral helplines", () => {
   const en = buildSystem({ language: "en" });
-  assert.match(en, /Langue de conversation par défaut : anglais/);
-  assert.match(buildSystem({ language: "fr" }), /par défaut : français/);
-  assert.match(buildSystem(null), /par défaut : français/);
+  assert.match(en, /Default conversation language: English/);
+  assert.match(buildSystem({ language: "fr" }), /Default conversation language: French/);
+  assert.match(buildSystem(null), /Default conversation language: French/);
   assert.match(en, /findahelpline\.com/);
-  assert.doesNotMatch(en, /Ne tutoie la personne/);
+  assert.match(en, /address the player formally using 'vous'/);
   assert.doesNotThrow(() => buildSystem([1, 2]));
 });
 

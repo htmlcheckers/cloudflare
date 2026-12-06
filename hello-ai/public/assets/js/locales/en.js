@@ -26,8 +26,6 @@ export const en = {
   options: "Options",
   soundOn: "Turn sound on",
   soundOff: "Turn sound off",
-  showGameControls: "Show game controls",
-  hideGameControls: "Hide game controls",
   enterFullscreen: "Enter fullscreen",
   exitFullscreen: "Exit fullscreen",
   fullscreenError: "Unable to change fullscreen mode.",

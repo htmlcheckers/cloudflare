@@ -26,7 +26,7 @@ new tests use your `tests/helpers.js` exports `manualScheduler`, `memoryBackend`
 
 1. `node scripts/gen-keys.mjs` prints the certificate signing key, a session secret and the public key.
 2. Merge `wrangler.online.snippet.jsonc` into `wrangler.jsonc`: the `BOOTSTRAP` Durable Object binding plus its migration, and the vars.
-3. Optional TURN setup: leave `ICE_PROVIDER=stun` for the default. To stage Metered, create a TURN credential in its dashboard, set `METERED_APP`, and store its credential API key as the Worker secret `METERED_API_KEY`. The account-wide Metered Secret Key is not used by request-time code. See `docs/turn-provider.md`.
+3. TURN setup (production uses `ICE_PROVIDER=metered`; `ICE_PROVIDER=stun` is the kill switch): create a Metered TURN credential in its dashboard, set `METERED_APP`, and store its credential API key as the Worker secret `METERED_API_KEY`. The account-wide Metered Secret Key is not used by request-time code. Without `METERED_API_KEY` the Worker silently serves public STUN only; check with `node scripts/check-turn.mjs <worker-url>`. See `docs/turn-provider.md`.
 4. `TURNSTILE_SECRET`: when set, `/api/session` requires a Turnstile token. **The client widget is not included** (see section 5);
    until you add it, leave the secret unset (development only) or the session call will be refused.
 5. `npx wrangler deploy`. Online play is on by default; set `window.APP_ONLINE = false` in `index.html` to hide it.
@@ -72,15 +72,15 @@ Simulation figures (80 peers, fake crypto, 30 to 100 ms link latency; not a pred
 ## 5. Not verified or not done: read before launch
 
 - **Real browsers and provider relay networks were not available.** WebRTC is tested only with a fake `RTCPeerConnection`.
-  The checked-in Worker setting remains `ICE_PROVIDER=stun`; the client requests `/api/turn` for games and falls back to public STUN.
-  If Metered is enabled, TURN credentials are used for games while lobby mesh remains STUN-only by default. Direct ICE can expose
+  The checked-in Worker setting is `ICE_PROVIDER=metered`; the client requests `/api/turn` for games and falls back to public STUN if the provider or its secret is unavailable.
+  TURN credentials are used for games while lobby mesh remains STUN-only by default. Direct ICE can expose
   your IP address to the other player; relay diagnostics do not collect candidate IPs.
   When TURN credentials are available, game connections default to relay-only to hide your IP; the compact lobby checkbox opts out. Mesh links stay direct. This mode has not yet been checked in a real browser.
 - **Turnstile widget missing.** `BootstrapClient` accepts `getTurnstileToken`, and `createOnline` passes it through, but no widget code is included.
 - **Styling was not checked against your `style.css`**; `online.css` only adds what the existing menu look lacks.
   Run the app in a browser, including iOS Safari (background timers, WebRTC permissions).
 - Your existing `ui.smoke.test.js`, `bot.test.js` and e2e specs were not available. Run the whole `npm test` after applying.
-- **No resume after a page reload and no ICE restart.** A dropped game link shows a notice, and after 60 s the player can claim the win.
+- **No resume after a page reload and no ICE restart yet.** A dropped game link shows a notice, and after 60 s the player can claim the win. Resumable/async play is specified in `RESUMABLE_GAMES_PLAN.md` with confirmed G0 architecture decisions in `docs/persistence-decisions.md` (flexible `serverSync`/retention and local-storage merge-conflict reconciliation).
 - No report button (the controller's `reportPayload()` exists; the destination and retention are a product decision). Mute and block exist.
 - No certificate revocation list; certificates last at most 24 h. The greeter lottery could be ground by an attacker, but the server caps greeters at 3
   and joiners take offers from two different greeters.

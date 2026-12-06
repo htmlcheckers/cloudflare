@@ -19,7 +19,7 @@ npm test
 
 ### Protocol
 
-Online play uses three different communication paths. The server never receives moves or chat messages.
+Online play uses three different communication paths. Today's live server does not receive moves or chat messages; under the confirmed resumable-games roadmap (`docs/persistence-decisions.md`), a per-game Durable Object (`GameRoom`) adds flexible store-and-forward move persistence (never peer chat).
 
 ```mermaid
 flowchart LR
@@ -45,7 +45,7 @@ flowchart LR
 | `POST /api/bootstrap/answer` | Complete an initial greeter offer | Offer ID, claim token, and SDP answer |
 | `POST /api/bootstrap/greet` | Maintain a greeter slot and return accepted joiners | Epoch, active offers, and kept offer IDs |
 | `POST /api/bootstrap/leave` | Remove the peer as a greeter | Bearer session token |
-| `POST /api/turn` | Optional TURN credentials | Bearer session token; the current client uses public STUN, not TURN |
+| `POST /api/turn` | Optional TURN credentials | Bearer session token; the client requests it for game connections (Metered TURN when configured, public STUN otherwise) |
 | `POST /chat` | Optional LLM chat proxy | Chat request/context; separate from peer-to-peer game chat |
 
-The bootstrap APIs and `/chat` use HTTPS. Online game discovery and play use WebRTC data channels, not WebSockets. Mesh gossip and routed signaling are certificate-authenticated and encrypted; the server's bootstrap Durable Object is deliberately ephemeral and does not store listings, moves, or chat.
+The bootstrap APIs and `/chat` use HTTPS. Online game discovery and play use WebRTC data channels, not WebSockets. Mesh gossip and routed signaling are certificate-authenticated and encrypted; the server's bootstrap Durable Object is deliberately ephemeral and does not store listings, moves, or chat (planned resumable/async games in `RESUMABLE_GAMES_PLAN.md` will store move logs in a separate `GameRoom` Durable Object with flexible sync/retention and local-storage merge reconciliation, while keeping peer chat unstored).

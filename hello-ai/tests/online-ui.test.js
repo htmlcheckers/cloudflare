@@ -278,29 +278,7 @@ test("chat-open layout state follows the chat panel visibility", () => {
   assert.equal(overlayPanel.hidden, false, "the chat toggle opens the overlay on short mobile screens");
 });
 
-test("small-screen toolbar toggle reveals and hides the game controls", () => {
-  const soundButton = doc.createElement("button");
-  const fullscreenButton = doc.createElement("button");
-  const toolsToggleButton = doc.createElement("button");
-  doc.body.classList.remove("mobile-toolbar-open");
-  new Toolbar({
-    soundButton,
-    fullscreenButton,
-    toolsToggleButton,
-    sound: { enabled: true, toggle() {}, onChange() {} },
-    i18n,
-    doc,
-    messagesEl: doc.createElement("div")
-  });
-  assert.equal(toolsToggleButton.getAttribute("aria-expanded"), "false");
-  assert.equal(toolsToggleButton.getAttribute("aria-label"), "showGameControls");
-  toolsToggleButton.click();
-  assert.equal(doc.body.classList.contains("mobile-toolbar-open"), true);
-  assert.equal(toolsToggleButton.getAttribute("aria-expanded"), "true");
-  toolsToggleButton.click();
-  assert.equal(doc.body.classList.contains("mobile-toolbar-open"), false);
-  assert.equal(toolsToggleButton.getAttribute("aria-expanded"), "false");
-});
+// Toolbar behaviour is covered in tests/phase0.test.js (the mobile tools toggle was removed in R0.1).
 
 test("peer chat: validates, filters links, rate limits, mutes and blocks", async () => {
   const [mine, theirs] = channelPair();

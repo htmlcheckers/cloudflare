@@ -146,7 +146,6 @@
 }
 @media (max-width: 600px) {
   #center { box-sizing: border-box; padding-top: 56px; }
-  #mobile-tools-toggle { display: none; }
   #sound-toggle,
   #fullscreen-toggle,
   #chat-toggle,

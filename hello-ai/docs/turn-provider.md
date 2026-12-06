@@ -10,7 +10,7 @@ Metered documents that newly created credentials can take up to two minutes to p
 
 ## Configure
 
-The checked-in configuration leaves the kill switch at `ICE_PROVIDER=stun`. To stage Metered:
+The checked-in configuration sets `ICE_PROVIDER=metered`; `ICE_PROVIDER=stun` is the kill switch. Setup:
 
 1. Create a TURN credential in the Metered dashboard and copy its credential API key (not the account Secret Key).
 2. Set `METERED_APP` to the app subdomain without `.metered.live`.
@@ -27,3 +27,14 @@ On any provider error or malformed response, `/api/turn` returns HTTP 200 with p
 - coturn on a VPS: full operational control, with server maintenance and bandwidth responsibility.
 
 Metered was selected for the initial integration because the plan names it as the preferred example and its REST API returns WebRTC ICE-server configuration directly. The account owner still needs to confirm the plan and costs before rollout.
+
+## Verify the live configuration
+
+A missing or wrong `METERED_API_KEY` is silent: `/api/turn` still answers 200 with public STUN only. Run:
+
+```bash
+npx wrangler secret list                      # METERED_API_KEY must be listed
+node scripts/check-turn.mjs https://<worker>  # exit 0 = TURN returned, 2 = STUN only
+```
+
+The script prints server hosts and the ttl, never credentials. A ttl of 60 s or less means the provider call failed and the fallback is being served. It cannot pass Turnstile, so use a browser if `TURNSTILE_SECRET` is set.

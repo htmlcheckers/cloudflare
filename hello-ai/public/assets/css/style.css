@@ -44,8 +44,7 @@ body {
 
 #sound-toggle,
 #fullscreen-toggle,
-#chat-toggle,
-#mobile-tools-toggle {
+#chat-toggle {
   position: fixed;
   right: 2vmin;
   z-index: 20;
@@ -77,23 +76,16 @@ body {
   font-size: 22px;
 }
 
-#mobile-tools-toggle {
-  display: none;
-  top: 12px;
-}
-
 #sound-toggle:hover,
 #fullscreen-toggle:hover,
-#chat-toggle:hover,
-#mobile-tools-toggle:hover {
+#chat-toggle:hover {
   transform: scale(1.08);
   background: rgb(155, 91, 46);
 }
 
 #sound-toggle:focus-visible,
 #fullscreen-toggle:focus-visible,
-#chat-toggle:focus-visible,
-#mobile-tools-toggle:focus-visible {
+#chat-toggle:focus-visible {
   outline: 3px solid #fff;
   outline-offset: 3px;
 }
@@ -519,8 +511,7 @@ body {
 
 /* highlight piece that needs to take */
 .highlight {
-  filter: brightness(1.23);
-  filter: saturate(1.5);
+  filter: brightness(1.23) saturate(1.5);
 }
 
 /* highlight square for move */

@@ -4,8 +4,10 @@
   "type": "module",
   "scripts": {
     "test": "node --test tests/*.test.js",
-    "test:e2e": "playwright test",
-    "test:e2eui": "playwright test --ui"
+    "test:e2e": "playwright test --project=functional",
+    "test:e2eui": "playwright test --ui --project=functional",
+    "test:visual": "playwright test --project=\"visual-*\"",
+    "test:visual:update": "playwright test --project=\"visual-*\" --update-snapshots"
   },
   "devDependencies": {
     "jsdom": "^24.0.0",

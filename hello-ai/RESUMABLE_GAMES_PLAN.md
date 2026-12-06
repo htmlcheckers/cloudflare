@@ -69,7 +69,7 @@ Source of truth rules:
 | Server storage | **SQLite-backed Durable Object `GameRoom`, one per game id**, with an alarm for expiry | Single-threaded compare-and-set on `rev`; KV is eventually consistent and unsuitable |
 | Server sees moves? | **Yes** (move list, names, timestamps; **not chat**) for up to 14 days after the last activity | Required for async and cross-device resume; README and privacy notice must change |
 | Server validates moves? | **Yes**, using the same pure rules code as the client | Stops forged state; no new rules code |
-| Persistence mode | `serverSync = "on-failure"` (as requested) plus mandatory triggers: send failure, leaving the page, game over, resume. `"always"` is a config switch for write-behind of every move | Matches your requirement; `"always"` keeps the server fresher at a small request cost |
+| Persistence mode | `serverSync = "on-failure"` (default) plus mandatory triggers: send failure, leaving the page, game over, resume. Configurable (`"always"` for write-behind, or P2P-only fallback when offline/unreachable); retention TTL (default 14 days / 7 days post-finish) is also configurable | Flexible persistency: matches `on-failure` default while allowing `always` write-behind and configurable retention |
 | Seat identity | Random per-seat **seat secret** created at game start, stored in localStorage; the server keeps it | Survives reloads, independent of the 24 h ephemeral identity |
 | Step authenticity | Each move carries `mac = HMAC(seatSecret, gameId\|rev\|from\|to)`; either player may relay the other's steps and the server verifies the MAC | Needed so "persist current state" can include the opponent's moves without letting the uploader forge them |
 | Rendezvous after resume | **Through the GameRoom (HTTP polling)**, not the mesh. White always offers, Black answers | Removes mesh warm-up and the invite race; no WebSocket (repo test forbids it) |
@@ -335,8 +335,9 @@ with side exits `waiting-opponent` (async), `offline`, `not-found`, `finished`, 
 Format as in the existing plan. Every step: run `npm test` before and after, add a `CHANGELOG_ONLINE.md` entry, keep the safe default (if the feature fails, behave as today).
 
 ### G0. Decisions and docs (no code)
-- **Files:** `docs/ui-decisions.md` (or new `docs/persistence-decisions.md`), `README.md`, `ONLINE_README.md`.
-- **Do:** record the decisions of §3 and the open questions of §12; update the README sentence "The server never receives moves" and the privacy strings plan (applied in G14).
+**Status: [DONE]** (2026-12-06; recorded in `docs/persistence-decisions.md`)
+- **Files:** `docs/persistence-decisions.md`, `RESUMABLE_GAMES_PLAN.md`, `README.md`, `ONLINE_README.md`.
+- **Do:** record the decisions of §3 and the open questions of §12 (including flexible persistency and local-storage merge-conflict handling); update the README architecture note and the privacy strings plan (applied in G14).
 - **Done when:** owner confirmed the defaults. **Rollback:** revert.
 
 ### G1. Pure replay core
@@ -457,18 +458,19 @@ Manual additions to `docs/online-manual-test.md`:
 
 ---
 
-## 12. Risks and open decisions (please confirm)
+## 12. Risks and open decisions (confirmed 2026-12-06)
 
-| # | Decision | Recommendation |
+| # | Decision | Confirmed policy |
 |---|---|---|
-| 1 | Server stores moves (privacy change) | Accept for 14 days after last activity, no chat; update the notice and README (G0, G14). |
-| 2 | `serverSync` default | `on-failure` as you asked, plus the mandatory leave/game-over/resume pushes; keep `always` as a flag if the server proves too stale in practice. |
-| 3 | Per-move limit and abandon deadline | 3 days per move in `async`, 24 h before a claim in `live`. |
-| 4 | Resume link in the address bar | Address bar shows only `#game=<id>`; the secret link is an explicit copy action. |
-| 5 | Notifications when the opponent moves | Out of scope; the lobby shows "Your turn". Web Push is a later, separate step. |
-| 6 | Chat when the opponent is away | Live only (not stored). A stored async chat would be a new privacy decision. |
-| 7 | Protocol v2 rollout | Deploy server routes first, then clients; peers on v1 can still play live but cannot persist. |
-| 8 | Cost | A game is ~100 steps; with `on-failure` the DO is touched only on failures, polls and resumes. Measure DO requests after G9 before enabling `always`. |
+| 1 | Server stores moves (privacy change) | Accepted (flexible retention, default 14 days after last activity / 7 days after game over), no chat stored; recorded in `docs/persistence-decisions.md`, UI notice strings updated in G14. |
+| 2 | `serverSync` default | Flexible: `"on-failure"` default plus mandatory leave/game-over/resume pushes, configurable `"always"` write-behind, and P2P-only fallback when server is unreachable. |
+| 3 | Local storage merge conflict | Prefix-based reconciliation (§7): fast-forward when server is ahead, push MAC-signed tail when local is ahead, **server wins** on true divergence (drop conflicting `outbox` with notice), plus multi-tab read-only lock (G14). |
+| 4 | Per-move limit and abandon deadline | Configurable: default 3 days per move in `async` (off/1/3/7d), 24 h before `claim-abandon` in `live`. |
+| 5 | Resume link in the address bar | Address bar shows only `#game=<id>`; the secret link (`#game=<id>.<seatSecret>`) is an explicit copy action. |
+| 6 | Notifications when the opponent moves | Out of scope; the lobby shows "Your turn". Web Push is a later, separate step. |
+| 7 | Chat when the opponent is away | Live only (not stored). A stored async chat would be a new privacy decision. |
+| 8 | Protocol v2 rollout | Deploy server routes first, then clients; peers on v1 can still play live but cannot persist. |
+| 9 | Cost | A game is ~100 steps; with `on-failure` the DO is touched only on failures, polls and resumes. Measure DO requests after G9 before enabling `always`. |
 
 Known limits to state in `ONLINE_README.md`: a player who clears local storage without keeping the resume link loses the seat; relayed opponent steps without a MAC (games started before this feature) cannot be persisted by the other player; the 1000-step cap and missing draw rules (E1) end very long games as draws; no certificate/identity continuity beyond the seat secret.
 
