@@ -30,6 +30,7 @@ export class RemoteOpponent {
     getPendingMoves = () => [],
     markDelivered = () => {},
     onMovePending = () => {},
+    onSeatHash = () => {},
     scheduler = null
   }) {
     this.channel = channel;
@@ -40,6 +41,7 @@ export class RemoteOpponent {
     this.graceMs = graceMs;
     this.now = now;
     this.game = game;
+    this.onSeatHash = onSeatHash;
     this.moveMac = moveMac;
     this.peerCaps = new Set();
     this.session = null;
@@ -218,6 +220,7 @@ export class RemoteOpponent {
         if (msg.v !== PROTOCOL_VERSION || msg.ruleset !== session.ruleset || msg.color === session.humanColor || (this.game && this.game.gameId && msg.gameId && msg.gameId !== this.game.gameId)) {
           return this.#problem("config-mismatch");
         }
+        if (typeof msg.seatHash === "string" && msg.seatHash) this.onSeatHash(msg.seatHash);
         this.peerCaps = new Set(msg.caps || []);
         if (this.peerCaps.has("resume") && Number.isInteger(msg.rev)) {
           if (msg.rev > session.state.revision) this.#send({ t: "sync-request", fromRev: session.state.revision });

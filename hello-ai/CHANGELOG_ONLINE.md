@@ -15,6 +15,11 @@ Format: **what changed / how to verify / how to roll back**.
 - Verify: dispatch `offline`, make a move and observe it queued, dispatch `online` and observe outbox flush; disconnect while the claim countdown is running and confirm it remains paused.
 - Roll back: revert G11; the existing outbox and opponent reconnect behavior remain unchanged.
 
+## G11 fix – legacy room creation
+- Public/listed P2P games now create their matching `GameRoom` after the peers exchange `seatHash`, preventing `/sync` and `/push` 404 responses and enabling server fallback for legacy lobby games.
+- Verify: host and join a public listed game, move, and confirm no `/sync` or `/push` 404 is returned.
+- Roll back: revert the room-creation callback; room invites remain functional.
+
 ## X0 – baseline
 - Added this changelog and `docs/online-manual-test.md`.
 - Verify: both files exist; the checklist has an expected result per line.

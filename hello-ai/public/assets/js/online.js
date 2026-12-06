@@ -84,7 +84,8 @@ export function createOnline({
     rendezvous: null,
     chat: null,
     hideIp: false,
-    turnAvailable: false
+    turnAvailable: false,
+    roomCreations: new Map()
   };
   const opponentBar = new OpponentBar({
     container: center,
@@ -657,6 +658,40 @@ export function createOnline({
     }
   }
 
+  async function ensureLegacyGameRoom(gameId, myColor, seatSecret, peerSeatHash) {
+    if (!gameId || !seatSecret || !peerSeatHash) return false;
+    if (typeof peerSeatHash !== "string" || peerSeatHash.length < 16) return false;
+    if (state.roomCreations.has(gameId)) return state.roomCreations.get(gameId);
+    const promise = (async () => {
+      const context = state.gameContext || await ensureGameContext();
+      state.games = createGamesClient(context);
+      const peerColor = opposite(myColor);
+      await state.games.create({
+        id: gameId,
+        ruleset: session.ruleset,
+        mode: "live",
+        seats: {
+          [myColor]: { name: state.name, secret: seatSecret, cert: context.identity.cert },
+          [peerColor]: { name: "Opponent", secretHash: peerSeatHash }
+        }
+      });
+      await state.games.sync(gameId, {
+        seat: myColor,
+        secret: seatSecret,
+        haveRev: 0,
+        presence: { cert: context.identity.cert }
+      });
+      if (state.remote && typeof state.remote.flushOutbox === "function") state.remote.flushOutbox();
+      return true;
+    })().catch((error) => {
+      if (error && (error.code === "exists" || error.status === 409)) return true;
+      console.warn("Legacy game room creation failed:", error);
+      return false;
+    }).finally(() => {});
+    state.roomCreations.set(gameId, promise);
+    return promise;
+  }
+
   function createRemoteOpponent({ channel, gameId, peerGameId, seatSecret, myColor, peerName }) {
     const remote = new RemoteOpponent({
       channel,
@@ -687,6 +722,9 @@ export function createOnline({
         if (state.controls) state.controls.setNotice(state.connectivity?.isOffline
           ? "onlineYouAreOffline"
           : "onlineMovePending");
+      },
+      onSeatHash: (peerSeatHash) => {
+        ensureLegacyGameRoom(gameId, myColor, seatSecret, peerSeatHash).catch(() => {});
       },
       scheduler: (ms, fn) => session.schedule(ms, fn),
       onEvent: (event) => {

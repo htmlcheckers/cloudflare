@@ -292,7 +292,7 @@ export class OnlineNode {
     this.games.clear();
     this.mesh.publish([], { alive: false }).catch(() => {});
     this.setPlaying(true);
-    this.onGame({ role: "owner", ruleset: game.ruleset, color: game.color, peerId: peer.id, peerName: name, channels });
+    this.onGame({ role: "owner", gameId: listingId, ruleset: game.ruleset, color: game.color, peerId: peer.id, peerName: name, channels });
   }
 
   // --- joining ---------------------------------------------------------------------
@@ -302,6 +302,7 @@ export class OnlineNode {
     this.setPlaying(true);
     const game = {
       role: "guest",
+      gameId: listingId,
       ruleset: result.info.ruleset,
       color: opposite(result.info.color),
       peerId: result.peer.id,
