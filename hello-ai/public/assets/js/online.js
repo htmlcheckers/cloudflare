@@ -1,4 +1,5 @@
 import { RemoteOpponent } from "./app/remote-opponent.js";
+import { createConnectivity } from "./app/connectivity.js";
 import { reconcile } from "./app/resume.js";
 import { MoveOutbox } from "./app/move-outbox.js";
 import { PeerChatController } from "./chat/peer-chat-controller.js";
@@ -93,6 +94,52 @@ export function createOnline({
   state.opponentBar = opponentBar;
   if (presenter) presenter.setOpponentBar(opponentBar);
 
+  const win = doc && doc.defaultView;
+  const connectivityBanner = doc && typeof doc.createElement === "function"
+    ? doc.createElement("div")
+    : null;
+  if (connectivityBanner) {
+    connectivityBanner.className = "online-connectivity-banner";
+    connectivityBanner.setAttribute("role", "status");
+    connectivityBanner.setAttribute("aria-live", "polite");
+    connectivityBanner.hidden = true;
+  }
+  if (connectivityBanner && center) center.prepend(connectivityBanner);
+
+  const trackedFetch = (...args) => Promise.resolve()
+    .then(() => fetchImpl(...args))
+    .then((response) => {
+      const status = Number(response && response.status) || 0;
+      if (status === 408 || status === 429 || status >= 500) state.connectivity.markRequestFailure();
+      else state.connectivity.markRequestSuccess();
+      return response;
+    })
+    .catch((error) => {
+      state.connectivity.markRequestFailure();
+      throw error;
+    });
+
+  state.connectivity = createConnectivity({
+    getOnLine: () => !win?.navigator || win.navigator.onLine !== false,
+    addEventListener: (type, handler) => win?.addEventListener?.(type, handler),
+    removeEventListener: (type, handler) => win?.removeEventListener?.(type, handler),
+    onChange: ({ state: connectivityState }) => {
+      const offline = connectivityState === "offline";
+      opponentBar.setSelfOffline(offline);
+      if (state.remote && typeof state.remote.setSelfOffline === "function") state.remote.setSelfOffline(offline);
+      if (connectivityBanner) {
+        connectivityBanner.hidden = !offline;
+        connectivityBanner.textContent = offline ? i18n.t("onlineYouAreOffline") : "";
+      }
+      if (offline) {
+        if (state.controls) state.controls.setNotice("onlineYouAreOffline");
+      } else if (state.remote && typeof state.remote.flushOutbox === "function") {
+        state.remote.flushOutbox();
+      }
+    }
+  });
+  state.connectivity.start();
+
   const run = async (task, errorKey) => {
     view.setError(null);
     view.setBusy(true);
@@ -110,7 +157,7 @@ export function createOnline({
     if (state.node && ["connecting", "seed", "online"].includes(state.node.state)) return state.node;
     if (state.nodeStarting) return state.nodeStarting;
     state.nodeStarting = (async () => {
-    const client = new BootstrapClient({ fetchImpl, base: config.apiBase || "", getTurnstileToken, turnForMesh: config.turnForMesh === true });
+    const client = new BootstrapClient({ fetchImpl: trackedFetch, base: config.apiBase || "", getTurnstileToken, turnForMesh: config.turnForMesh === true });
     state.client = client;
     state.turnAvailable = false;
     state.hideIp = false;
@@ -175,7 +222,7 @@ export function createOnline({
       return state.gameContext;
     }
     const client = new BootstrapClient({
-      fetchImpl,
+      fetchImpl: trackedFetch,
       base: config.apiBase || "",
       getTurnstileToken,
       turnForMesh: config.turnForMesh === true
@@ -324,7 +371,14 @@ export function createOnline({
     state.remote = remote;
     state.gameId = record.id;
     if (state.controls) state.controls.dispose();
-    state.controls = new OnlineControls({ container: center, i18n, remote, onCopyResume: copyResumeLink });
+    state.controls = new OnlineControls({
+      container: center,
+      i18n,
+      remote,
+      onCopyResume: copyResumeLink,
+      onLeaveLater: () => leaveAndContinueLater(remote),
+      isSelfOffline: () => state.connectivity?.isOffline === true
+    });
     opponentBar.show({
       name: record.opponentName,
       color: opposite(record.myColor),
@@ -388,7 +442,14 @@ export function createOnline({
           state.remote = remote;
           state.gameId = id;
           if (state.controls) state.controls.dispose();
-          state.controls = new OnlineControls({ container: center, i18n, remote, onCopyResume: copyResumeLink });
+          state.controls = new OnlineControls({
+            container: center,
+            i18n,
+            remote,
+            onCopyResume: copyResumeLink,
+            onLeaveLater: () => leaveAndContinueLater(remote),
+            isSelfOffline: () => state.connectivity?.isOffline === true
+          });
           opponentBar.show({
             name: "Opponent",
             color: opposite(color),
@@ -544,7 +605,6 @@ export function createOnline({
       });
     }
   };
-  const win = doc && doc.defaultView;
   if (win && typeof win.addEventListener === "function") {
     state.pagehideHandler = flushOnLeave;
     win.addEventListener("pagehide", state.pagehideHandler);
@@ -624,7 +684,9 @@ export function createOnline({
       getPendingMoves: () => readPendingMoves(gameId),
       markDelivered: (rev, response, source) => markMovesDelivered(gameId, rev, response, source),
       onMovePending: () => {
-        if (state.controls) state.controls.setNotice("onlineResumeMovesPending");
+        if (state.controls) state.controls.setNotice(state.connectivity?.isOffline
+          ? "onlineYouAreOffline"
+          : "onlineMovePending");
       },
       scheduler: (ms, fn) => session.schedule(ms, fn),
       onEvent: (event) => {
@@ -640,6 +702,11 @@ export function createOnline({
     return remote;
   }
 
+  function leaveAndContinueLater(remote) {
+    if (remote && typeof remote.flushOutbox === "function") remote.flushOutbox();
+    if (state.controls) state.controls.setNotice("onlineLeaveContinued");
+  }
+
   function installRemoteControls(remote, { peerName, myColor, playerName = state.name }) {
     if (state.controls) state.controls.dispose();
     state.remote = remote;
@@ -647,7 +714,9 @@ export function createOnline({
       container: center,
       i18n,
       remote,
-      onCopyResume: copyResumeLink
+      onCopyResume: copyResumeLink,
+      onLeaveLater: () => leaveAndContinueLater(remote),
+      isSelfOffline: () => state.connectivity?.isOffline === true
     });
     opponentBar.show({
       name: peerName,
@@ -680,7 +749,9 @@ export function createOnline({
       pending: () => readPendingMoves(gameId),
       delivered: (rev, response, source) => markMovesDelivered(gameId, rev, response, source),
       onPending: () => {
-        if (state.controls) state.controls.setNotice("onlineResumeMovesPending");
+        if (state.controls) state.controls.setNotice(state.connectivity?.isOffline
+          ? "onlineYouAreOffline"
+          : "onlineMovePending");
       },
       schedule: (ms, fn) => session.schedule(ms, fn)
     });
@@ -963,7 +1034,14 @@ export function createOnline({
         state.remote = remote;
         state.gameId = saved.id;
         if (state.controls) state.controls.dispose();
-        state.controls = new OnlineControls({ container: center, i18n, remote, onCopyResume: copyResumeLink });
+        state.controls = new OnlineControls({
+          container: center,
+          i18n,
+          remote,
+          onCopyResume: copyResumeLink,
+          onLeaveLater: () => leaveAndContinueLater(remote),
+          isSelfOffline: () => state.connectivity?.isOffline === true
+        });
         opponentBar.show({
           name: saved.opponentName,
           color: opposite(saved.myColor),
@@ -1116,6 +1194,8 @@ export function createOnline({
       if (state.chat) state.chat.dispose();
       if (presenter) presenter.setOpponentBar(null);
       opponentBar.dispose();
+      if (state.connectivity) state.connectivity.dispose();
+      if (connectivityBanner) connectivityBanner.remove();
       state.node = null;
       state.rendezvous = null;
       state.chat = null;

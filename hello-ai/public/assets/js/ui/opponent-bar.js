@@ -23,6 +23,19 @@ export class OpponentBar {
     this.resetConnection();
   }
 
+  setSelfOffline(offline) {
+    this.selfOffline = Boolean(offline);
+    if (this.selfOffline) {
+      this.#clearTimer();
+      this.connectionState = "offline";
+      this.disconnectedAt = null;
+      this.claimAvailable = false;
+    } else if (this.connectionState === "offline") {
+      this.resetConnection();
+    }
+    this.#render();
+  }
+
   show({ name, color, playerName, playerColor, actions = null }) {
     this.hide();
     this.name = name || this.#t("onlineOpponent");
@@ -92,7 +105,7 @@ export class OpponentBar {
 
   resetConnection() {
     this.#clearTimer();
-    this.connectionState = "connected";
+    this.connectionState = this.selfOffline ? "offline" : "connected";
     this.disconnectedAt = null;
     this.claimAvailable = false;
     this.#render();
@@ -111,6 +124,14 @@ export class OpponentBar {
     if (event.type === "hello") {
       this.setOpponentName(event.name);
     } else if (event.type === "disconnected") {
+      if (this.selfOffline) {
+        this.#clearTimer();
+        this.connectionState = "offline";
+        this.disconnectedAt = null;
+        this.claimAvailable = false;
+        this.#render();
+        return;
+      }
       this.#clearTimer();
       this.connectionState = "reconnecting";
       this.disconnectedAt = this.now();
@@ -121,6 +142,12 @@ export class OpponentBar {
     } else if (event.type === "reconnected") {
       this.resetConnection();
     } else if (event.type === "abandon-available") {
+      if (this.selfOffline) {
+        this.#clearTimer();
+        this.claimAvailable = false;
+        this.#render();
+        return;
+      }
       this.#clearTimer();
       this.connectionState = "disconnected";
       this.claimAvailable = true;
@@ -146,7 +173,9 @@ export class OpponentBar {
     this.playerNameEl.textContent = this.playerName;
     const stateKey = this.connectionState === "connected"
       ? "onlineConnectionConnected"
-      : this.connectionState === "reconnecting"
+      : this.connectionState === "offline"
+        ? "onlineYouAreOffline"
+        : this.connectionState === "reconnecting"
         ? "onlineConnectionReconnecting"
         : "onlineConnectionDisconnected";
     this.connectionEl.textContent = this.#t(stateKey);

@@ -48,6 +48,9 @@ export class RemoteOpponent {
     this.peerName = null;
     this.lastSeen = now();
     this.lost = null; // null | "closed" | "timeout"
+    this.lostAt = null;
+    this.abandonRemaining = graceMs;
+    this.selfOffline = false;
     this.drawOffered = false;
     this.rematchOffered = false;
     this.rematchPeer = false;
@@ -91,6 +94,25 @@ export class RemoteOpponent {
 
   flushOutbox() {
     return this.moveOutbox.flush();
+  }
+
+  setSelfOffline(offline) {
+    this.selfOffline = Boolean(offline);
+    if (this.selfOffline) {
+      if (this.cancelGrace) {
+        this.cancelGrace();
+        this.cancelGrace = null;
+      }
+      if (this.lost && this.lostAt != null) {
+        this.abandonRemaining = Math.max(0, this.abandonRemaining - Math.max(0, this.now() - this.lostAt));
+      }
+      return;
+    }
+    if (this.lost && this.session && this.session.status === "playing") this.#scheduleGrace();
+  }
+
+  setConnectivityOffline(offline) {
+    this.setSelfOffline(offline);
   }
 
   onLocalMove({ from, to }) {
@@ -172,6 +194,8 @@ export class RemoteOpponent {
     this.lastSeen = this.now();
     if (this.lost === "timeout") {
       this.lost = null;
+      this.lostAt = null;
+      this.abandonRemaining = this.graceMs;
       if (this.cancelGrace) this.cancelGrace();
       this.onEvent({ type: "reconnected" });
     }
@@ -319,11 +343,18 @@ export class RemoteOpponent {
   #lose(kind) {
     if (this.lost) return;
     this.lost = kind;
+    this.lostAt = this.now();
+    this.abandonRemaining = this.graceMs;
     this.onEvent({ type: "disconnected", kind });
-    if (this.session && this.session.status === "playing") {
-      this.cancelGrace = this.session.schedule(this.graceMs, () =>
-        this.onEvent({ type: "abandon-available" })
-      );
-    }
+    if (!this.selfOffline && this.session && this.session.status === "playing") this.#scheduleGrace();
+  }
+
+  #scheduleGrace() {
+    if (this.cancelGrace) this.cancelGrace();
+    const delay = this.abandonRemaining;
+    this.lostAt = this.now();
+    this.cancelGrace = this.session.schedule(delay, () =>
+      this.onEvent({ type: "abandon-available" })
+    );
   }
 }

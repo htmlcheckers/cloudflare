@@ -118,6 +118,8 @@
 .opponent-connection-dot { width: 0.55em; height: 0.55em; border-radius: 50%; background: #62d879; }
 .opponent-bar[data-connection="reconnecting"] .opponent-connection-dot { background: #ffc247; }
 .opponent-bar[data-connection="disconnected"] .opponent-connection-dot { background: #f05b56; }
+.opponent-bar[data-connection="offline"] .opponent-connection-dot { background: #9aa0a6; }
+.online-connectivity-banner { width: calc(100% - 24px); box-sizing: border-box; margin: 8px 12px 0; padding: 0.65em 0.75em; border: 1px solid rgba(255, 193, 71, 0.75); border-radius: 10px; background: rgba(75, 55, 10, 0.92); color: #fff8dc; font-size: 0.9rem; text-align: center; }
 .opponent-countdown { font-variant-numeric: tabular-nums; }
 .opponent-claim-win { min-height: 2em; padding: 0.2em 0.65em; }
 @media (prefers-reduced-motion: reduce) { .opponent-bar * { scroll-behavior: auto; } }

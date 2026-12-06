@@ -9,6 +9,12 @@ Format: **what changed / how to verify / how to roll back**.
 - Verify: open an invite with zero links, reload while joining, host while hidden/offline, and test the second guest's `taken` result.
 - Roll back: revert G10; legacy lobby invites remain available.
 
+## G11 – Player-offline UX
+- Added a pure local-connectivity detector, an offline banner, pending-move notices, a "Leave and continue later" action, and paused opponent claim countdowns while the local player is offline.
+- Files: app/connectivity.js, ui/opponent-bar.js, ui/online-controls.js, online.js, online.css, locales, tests.
+- Verify: dispatch `offline`, make a move and observe it queued, dispatch `online` and observe outbox flush; disconnect while the claim countdown is running and confirm it remains paused.
+- Roll back: revert G11; the existing outbox and opponent reconnect behavior remain unchanged.
+
 ## X0 – baseline
 - Added this changelog and `docs/online-manual-test.md`.
 - Verify: both files exist; the checklist has an expected result per line.

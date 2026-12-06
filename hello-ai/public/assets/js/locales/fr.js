@@ -160,5 +160,10 @@ export const fr = {
   onlineResumeNotFound: "Partie introuvable ou expirée.",
   onlineResumeServerMissing: "Le serveur n’a pas de copie enregistrée. Vous pouvez continuer depuis la partie enregistrée sur cet appareil.",
   onlineResumeUnavailable: "Impossible de récupérer cette partie depuis le serveur.",
+  onlineYouAreOffline: "Vous êtes hors ligne. Les coups joués sont enregistrés sur cet appareil et envoyés à la reconnexion.",
+  onlineMovePending: "Coup en attente",
+  onlineLeaveContinue: "Quitter et continuer plus tard",
+  onlineLeaveContinued: "Votre partie est enregistrée. Elle reprendra à votre retour.",
+  onlineOpponentAwayMoveSaved: "Votre adversaire est absent. Ce coup est enregistré et sera envoyé dès que possible.",
   capturedCount: "Pièces capturées : {count}"
 };

@@ -20,12 +20,16 @@ export class OnlineControls {
     remote,
     onRematchAgreed = () => {},
     onCopyResume = null,
+    onLeaveLater = null,
+    isSelfOffline = () => false,
     schedule = defaultSchedule
   }) {
     this.container = container;
     this.i18n = i18n;
     this.remote = remote;
     this.onCopyResume = onCopyResume;
+    this.onLeaveLater = onLeaveLater;
+    this.isSelfOffline = isSelfOffline;
     this.schedule = schedule;
     this.cancelConfirm = null;
     this.notice = el("div", { class: "online-notice", role: "status", "aria-live": "polite" });
@@ -100,13 +104,17 @@ export class OnlineControls {
   }
 
   showIdle() {
-    this.#setActions(
+    const actions = [
       this.#button("resign", () => this.#askResign(), "online-resign"),
       this.#button("offerDraw", () => {
         this.remote.offerDraw();
         this.setNotice("onlineDrawSent");
       }, "online-draw")
-    );
+    ];
+    if (typeof this.onLeaveLater === "function") {
+      actions.push(this.#button("onlineLeaveContinue", () => this.onLeaveLater(), "online-leave-later"));
+    }
+    this.#setActions(...actions);
   }
 
   /** First click on Resign: ask "Resign the game?" and revert by itself after a few seconds. */
@@ -173,6 +181,10 @@ export class OnlineControls {
         this.setNotice("onlineReconnected");
         break;
       case "abandon-available":
+        if (this.isSelfOffline()) {
+          this.setNotice("onlineYouAreOffline");
+          return;
+        }
         this.setNotice("onlineOpponentDisconnected");
         this.#setActions(this.#button("onlineClaimWin", () => this.remote.claimAbandon(), "online-claim"));
         this.root.open = true;
