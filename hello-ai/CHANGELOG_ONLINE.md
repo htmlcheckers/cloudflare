@@ -97,3 +97,10 @@ Format: **what changed / how to verify / how to roll back**.
 - Server fallback is wired through `GamesClient` when a room exists. Current mesh game startup does not create/join a GameRoom yet, so fallback attempts remain queued until G9 room rendezvous is wired.
 - Files: `app/move-outbox.js`, `app/remote-opponent.js`, `net/protocol.js`, `services/game-store.js`, `online.js`, module lists, and transport tests.
 - Verify: focused transport/storage tests and full `node --test tests/*.test.js`. Roll back: revert the G7 change set.
+
+## G8 - Resume reconciliation
+- Added pure `app/resume.js` reconciliation actions for matching revisions and notation, server fast-forward, MAC-signed local tail push, unpushable server-behind tails, server wins on divergence, finished games, missing server records, portable-link restore, and not-found.
+- `online.resume()` now renders a local checkpoint before signing in, syncs the full server log, applies the reconciliation policy, restores server-only games from a portable secret, and leaves the local game playable when the server is unreachable. Added distinct EN/FR notices for missing and unavailable server copies.
+- Registered the module in the import map and online patch module list. Added a unit test for each reconciliation row and integration tests for offline, server-missing, server-ahead, and portable-link resumes.
+- Limitation: portable links need a server room; current mesh startup does not create/join rooms until G9.
+- Verify: `node --test tests/resume.test.js tests/game-url.test.js` and full `node --test tests/*.test.js`. Roll back: revert the G8 change set.

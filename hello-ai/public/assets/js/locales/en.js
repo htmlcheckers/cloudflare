@@ -145,5 +145,13 @@ export const en = {
   onlineCopyResumeLink: "Copy my resume link",
   onlineResumeLinkCopied: "Resume link copied",
   onlineResumeLinkWarning: "Anyone with this link can play your side. Keep it private.",
+  onlineResumeSyncing: "Checking the saved game…",
+  onlineResumeOffline: "The server could not be reached. You can continue from this device’s saved game.",
+  onlineResumeFastForward: "Your opponent moved while you were away.",
+  onlineResumeDiverged: "The saved game differed. The server version was restored.",
+  onlineResumeServerBehind: "This device has newer moves that could not be verified by the server yet.",
+  onlineResumeNotFound: "Game not found or expired.",
+  onlineResumeServerMissing: "The server has no saved copy. You can continue from this device’s saved game.",
+  onlineResumeUnavailable: "Could not retrieve this saved game from the server.",
   capturedCount: "Pieces captured: {count}"
 };

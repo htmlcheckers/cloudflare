@@ -11,6 +11,7 @@ export const NEW_MODULES = [
   "app/opponent.js",
   "app/remote-opponent.js",
   "app/move-outbox.js",
+  "app/resume.js",
   "chat/peer-chat-controller.js",
   "core/replay.js",
   "net/bootstrap-client.js",

@@ -1,0 +1,65 @@
+const stepsOf = (log) => Array.isArray(log)
+  ? log.map((step) => Array.isArray(step) ? [step[0], step[1]] : [step.from, step.to])
+  : [];
+
+const sameStep = (a, b) => a[0] === b[0] && a[1] === b[1];
+const isPrefix = (prefix, whole) => prefix.length <= whole.length && prefix.every((step, i) => sameStep(step, whole[i]));
+
+function normalized(local, server) {
+  return {
+    localLog: stepsOf(local && local.log),
+    serverLog: stepsOf(server && server.log),
+    localMacs: local && Array.isArray(local.macs) ? local.macs : [],
+    serverMacs: server && Array.isArray(server.macs) ? server.macs : []
+  };
+}
+
+/**
+ * Decide how a local checkpoint and a server snapshot should be reconciled.
+ * The return value is an ordered action list so callers can apply the policy
+ * without duplicating prefix or MAC checks.
+ */
+export function reconcile(local, server) {
+  if (!local && !server) return [{ type: "not-found" }];
+  if (!server || server.found === false) {
+    return local
+      ? [{ type: "local-only", reason: "server-missing" }]
+      : [{ type: "not-found" }];
+  }
+  if (server.status === "over") {
+    return [{ type: "server-over", log: stepsOf(server.log), macs: [...(server.macs || [])], result: server.result || null }];
+  }
+  if (!local) {
+    return [{ type: "restore-server", log: stepsOf(server.log), macs: [...(server.macs || [])] }];
+  }
+
+  const { localLog, serverLog, localMacs, serverMacs } = normalized(local, server);
+  if (localLog.length === serverLog.length && isPrefix(localLog, serverLog)) {
+    if (local.rev !== server.rev) {
+      return [{ type: "use-server", reason: "revision-mismatch", log: serverLog, macs: serverMacs, dropOutbox: true }];
+    }
+    if (local.notation !== server.notation) {
+      return [{ type: "use-server", reason: "notation-mismatch", log: serverLog, macs: serverMacs, dropOutbox: true }];
+    }
+    return [{ type: "continue" }];
+  }
+  if (isPrefix(localLog, serverLog)) {
+    return [{
+      type: "fast-forward", fromRev: localLog.length,
+      tail: serverLog.slice(localLog.length), log: serverLog, macs: serverMacs
+    }];
+  }
+  if (isPrefix(serverLog, localLog)) {
+    const tail = localLog.slice(serverLog.length);
+    const macs = tail.map((_, i) => localMacs[serverLog.length + i] || "");
+    if (macs.some((mac) => !mac)) {
+      return [{ type: "server-behind", fromRev: serverLog.length, steps: tail, macs }];
+    }
+    return [{
+      type: "push-local-tail", baseRev: serverLog.length,
+      steps: tail.map(([from, to], i) => ({ from, to, mac: macs[i] })),
+      log: localLog, macs: localMacs
+    }];
+  }
+  return [{ type: "use-server", reason: "diverged", log: serverLog, macs: serverMacs, dropOutbox: true }];
+}

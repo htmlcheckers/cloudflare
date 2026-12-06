@@ -145,5 +145,13 @@ export const fr = {
   onlineCopyResumeLink: "Copier mon lien de reprise",
   onlineResumeLinkCopied: "Lien de reprise copié",
   onlineResumeLinkWarning: "Toute personne disposant de ce lien peut jouer votre camp. Gardez-le privé.",
+  onlineResumeSyncing: "Vérification de la partie enregistrée…",
+  onlineResumeOffline: "Le serveur est inaccessible. Vous pouvez continuer depuis la partie enregistrée sur cet appareil.",
+  onlineResumeFastForward: "Votre adversaire a joué pendant votre absence.",
+  onlineResumeDiverged: "Les parties enregistrées différaient. La version du serveur a été restaurée.",
+  onlineResumeServerBehind: "Cet appareil contient des coups récents que le serveur ne peut pas encore vérifier.",
+  onlineResumeNotFound: "Partie introuvable ou expirée.",
+  onlineResumeServerMissing: "Le serveur n’a pas de copie enregistrée. Vous pouvez continuer depuis la partie enregistrée sur cet appareil.",
+  onlineResumeUnavailable: "Impossible de récupérer cette partie depuis le serveur.",
   capturedCount: "Pièces capturées : {count}"
 };

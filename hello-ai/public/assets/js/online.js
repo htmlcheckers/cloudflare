@@ -1,4 +1,5 @@
 import { RemoteOpponent } from "./app/remote-opponent.js";
+import { reconcile } from "./app/resume.js";
 import { PeerChatController } from "./chat/peer-chat-controller.js";
 import { BootstrapClient } from "./net/bootstrap-client.js";
 import { createSuite, mac as makeMoveMac, toB64u } from "./net/crypto-suite.js";
@@ -62,7 +63,7 @@ export function createOnline({
     controls: null,
     hostId: null,
     gameId: null,
-    onBack: () => {},
+    onBack: () => view.hide(),
     name: sanitizeName(storage ? storage.get("onlineName", "") : "", "Player"),
     visibilityHandler: null,
     pagehideHandler: null,
@@ -232,6 +233,11 @@ export function createOnline({
   };
 
   const view = new LobbyView({ gameEl, i18n, actions, name: state.name, canShare: Boolean(share), storage });
+
+  function showResumeNotice(key) {
+    if (!view.visible) view.show();
+    view.setNotice(key);
+  }
 
   const resetRematch = () => {
     state.rematchRequested = false;
@@ -508,42 +514,151 @@ export function createOnline({
         clearGameHash({ locationRef, historyRef });
         return { ok: false, reason: "finished" };
       }
-      if (!record) {
+      if (!record && !secret) {
         clearGameHash({ locationRef, historyRef });
+        showResumeNotice("onlineResumeNotFound");
         return { ok: false, reason: "not-found" };
       }
-      if (secret && !record.seatSecret) {
-        store.save({ ...record, seatSecret: secret });
+      let local = record;
+      if (local && secret && secret !== local.seatSecret) {
+        store.save({ ...local, seatSecret: secret });
+        local = store.get(id);
       }
       resetRematch();
       view.hide();
-      if (state.controls) state.controls.dispose();
-      const remote = createOfflineRemote(record.opponentName);
-      state.remote = remote;
-      state.gameId = record.id;
-      state.controls = new OnlineControls({
-        container: center,
-        i18n,
-        remote,
-        onCopyResume: copyResumeLink
-      });
-      opponentBar.show({
-        name: record.opponentName,
-        color: opposite(record.myColor),
-        playerName: record.myName || state.name,
-        playerColor: record.myColor,
-        actions: state.controls.root
-      });
-      setGameHash(record.id, { locationRef, historyRef });
-      session.restore({
-        ruleset: record.ruleset,
-        humanColor: record.myColor,
-        log: record.log,
-        macs: record.macs,
-        opponent: remote
-      });
-      onGameStarted();
-      return { ok: true, id: record.id };
+      if (state.controls) {
+        state.controls.dispose();
+        state.controls = null;
+      }
+      const renderRecord = (saved) => {
+        const remote = createOfflineRemote(saved.opponentName);
+        state.remote = remote;
+        state.gameId = saved.id;
+        if (state.controls) state.controls.dispose();
+        state.controls = new OnlineControls({ container: center, i18n, remote, onCopyResume: copyResumeLink });
+        opponentBar.show({
+          name: saved.opponentName,
+          color: opposite(saved.myColor),
+          playerName: saved.myName || state.name,
+          playerColor: saved.myColor,
+          actions: state.controls.root
+        });
+        setGameHash(saved.id, { locationRef, historyRef });
+        session.restore({ ruleset: saved.ruleset, humanColor: saved.myColor, log: saved.log, macs: saved.macs, opponent: remote });
+        onGameStarted();
+      };
+
+      // Paint the local checkpoint before any sign-in or network request.
+      if (local) renderRecord(local);
+      if (state.controls) state.controls.setNotice("onlineResumeSyncing");
+
+      let server = null;
+      let serverSeat = local && local.myColor;
+      try {
+        await ensureNode();
+        state.games ||= new GamesClient({ client: state.client });
+        const seatSecret = local ? local.seatSecret : secret;
+        if (typeof seatSecret !== "string" || seatSecret.length < 16) throw new Error("missing-seat-secret");
+        const seats = serverSeat ? [serverSeat] : ["white", "black"];
+        let lastError = null;
+        for (const seat of seats) {
+          try {
+            server = await state.games.sync(id, { seat, secret: seatSecret, haveRev: 0 });
+            serverSeat = seat;
+            break;
+          } catch (error) {
+            lastError = error;
+            if (serverSeat || error.status !== 403) throw error;
+          }
+        }
+        if (!server && lastError) throw lastError;
+        server.log = (server.tail || []).map(({ from, to }) => [from, to]);
+        server.macs = (server.tail || []).map((step) => step.mac || "");
+        if (server.rev !== server.log.length) throw new Error("incomplete-server-log");
+      } catch (error) {
+        if (local) {
+          if (state.controls) {
+            const notice = error && error.status === 404 ? "onlineResumeServerMissing" : "onlineResumeOffline";
+            state.controls.setNotice(notice);
+          }
+          return { ok: true, id };
+        }
+        clearGameHash({ locationRef, historyRef });
+        const notFound = error && error.status === 404;
+        showResumeNotice(notFound ? "onlineResumeNotFound" : "onlineResumeUnavailable");
+        return { ok: false, reason: notFound ? "not-found" : "unavailable" };
+      }
+
+      if (!local) {
+        if (!serverSeat || !server) {
+          clearGameHash({ locationRef, historyRef });
+          showResumeNotice("onlineResumeNotFound");
+          return { ok: false, reason: "not-found" };
+        }
+        local = store.save({
+          id, mode: server.mode, ruleset: server.ruleset, myColor: serverSeat,
+          myName: state.name, opponentName: server.peer && server.peer.name || "Opponent",
+          seatSecret: secret, log: server.log, macs: server.macs, rev: server.rev,
+          notation: server.notation, outbox: [], serverRev: server.rev,
+          status: server.status === "over" ? "over" : "playing", result: server.result
+        }).record;
+      }
+
+      const [action] = reconcile(local, server);
+      let nextRecord = local;
+      let notice = "";
+      if (action.type === "continue") {
+        nextRecord = store.save({
+          ...local, serverRev: server.rev,
+          outbox: local.outbox.filter((step) => step.rev > server.rev)
+        }).record;
+      } else if (action.type === "fast-forward" || action.type === "use-server") {
+        nextRecord = store.save({
+          ...local, log: action.log, macs: action.macs, rev: action.log.length,
+          notation: server.notation, outbox: action.dropOutbox ? [] : local.outbox.filter((step) => step.rev > server.rev),
+          serverRev: server.rev, status: server.status === "over" ? "over" : "playing", result: server.result
+        }).record;
+        notice = action.type === "fast-forward" ? "onlineResumeFastForward" : "onlineResumeDiverged";
+      } else if (action.type === "push-local-tail") {
+        try {
+          let baseRev = action.baseRev;
+          for (let offset = 0; offset < action.steps.length; offset += 200) {
+            const chunk = action.steps.slice(offset, offset + 200);
+            const accepted = await state.games.push(id, { seat: serverSeat, secret: local.seatSecret, baseRev, steps: chunk });
+            baseRev = accepted.rev;
+          }
+          nextRecord = store.save({ ...local, serverRev: baseRev, outbox: local.outbox.filter((step) => step.rev > baseRev) }).record;
+        } catch {
+          notice = "onlineResumeServerBehind";
+        }
+      } else if (action.type === "server-behind") {
+        notice = "onlineResumeServerBehind";
+      } else if (action.type === "server-over") {
+        nextRecord = store.save({
+          ...local, log: action.log, macs: action.macs, rev: action.log.length,
+          notation: server.notation, outbox: [], serverRev: server.rev,
+          status: "over", result: action.result
+        }).record;
+        notice = "";
+      } else if (action.type === "not-found") {
+        clearGameHash({ locationRef, historyRef });
+        showResumeNotice("onlineResumeNotFound");
+        return { ok: false, reason: "not-found" };
+      }
+
+      if (nextRecord !== local || !session.status || session.snapshot().rev !== nextRecord.rev) {
+        // Existing local games were already painted above; restore only when the
+        // authoritative log changed, or when creating a portable-link record.
+        if (!record || nextRecord.rev !== (record && record.rev) || action.type === "server-over" || action.type === "use-server") {
+          renderRecord(nextRecord);
+        }
+      }
+      if (action.type === "server-over" && session.status === "playing") {
+        const result = action.result || {};
+        session.finish(result.winnerColor == null ? null : result.winnerColor === nextRecord.myColor ? "player" : "computer", result.reason || "over");
+      }
+      if (state.controls) state.controls.setNotice(notice);
+      return { ok: true, id };
     },
     /** Leave the lobby and release every timer and connection. */
     stop() {
