@@ -1,0 +1,333 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { GameRendezvous } from "../public/assets/js/net/game-rendezvous.js";
+import { createRtcConnectors } from "../public/assets/js/net/peer-link.js";
+import { createSuite } from "../public/assets/js/net/crypto-suite.js";
+import { GamesClient } from "../public/assets/js/net/games-client.js";
+import { BootstrapClient } from "../public/assets/js/net/bootstrap-client.js";
+import { createOnline } from "../public/assets/js/online.js";
+import { RemoteOpponent } from "../public/assets/js/app/remote-opponent.js";
+import { GameSession } from "../public/assets/js/app/game-session.js";
+import { EventBus } from "../public/assets/js/services/event-bus.js";
+import { createGameStore } from "../public/assets/js/services/game-store.js";
+import { createStorage } from "../public/assets/js/services/storage.js";
+import { makeEnv, workerFetch } from "./helpers/worker-env.js";
+import { makeFakeRtc } from "./helpers/fake-rtc.js";
+import { memoryBackend, manualScheduler } from "./helpers.js";
+import { JSDOM } from "jsdom";
+
+const ID = "rendezvous-game-01";
+const WHITE_SECRET = "white-seat-secret-123456";
+const BLACK_SECRET = "black-seat-secret-123456";
+const waitUntil = async (condition, timeoutMs = 5000) => {
+  const end = Date.now() + timeoutMs;
+  while (Date.now() < end) {
+    if (condition()) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error("timed out waiting for rendezvous");
+};
+
+async function makePeer(env, keys) {
+  const client = new BootstrapClient({ fetchImpl: workerFetch(env) });
+  const suite = createSuite({ serverPublicJwk: keys.publicJwk });
+  const { pub } = await client.keys();
+  const identity = await suite.generateIdentity();
+  const session = await client.session({ sp: identity.sp, ap: identity.ap });
+  identity.cert = session.cert;
+  identity.id = (await suite.verifyCert(identity.cert)).id;
+  return { client, suite, identity, games: new GamesClient({ client }) };
+}
+
+test("room rendezvous connects at different reopen times through encrypted Worker signals", { timeout: 15000 }, async () => {
+  const { env, keys } = await makeEnv();
+  const white = await makePeer(env, keys);
+  const black = await makePeer(env, keys);
+  await white.games.create({
+    id: ID,
+    ruleset: "british",
+    mode: "live",
+    seats: {
+      white: { name: "Ann", secret: WHITE_SECRET },
+      black: { name: "Bob", secret: BLACK_SECRET }
+    }
+  });
+
+  const rtc = makeFakeRtc();
+  const connector = () => createRtcConnectors({
+    getIceServers: async () => [],
+    RTCPeerConnectionCtor: rtc.FakePC,
+    gatherMs: 200,
+    openMs: 2000
+  }).game;
+  const realClock = {
+    now: () => Date.now(),
+    after(ms, callback) {
+      const timer = setTimeout(callback, ms);
+      return () => clearTimeout(timer);
+    }
+  };
+  const whiteConnections = [];
+  const blackConnections = [];
+  const whiteClient = new GameRendezvous({
+    games: white.games,
+    suite: white.suite,
+    identity: white.identity,
+    connector: connector(),
+    id: ID,
+    seat: "white",
+    secret: WHITE_SECRET,
+    clock: realClock,
+    pollDelays: [20, 40, 80],
+    onConnected: (connection) => whiteConnections.push(connection)
+  });
+  const whiteSnapshot = await white.games.sync(ID, {
+    seat: "white", secret: WHITE_SECRET, presence: { cert: white.identity.cert }
+  });
+  await whiteClient.start(whiteSnapshot);
+
+  let blackClient;
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    blackClient = new GameRendezvous({
+      games: black.games,
+      suite: black.suite,
+      identity: black.identity,
+      connector: connector(),
+      id: ID,
+      seat: "black",
+      secret: BLACK_SECRET,
+      clock: realClock,
+      pollDelays: [20, 40, 80],
+      onConnected: (connection) => blackConnections.push(connection)
+    });
+    const blackSnapshot = await black.games.sync(ID, {
+      seat: "black", secret: BLACK_SECRET, presence: { cert: black.identity.cert }
+    });
+    await blackClient.start(blackSnapshot);
+    await waitUntil(() => whiteConnections.length === 1 && blackConnections.length === 1);
+
+    assert.equal(rtc.created.length, 2, "White offers and Black answers; no glare creates a second pair");
+    const received = [];
+    blackConnections[0].channels.game.onmessage = (message) => received.push(message);
+    whiteConnections[0].channels.game.send({ t: "resume-check" });
+    await waitUntil(() => received.length === 1);
+    assert.deepEqual(received, [{ t: "resume-check" }]);
+  } finally {
+    whiteClient.stop();
+    if (blackClient) blackClient.stop();
+    whiteConnections.forEach(({ channels }) => channels.close());
+    blackConnections.forEach(({ channels }) => channels.close());
+  }
+});
+
+test("stopping rendezvous cancels its scheduled poll", async () => {
+  const scheduled = [];
+  const clock = {
+    now: () => 1000,
+    after(ms, callback) {
+      const entry = { ms, callback, cancelled: false };
+      scheduled.push(entry);
+      return () => { entry.cancelled = true; };
+    }
+  };
+  const identity = { cert: "certificate", id: "local-peer" };
+  const rendezvous = new GameRendezvous({
+    games: { sync: async () => ({ status: "playing", signals: [] }), signal: async () => ({ n: 1 }) },
+    suite: { verifyCert: async () => null, sharedKey: async () => null },
+    identity,
+    connector: { offer: async () => ({ sdp: "", cancel() {} }), answer: async () => ({ sdp: "", channels: Promise.resolve({}) }) },
+    id: ID,
+    seat: "black",
+    secret: BLACK_SECRET,
+    clock
+  });
+  await rendezvous.start();
+  assert.equal(scheduled.length, 1);
+  rendezvous.stop();
+  assert.equal(scheduled[0].cancelled, true);
+});
+
+test("default room polling stays below the sync route limit", async () => {
+  let now = 0;
+  const scheduled = [];
+  let syncCalls = 0;
+  const clock = {
+    now: () => now,
+    after(ms, callback) {
+      const entry = { at: now + ms, callback, cancelled: false };
+      scheduled.push(entry);
+      return () => { entry.cancelled = true; };
+    }
+  };
+  const rendezvous = new GameRendezvous({
+    games: {
+      async sync() {
+        syncCalls++;
+        return { status: "playing", signals: [], peer: null };
+      },
+      async signal() { return { n: 1 }; }
+    },
+    suite: { verifyCert: async () => null, sharedKey: async () => null },
+    identity: { cert: "certificate", id: "local-peer" },
+    connector: { offer: async () => ({}), answer: async () => ({}) },
+    id: ID,
+    seat: "black",
+    secret: BLACK_SECRET,
+    clock
+  });
+  await rendezvous.start();
+  while (true) {
+    const next = scheduled.find((entry) => !entry.cancelled && entry.at <= 60000);
+    if (!next) break;
+    next.cancelled = true;
+    now = next.at;
+    next.callback();
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  rendezvous.stop();
+  assert.ok(syncCalls > 0);
+  assert.ok(syncCalls < 30, `expected fewer than 30 sync calls/minute, got ${syncCalls}`);
+});
+
+test("White retries an unanswered offer with a fresh connection id and stop cancels it", async () => {
+  let now = 1000;
+  const scheduled = [];
+  let offerCount = 0;
+  let cancelledOffers = 0;
+  let signalCount = 0;
+  const peer = { cert: "peer-certificate", lastSeenAt: now, name: "Bob" };
+  const clock = {
+    now: () => now,
+    after(ms, callback) {
+      const entry = { at: now + ms, callback, cancelled: false };
+      scheduled.push(entry);
+      return () => { entry.cancelled = true; };
+    }
+  };
+  const rendezvous = new GameRendezvous({
+    games: {
+      async sync() { return { status: "playing", signals: [], peer }; },
+      async signal() { signalCount++; return { n: signalCount }; }
+    },
+    suite: {
+      verifyCert: async () => ({ id: "peer-id-1234", ap: "peer-ap" }),
+      sharedKey: async () => ({}),
+      encrypt: async () => "encrypted-sdp",
+      randomId: () => `connection-${offerCount + 1}`
+    },
+    identity: { cert: "local-certificate", id: "local-peer" },
+    connector: {
+      async offer() {
+        offerCount++;
+        return { sdp: "valid-sdp", cancel() { cancelledOffers++; }, finish: async () => ({ close() {} }) };
+      },
+      async answer() { throw new Error("White never answers"); }
+    },
+    id: ID,
+    seat: "white",
+    secret: WHITE_SECRET,
+    clock,
+    pollDelays: [100],
+    offerRetryMs: 1000
+  });
+  await rendezvous.start({ status: "playing", signals: [], peer });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(offerCount, 1);
+  now += 1000;
+  const next = scheduled.find((entry) => !entry.cancelled);
+  next.cancelled = true;
+  next.callback();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(offerCount, 2);
+  assert.equal(cancelledOffers, 1);
+  rendezvous.stop();
+  assert.equal(cancelledOffers, 2);
+});
+
+test("resuming two saved seats at different times reconnects them without the lobby mesh", { timeout: 15000 }, async () => {
+  const { env, keys } = await makeEnv();
+  const owner = await makePeer(env, keys);
+  await owner.games.create({
+    id: ID,
+    ruleset: "british",
+    mode: "live",
+    seats: {
+      white: { name: "Ann", secret: WHITE_SECRET },
+      black: { name: "Bob", secret: BLACK_SECRET }
+    }
+  });
+
+  const rtc = makeFakeRtc();
+  const dom = new JSDOM(`<!doctype html><body>
+    <div id="game-white"></div><div id="center-white"></div>
+    <div id="game-black"></div><div id="center-black"></div>
+  </body>`, { url: "https://game.test/#game=" + ID, pretendToBeVisual: true });
+  const previousDocument = globalThis.document;
+  globalThis.document = dom.window.document;
+  const makeSide = (seat, name) => {
+    const color = seat;
+    const storage = createStorage(() => memoryBackend());
+    const store = createGameStore({ storage });
+    store.save({
+      id: ID, mode: "live", ruleset: "british", myColor: color,
+      myName: name, opponentName: color === "white" ? "Bob" : "Ann",
+      seatSecret: color === "white" ? WHITE_SECRET : BLACK_SECRET,
+      log: [], macs: [], rev: 0, notation: "", outbox: []
+    });
+    const bus = new EventBus();
+    const session = new GameSession({ bus, scheduler: manualScheduler() });
+    const panel = {
+      clear() {}, activate() {}, setPersona() {}, setPending() {}, onSubmit() {},
+      addMessage() {}, focusIfOpen() {}
+    };
+    const online = createOnline({
+      doc: dom.window.document,
+      config: {},
+      session,
+      bus,
+      i18n: { language: "en", onChange() {}, t: (key) => key },
+      panel,
+      gameEl: dom.window.document.getElementById(`game-${color}`),
+      center: dom.window.document.getElementById(`center-${color}`),
+      storage,
+      fetchImpl: workerFetch(env),
+      RTC: rtc.FakePC,
+      locationRef: dom.window.location,
+      historyRef: dom.window.history,
+      gameStore: store
+    });
+    return { online, session, store };
+  };
+  const white = makeSide("white", "Ann");
+  const black = makeSide("black", "Bob");
+  try {
+    assert.deepEqual(await white.online.resume(ID), { ok: true, id: ID });
+    assert.equal(white.session.status, "playing");
+    const [whiteFrom, whiteMoves] = [...white.session.getLegalMoves()][0];
+    assert.equal(white.session.tryMove(whiteFrom, whiteMoves[0].to).valid, true);
+    await waitUntil(() => white.store.get(ID).serverRev === 1);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.deepEqual(await black.online.resume(ID), { ok: true, id: ID });
+
+    await waitUntil(() =>
+      white.session.opponent instanceof RemoteOpponent &&
+      black.session.opponent instanceof RemoteOpponent
+    );
+    assert.equal(white.session.snapshot().notation, black.session.snapshot().notation);
+    assert.equal(white.session.opponent.peerName, "Bob");
+    assert.equal(black.session.opponent.peerName, "Ann");
+    assert.equal(black.session.snapshot().rev, 1, "Black restores the move White made while Black was closed");
+
+    const [from, moves] = [...black.session.getLegalMoves()][0];
+    assert.equal(black.session.tryMove(from, moves[0].to).valid, true);
+    await waitUntil(() => white.session.snapshot().notation === black.session.snapshot().notation);
+  } finally {
+    white.online.stop();
+    black.online.stop();
+    white.session.dispose();
+    black.session.dispose();
+    globalThis.document = previousDocument;
+    dom.window.close();
+  }
+});

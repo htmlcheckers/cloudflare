@@ -1,0 +1,400 @@
+const DEFAULT_DELAYS = [1000, 2000, 4000, 8000, 10000];
+const MAX_SDP_LENGTH = 12000;
+const MAX_SEEN_SIGNALS = 512;
+
+const defaultClock = {
+  now: () => Date.now(),
+  after(ms, callback) {
+    const timer = setTimeout(callback, ms);
+    return () => clearTimeout(timer);
+  }
+};
+
+function aad(gameId, from, to, type, cid) {
+  return `game-signal-v1|${gameId}|${from}|${to}|${type}|${cid}`;
+}
+
+function validSignalId(value) {
+  return typeof value === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(value);
+}
+
+/**
+ * Reconnects a resumed game through its Durable Object without starting the
+ * lobby mesh. Signaling payloads are encrypted between the peers' certificates.
+ */
+export class GameRendezvous {
+  constructor({
+    games,
+    suite,
+    identity,
+    connector,
+    id,
+    seat,
+    secret,
+    clock = defaultClock,
+    pollDelays = DEFAULT_DELAYS,
+    peerFreshMs = 45000,
+    offerRetryMs = 15000,
+    getHaveRev = () => 0,
+    onSnapshot = () => {},
+    onConnected = () => {},
+    onStatus = () => {},
+    onError = () => {}
+  }) {
+    if (!games || typeof games.sync !== "function" || typeof games.signal !== "function") {
+      throw new TypeError("games sync and signal methods are required");
+    }
+    if (!suite || typeof suite.verifyCert !== "function" || typeof suite.sharedKey !== "function") {
+      throw new TypeError("a crypto suite is required");
+    }
+    if (!identity || typeof identity.cert !== "string" || typeof identity.id !== "string") {
+      throw new TypeError("a certified identity is required");
+    }
+    if (!connector || typeof connector.offer !== "function" || typeof connector.answer !== "function") {
+      throw new TypeError("a game connector is required");
+    }
+    if (!validSignalId(id)) throw new TypeError("invalid game id");
+    if (seat !== "white" && seat !== "black") throw new TypeError("seat must be white or black");
+    if (typeof secret !== "string" || secret.length < 16) throw new TypeError("seat secret is required");
+    if (!clock || typeof clock.now !== "function" || typeof clock.after !== "function") {
+      throw new TypeError("clock.now and clock.after are required");
+    }
+    if (!Array.isArray(pollDelays) || !pollDelays.length || pollDelays.some((delay) => !Number.isFinite(delay) || delay < 0)) {
+      throw new TypeError("pollDelays must contain non-negative delays");
+    }
+
+    this.games = games;
+    this.suite = suite;
+    this.identity = identity;
+    this.connector = connector;
+    this.id = id;
+    this.seat = seat;
+    this.secret = secret;
+    this.clock = clock;
+    this.pollDelays = [...pollDelays];
+    this.peerFreshMs = peerFreshMs;
+    this.offerRetryMs = offerRetryMs;
+    this.getHaveRev = getHaveRev;
+    this.onSnapshot = onSnapshot;
+    this.onConnected = onConnected;
+    this.onStatus = onStatus;
+    this.onError = onError;
+
+    this.started = false;
+    this.stopped = false;
+    this.polling = false;
+    this.connected = false;
+    this.pollIndex = 0;
+    this.signalSince = 0;
+    this.lastOfferAt = -Infinity;
+    this.peerCert = "";
+    this.peer = null;
+    this.timer = null;
+    this.pendingOffers = new Map();
+    this.pendingAnswers = new Map();
+    this.seenSignals = new Set();
+  }
+
+  start(initialSnapshot = null) {
+    if (this.started) return Promise.resolve();
+    this.started = true;
+    this.stopped = false;
+    this.#status("waiting-opponent");
+    return (async () => {
+      try {
+        if (initialSnapshot) await this.#consume(initialSnapshot);
+        else return this.#schedule(0);
+      } catch (error) {
+        this.#error(error);
+      }
+      this.#scheduleNext();
+    })();
+  }
+
+  stop() {
+    if (this.stopped) return;
+    this.stopped = true;
+    if (this.timer) this.timer();
+    this.timer = null;
+    this.#cancelPending();
+  }
+
+  connectionLost() {
+    if (this.stopped || !this.connected) return;
+    this.connected = false;
+    this.lastOfferAt = -Infinity;
+    this.#status("waiting-opponent");
+  }
+
+  connectionRestored() {
+    if (this.stopped) return;
+    this.connected = true;
+    this.#cancelPending();
+    this.#status("connected");
+  }
+
+  async #poll() {
+    if (this.stopped || this.polling) return;
+    this.polling = true;
+    try {
+      const snapshot = await this.games.sync(this.id, {
+        seat: this.seat,
+        secret: this.secret,
+        haveRev: this.getHaveRev(),
+        signalSince: this.signalSince,
+        presence: { cert: this.identity.cert }
+      });
+      this.pollIndex = Math.min(this.pollIndex + 1, this.pollDelays.length - 1);
+      await this.#consume(snapshot);
+    } catch (error) {
+      this.pollIndex = Math.min(this.pollIndex + 1, this.pollDelays.length - 1);
+      this.#status("offline");
+      this.#error(error);
+    } finally {
+      this.polling = false;
+      this.#scheduleNext();
+    }
+  }
+
+  async #consume(snapshot) {
+    if (this.stopped) return;
+    await this.onSnapshot(snapshot);
+    if (this.stopped) return;
+    if (snapshot.status === "over") {
+      this.stop();
+      return;
+    }
+    const signals = Array.isArray(snapshot.signals) ? [...snapshot.signals].sort((a, b) => a.n - b.n) : [];
+    for (const signal of signals) {
+      if (!Number.isInteger(signal.n) || signal.n <= this.signalSince) continue;
+      this.signalSince = Math.max(this.signalSince, signal.n);
+      if (this.seenSignals.has(signal.n)) continue;
+      this.#rememberSignal(signal.n);
+      await this.#receiveSignal(signal, snapshot.peer);
+      if (this.stopped) return;
+    }
+
+    const peer = await this.#freshPeer(snapshot.peer);
+    if (!peer) {
+      if (!this.connected) this.#status("waiting-opponent");
+      return;
+    }
+    if (peer.cert !== this.peerCert) {
+      this.peerCert = peer.cert;
+      this.peer = peer;
+      if (this.seat === "white" && !this.connected) {
+        this.#cancelOffers();
+        this.lastOfferAt = -Infinity;
+      }
+      if (this.seat === "black" && !this.connected) this.#cancelAnswers();
+    } else {
+      this.peer = peer;
+    }
+    if (this.seat === "white" && !this.connected) await this.#offerIfNeeded();
+  }
+
+  async #freshPeer(peer) {
+    if (!peer || typeof peer.cert !== "string" || !peer.cert || !Number.isFinite(peer.lastSeenAt)) return null;
+    const age = this.clock.now() - peer.lastSeenAt;
+    if (age > this.peerFreshMs || age < -60000) return null;
+    const identity = await this.suite.verifyCert(peer.cert);
+    if (!identity || typeof identity.id !== "string" || typeof identity.ap !== "string") return null;
+    return { ...identity, cert: peer.cert, name: peer.name || "Opponent", lastSeenAt: peer.lastSeenAt };
+  }
+
+  async #offerIfNeeded() {
+    if (this.stopped || this.connected || !this.peer) return;
+    if (this.pendingOffers.size) {
+      if (this.clock.now() - this.lastOfferAt < this.offerRetryMs) return;
+      this.#cancelOffers();
+    }
+    if (this.clock.now() - this.lastOfferAt < this.offerRetryMs) return;
+    this.lastOfferAt = this.clock.now();
+    const cid = this.suite.randomId(12);
+    this.#status("connecting-peer");
+    let offer;
+    try {
+      offer = await this.connector.offer(this.peer.id);
+      if (this.stopped) {
+        if (offer.cancel) offer.cancel();
+        return;
+      }
+      this.pendingOffers.set(cid, offer);
+      await this.#sendSignal("offer", cid, offer.sdp, this.peer);
+    } catch (error) {
+      if (offer && offer.cancel) offer.cancel();
+      this.pendingOffers.delete(cid);
+      this.#error(error);
+    }
+  }
+
+  async #receiveSignal(signal, peerRecord) {
+    if (this.stopped) return;
+    let envelope;
+    try {
+      envelope = JSON.parse(signal.enc);
+    } catch {
+      return;
+    }
+    if (!envelope || envelope.v !== 1 || !["offer", "answer"].includes(envelope.type) ||
+      typeof envelope.cid !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(envelope.cid) ||
+      typeof envelope.box !== "string") return;
+    const dedupeKey = `${envelope.type}:${envelope.cid}`;
+    if (this.seenSignals.has(dedupeKey)) return;
+    this.#rememberSignal(dedupeKey);
+    if ((envelope.type === "offer" && this.seat !== "black") ||
+      (envelope.type === "answer" && this.seat !== "white")) return;
+
+    const peer = await this.#freshPeer(peerRecord);
+    if (!peer) return;
+    let payload;
+    try {
+      const key = await this.suite.sharedKey(this.identity, peer.ap);
+      const plain = await this.suite.decrypt(key, envelope.box, aad(
+        this.id, peer.id, this.identity.id, envelope.type, envelope.cid
+      ));
+      payload = JSON.parse(plain);
+    } catch {
+      return;
+    }
+    if (!payload || payload.v !== 1 || payload.gameId !== this.id ||
+      payload.type !== envelope.type || payload.cid !== envelope.cid ||
+      payload.from !== peer.id || payload.to !== this.identity.id ||
+      typeof payload.sdp !== "string" || !payload.sdp || payload.sdp.length > MAX_SDP_LENGTH) return;
+
+    if (payload.type === "offer") {
+      await this.#answer(payload, peer);
+    } else {
+      await this.#finishOffer(payload, peer);
+    }
+  }
+
+  async #sendSignal(type, cid, sdp, peer) {
+    if (this.stopped) return;
+    if (typeof sdp !== "string" || !sdp || sdp.length > MAX_SDP_LENGTH) {
+      throw new Error("invalid-rendezvous-sdp");
+    }
+    const key = await this.suite.sharedKey(this.identity, peer.ap);
+    const box = await this.suite.encrypt(key, JSON.stringify({
+      v: 1,
+      type,
+      gameId: this.id,
+      cid,
+      from: this.identity.id,
+      to: peer.id,
+      sdp
+    }), aad(this.id, this.identity.id, peer.id, type, cid));
+    if (this.stopped) return;
+    const enc = JSON.stringify({ v: 1, type, cid, box });
+    await this.games.signal(this.id, { seat: this.seat, secret: this.secret, enc });
+  }
+
+  async #answer(payload, peer) {
+    if (this.stopped || this.pendingAnswers.has(payload.cid) || this.connected) return;
+    this.#status("connecting-peer");
+    let answer;
+    try {
+      answer = await this.connector.answer(peer.id, payload.sdp);
+      if (this.stopped) {
+        if (answer.cancel) answer.cancel();
+        return;
+      }
+      this.pendingAnswers.set(payload.cid, answer);
+      await this.#sendSignal("answer", payload.cid, answer.sdp, peer);
+      answer.channels.then(
+        (channels) => {
+          this.pendingAnswers.delete(payload.cid);
+          this.#connected(channels, peer, payload.cid);
+        },
+        (error) => {
+          this.pendingAnswers.delete(payload.cid);
+          if (answer.cancel) answer.cancel();
+          if (!this.stopped) this.#error(error);
+        }
+      );
+    } catch (error) {
+      if (answer && answer.cancel) answer.cancel();
+      this.pendingAnswers.delete(payload.cid);
+      if (!this.stopped) this.#error(error);
+    }
+  }
+
+  async #finishOffer(payload, peer) {
+    if (this.stopped) return;
+    const offer = this.pendingOffers.get(payload.cid);
+    if (!offer || this.connected) return;
+    this.pendingOffers.delete(payload.cid);
+    try {
+      const channels = await offer.finish(payload.sdp);
+      this.#connected(channels, peer, payload.cid);
+    } catch (error) {
+      if (offer.cancel) offer.cancel();
+      this.#error(error);
+    }
+  }
+
+  #connected(channels, peer, cid) {
+    if (this.stopped) {
+      channels.close();
+      return;
+    }
+    this.connected = true;
+    this.#cancelPending();
+    this.#status("connected");
+    try {
+      this.onConnected({ channels, peer, cid });
+    } catch (error) {
+      channels.close();
+      this.connected = false;
+      this.#error(error);
+    }
+  }
+
+  #rememberSignal(key) {
+    this.seenSignals.add(key);
+    while (this.seenSignals.size > MAX_SEEN_SIGNALS) {
+      this.seenSignals.delete(this.seenSignals.values().next().value);
+    }
+  }
+
+  #cancelOffers() {
+    for (const offer of this.pendingOffers.values()) {
+      if (offer.cancel) offer.cancel();
+    }
+    this.pendingOffers.clear();
+  }
+
+  #cancelAnswers() {
+    for (const answer of this.pendingAnswers.values()) {
+      if (answer.cancel) answer.cancel();
+    }
+    this.pendingAnswers.clear();
+  }
+
+  #cancelPending() {
+    this.#cancelOffers();
+    this.#cancelAnswers();
+  }
+
+  #scheduleNext() {
+    const delay = this.pollDelays[this.pollIndex];
+    this.#schedule(delay);
+  }
+
+  #schedule(delay) {
+    if (this.stopped) return;
+    if (this.timer) this.timer();
+    this.timer = this.clock.after(delay, () => {
+      this.timer = null;
+      this.#poll();
+    });
+  }
+
+  #status(status) {
+    this.onStatus(status);
+  }
+
+  #error(error) {
+    this.onError(error);
+  }
+}

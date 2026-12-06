@@ -1,9 +1,11 @@
 import { RemoteOpponent } from "./app/remote-opponent.js";
 import { reconcile } from "./app/resume.js";
+import { MoveOutbox } from "./app/move-outbox.js";
 import { PeerChatController } from "./chat/peer-chat-controller.js";
 import { BootstrapClient } from "./net/bootstrap-client.js";
 import { createSuite, mac as makeMoveMac, toB64u } from "./net/crypto-suite.js";
 import { GamesClient } from "./net/games-client.js";
+import { GameRendezvous } from "./net/game-rendezvous.js";
 import { OnlineNode } from "./net/node.js";
 import { createRtcConnectors } from "./net/peer-link.js";
 import { sanitizeName } from "./net/protocol.js";
@@ -74,6 +76,9 @@ export function createOnline({
     lastConnection: null,
     client: null,
     games: null,
+    gameContext: null,
+    rendezvous: null,
+    chat: null,
     hideIp: false,
     turnAvailable: false
   };
@@ -113,18 +118,20 @@ export function createOnline({
       view.setStatus({ state: "failed" });
       throw error;
     }
+    const suite = createSuite({ serverPublicJwk: pub });
+    const connectors = createRtcConnectors({
+      getIceServers: (kind) => client.iceServers(kind),
+      getIceTransportPolicy: (kind) => kind === "game" && state.hideIp ? "relay" : "all",
+      onConnectionInfo: (info) => {
+        state.lastConnection = info;
+        console.info("Online ICE connection", info);
+      },
+      RTCPeerConnectionCtor: RTC
+    });
     const node = new OnlineNode({
-      suite: createSuite({ serverPublicJwk: pub }),
+      suite,
       api: client,
-      connectors: createRtcConnectors({
-        getIceServers: (kind) => client.iceServers(kind),
-        getIceTransportPolicy: (kind) => kind === "game" && state.hideIp ? "relay" : "all",
-        onConnectionInfo: (info) => {
-          state.lastConnection = info;
-          console.info("Online ICE connection", info);
-        },
-        RTCPeerConnectionCtor: RTC
-      }),
+      connectors,
       clock,
       name: state.name,
       visible: () => doc.visibilityState !== "hidden",
@@ -138,6 +145,7 @@ export function createOnline({
     doc.addEventListener("visibilitychange", state.visibilityHandler);
     state.node = node;
     await node.start();
+    state.gameContext = { client, suite, identity: node.identity, connector: connectors.game };
     const servers = await client.iceServers("game");
     state.turnAvailable = servers.some((server) => {
       const urls = Array.isArray(server.urls) ? server.urls : [server.urls];
@@ -147,6 +155,56 @@ export function createOnline({
     view.setHideIpAvailable(state.turnAvailable);
     view.setHideIp(state.hideIp);
     return node;
+  }
+
+  async function ensureGameContext() {
+    if (state.gameContext && state.gameContext.identity.cert) {
+      if (await state.gameContext.suite.verifyCert(state.gameContext.identity.cert)) return state.gameContext;
+      await refreshRendezvousSession(state.gameContext);
+      return state.gameContext;
+    }
+    const client = new BootstrapClient({
+      fetchImpl,
+      base: config.apiBase || "",
+      getTurnstileToken,
+      turnForMesh: config.turnForMesh === true
+    });
+    const { pub } = await client.keys();
+    const suite = createSuite({ serverPublicJwk: pub });
+    const identity = await suite.generateIdentity();
+    const sessionData = await client.session({ sp: identity.sp, ap: identity.ap });
+    identity.cert = sessionData.cert;
+    const certified = await suite.verifyCert(identity.cert);
+    if (!certified) throw new Error("Invalid rendezvous certificate from the server");
+    identity.id = certified.id;
+    const connectors = createRtcConnectors({
+      getIceServers: (kind) => client.iceServers(kind),
+      getIceTransportPolicy: (kind) => kind === "game" && state.hideIp ? "relay" : "all",
+      onConnectionInfo: (info) => {
+        state.lastConnection = info;
+        console.info("Online ICE connection", info);
+      },
+      RTCPeerConnectionCtor: RTC
+    });
+    state.client = client;
+    state.gameContext = { client, suite, identity, connector: connectors.game };
+    state.games = createGamesClient(state.gameContext);
+    return state.gameContext;
+  }
+
+  async function refreshRendezvousSession(context) {
+    const renewed = await context.client.session({ sp: context.identity.sp, ap: context.identity.ap });
+    context.identity.cert = renewed.cert;
+    const certified = await context.suite.verifyCert(context.identity.cert);
+    if (!certified) throw new Error("Invalid refreshed rendezvous certificate");
+    context.identity.id = certified.id;
+  }
+
+  function createGamesClient(context) {
+    return new GamesClient({
+      client: context.client,
+      refreshSession: () => refreshRendezvousSession(context)
+    });
   }
 
   function inviteFrom(text) {
@@ -325,15 +383,123 @@ export function createOnline({
     return toB64u(bytes);
   };
 
-  function createOfflineRemote(peerName) {
+  function readPendingMoves(gameId) {
+    const record = store.get(gameId);
+    if (!record) return [];
+    return record.outbox.filter((step) => step.rev > record.serverRev && step.mac).map((step) => ({ ...step }));
+  }
+
+  function markMovesDelivered(gameId, rev, response, source) {
+    store.markDelivered(gameId, rev);
+    if (source === "server" && response) {
+      const latest = store.get(gameId);
+      if (latest) store.save({ ...latest, serverRev: Math.max(latest.serverRev, response.rev || rev) });
+    }
+  }
+
+  function createRemoteOpponent({ channel, gameId, peerGameId, seatSecret, myColor, peerName }) {
+    const remote = new RemoteOpponent({
+      channel,
+      name: state.name,
+      game: {
+        gameId: peerGameId,
+        seatSecret,
+        rev: session.state.revision,
+        notation: session.state.toNotation()
+      },
+      moveMac: async (rev, from, to) => {
+        const value = await makeMoveMac(seatSecret, gameId, rev, from, to);
+        store.setMoveMac(gameId, rev, value);
+        return value;
+      },
+      pushMoves: (steps) => {
+        if (!state.games) throw new Error("game server is unavailable");
+        return state.games.push(gameId, {
+          seat: myColor,
+          secret: seatSecret,
+          baseRev: steps[0].rev - 1,
+          steps: steps.map(({ from, to, mac }) => ({ from, to, mac }))
+        });
+      },
+      getPendingMoves: () => readPendingMoves(gameId),
+      markDelivered: (rev, response, source) => markMovesDelivered(gameId, rev, response, source),
+      onMovePending: () => {
+        if (state.controls) state.controls.setNotice("onlineResumeMovesPending");
+      },
+      scheduler: (ms, fn) => session.schedule(ms, fn),
+      onEvent: (event) => {
+        if (event.type === "disconnected" && state.rendezvous) state.rendezvous.connectionLost();
+        if (event.type === "reconnected" && state.rendezvous) state.rendezvous.connectionRestored();
+        if (state.controls) state.controls.handle(event);
+        opponentBar.handleEvent(event);
+        trackRematch(event);
+        if (event.type === "rematch-agreed") startRematch();
+      }
+    });
+    remote.peerName = peerName || "Opponent";
+    return remote;
+  }
+
+  function installRemoteControls(remote, { peerName, myColor, playerName = state.name }) {
+    if (state.controls) state.controls.dispose();
+    state.remote = remote;
+    state.controls = new OnlineControls({
+      container: center,
+      i18n,
+      remote,
+      onCopyResume: copyResumeLink
+    });
+    opponentBar.show({
+      name: peerName,
+      color: opposite(myColor),
+      playerName,
+      playerColor: myColor,
+      actions: state.controls.root
+    });
+  }
+
+  function startPeerChat(channels, peerName) {
+    if (state.chat) state.chat.dispose();
+    state.chat = new PeerChatController({ panel, i18n, doc });
+    state.chat.start({ channel: channels.chat, peerName });
+  }
+
+  function createOfflineRemote(record) {
+    const { id: gameId, myColor, seatSecret } = record;
+    const outbox = new MoveOutbox({
+      send: () => { throw new Error("peer is not connected"); },
+      push: (steps) => {
+        if (!state.games) throw new Error("game server is unavailable");
+        return state.games.push(gameId, {
+          seat: myColor,
+          secret: seatSecret,
+          baseRev: steps[0].rev - 1,
+          steps: steps.map(({ from, to, mac }) => ({ from, to, mac }))
+        });
+      },
+      pending: () => readPendingMoves(gameId),
+      delivered: (rev, response, source) => markMovesDelivered(gameId, rev, response, source),
+      onPending: () => {
+        if (state.controls) state.controls.setNotice("onlineResumeMovesPending");
+      },
+      schedule: (ms, fn) => session.schedule(ms, fn)
+    });
     return {
       kind: "remote",
-      peerName: peerName || "Opponent",
+      peerName: record.opponentName || "Opponent",
       attach() {},
       onGameStart() {},
       onTurnStart() {},
-      onLocalMove() {},
-      dispose() {},
+      onLocalMove({ from, to }) {
+        const rev = session.state.revision;
+        const saveAndQueue = (mac) => {
+          if (mac) store.setMoveMac(gameId, rev, mac);
+          outbox.sendMove({ rev, from, to, mac }, {});
+        };
+        Promise.resolve(makeMoveMac(seatSecret, gameId, rev, from, to)).then(saveAndQueue, () => saveAndQueue(""));
+      },
+      flushOutbox: () => outbox.flush(),
+      dispose: () => outbox.close(),
       resign() {
         session.finish("computer", "resign");
       },
@@ -367,7 +533,10 @@ export function createOnline({
   function startGame(game) {
     resetRematch();
     view.hide();
-    if (state.controls) state.controls.dispose();
+    if (state.rendezvous) {
+      state.rendezvous.stop();
+      state.rendezvous = null;
+    }
     const gameId = game.gameId || game.id || randomGameId();
     const seatSecret = game.seatSecret || randomSecret();
     const myColor = game.color;
@@ -379,72 +548,23 @@ export function createOnline({
       peerName: game.peerName,
       seatSecret
     });
-    const moveMac = async (rev, from, to) => {
-      const value = await makeMoveMac(seatSecret, gameId, rev, from, to);
-      store.setMoveMac(gameId, rev, value);
-      return value;
-    };
-    const readPendingMoves = () => {
-      const record = store.get(gameId);
-      if (!record) return [];
-      return record.outbox.filter((step) => step.rev > record.serverRev && step.mac).map((step) => ({ ...step }));
-    };
-    state.games = state.client ? new GamesClient({ client: state.client }) : null;
-    const pushMoves = state.games && seatSecret
-      ? (steps) => state.games.push(gameId, {
-          seat: myColor,
-          secret: seatSecret,
-          baseRev: steps[0].rev - 1,
-          steps: steps.map(({ from, to, mac }) => ({ from, to, mac }))
-        })
+    state.games = state.gameContext
+      ? createGamesClient(state.gameContext)
       : null;
-    const markMovesDelivered = (rev, response, source) => {
-      store.markDelivered(gameId, rev);
-      if (source === "server" && response) {
-        const latest = store.get(gameId);
-        if (latest) store.save({ ...latest, serverRev: Math.max(latest.serverRev, response.rev || rev) });
-      }
-    };
-    const remote = new RemoteOpponent({
+    if (!state.games && state.client) state.games = new GamesClient({ client: state.client });
+    const remote = createRemoteOpponent({
       channel: game.channels.game,
-      name: state.name,
-      game: {
-        gameId: game.gameId || game.id,
-        seatSecret,
-        rev: session.state.revision,
-        notation: session.state.toNotation()
-      },
-      moveMac,
-      pushMoves,
-      getPendingMoves: readPendingMoves,
-      markDelivered: markMovesDelivered,
-      scheduler: (ms, fn) => session.schedule(ms, fn),
-      onEvent: (event) => {
-        if (state.controls) state.controls.handle(event);
-        opponentBar.handleEvent(event);
-        trackRematch(event);
-        if (event.type === "rematch-agreed") startRematch();
-      }
+      gameId,
+      peerGameId: game.gameId || game.id,
+      seatSecret,
+      myColor,
+      peerName: game.peerName
     });
-    remote.peerName = game.peerName;
-    state.remote = remote;
-    state.controls = new OnlineControls({
-      container: center,
-      i18n,
-      remote,
-      onCopyResume: copyResumeLink
-    });
-    opponentBar.show({
-      name: game.peerName,
-      color: opposite(game.color),
-      playerName: state.name,
-      playerColor: game.color,
-      actions: state.controls.root
-    });
+    installRemoteControls(remote, { peerName: game.peerName, myColor });
     session.configure({ ruleset: game.ruleset, humanColor: game.color, opponent: remote });
     session.start();
     setGameHash(gameId, { locationRef, historyRef });
-    new PeerChatController({ panel, i18n, doc }).start({ channel: game.channels.chat, peerName: game.peerName });
+    startPeerChat(game.channels, game.peerName);
     onGameStarted();
   }
 
@@ -469,8 +589,93 @@ export function createOnline({
     setGameHash(gameId, { locationRef, historyRef });
   }
 
+  function applyRendezvousSnapshot(snapshot) {
+    if (snapshot.status === "over") {
+      if (session.status === "playing") {
+        const result = snapshot.result || {};
+        session.finish(result.winnerColor == null ? null : result.winnerColor === session.humanColor ? "player" : "computer", result.reason || "over");
+      }
+      return;
+    }
+
+    for (const step of snapshot.tail || []) {
+      const currentRev = session.snapshot().rev;
+      if (step.rev <= currentRev) continue;
+      if (step.rev !== currentRev + 1) {
+        if (state.controls) state.controls.setNotice("onlineResumeDiverged");
+        return;
+      }
+      const applied = session.applyOpponentMove(step.from, step.to, step.mac || "");
+      if (!applied.valid) {
+        if (state.controls) state.controls.setNotice("onlineResumeDiverged");
+        return;
+      }
+    }
+
+    const currentRev = session.snapshot().rev;
+    if (snapshot.rev > currentRev) return;
+    const record = state.gameId && store.get(state.gameId);
+    if (record && snapshot.rev > record.serverRev) {
+      store.save({ ...record, serverRev: snapshot.rev });
+    }
+  }
+
+  function startRendezvous(record, seat, context, snapshot = null, initialNotice = "") {
+    if (state.rendezvous) state.rendezvous.stop();
+    const rendezvous = new GameRendezvous({
+      games: state.games,
+      suite: context.suite,
+      identity: context.identity,
+      connector: context.connector,
+      id: record.id,
+      seat,
+      secret: record.seatSecret,
+      clock,
+      getHaveRev: () => session.snapshot().rev,
+      onSnapshot: applyRendezvousSnapshot,
+      onStatus: (status) => {
+        if (!state.controls) return;
+        if (status === "waiting-opponent" && initialNotice) return;
+        const notice = {
+          "waiting-opponent": "onlineResumeWaiting",
+          "connecting-peer": "onlineResumeConnecting",
+          connected: "",
+          offline: "onlineResumeOffline"
+        }[status];
+        if (notice !== undefined) state.controls.setNotice(notice);
+      },
+      onConnected: ({ channels, peer }) => {
+        if (session.status !== "playing") {
+          channels.close();
+          return;
+        }
+        const peerName = peer.name || record.opponentName || "Opponent";
+        const remote = createRemoteOpponent({
+          channel: channels.game,
+          gameId: record.id,
+          peerGameId: record.id,
+          seatSecret: record.seatSecret,
+          myColor: record.myColor,
+          peerName
+        });
+        installRemoteControls(remote, {
+          peerName,
+          myColor: record.myColor,
+          playerName: record.myName || state.name
+        });
+        session.replaceOpponent(remote);
+        remote.flushOutbox();
+        startPeerChat(channels, peerName);
+      },
+      onError: (error) => console.warn("Game rendezvous failed:", error)
+    });
+    state.rendezvous = rendezvous;
+    rendezvous.start(snapshot).catch((error) => console.warn("Game rendezvous failed:", error));
+  }
+
   bus.on("game:over", ({ winnerColor, reason } = {}) => {
     if (session.opponentKind !== "remote") return;
+    if (state.rendezvous) state.rendezvous.stop();
     if (state.controls) state.controls.gameOver();
     if (state.gameId) store.markOver(state.gameId, { winnerColor, reason });
     clearGameHash({ locationRef, historyRef });
@@ -531,7 +736,7 @@ export function createOnline({
         state.controls = null;
       }
       const renderRecord = (saved) => {
-        const remote = createOfflineRemote(saved.opponentName);
+        const remote = createOfflineRemote(saved);
         state.remote = remote;
         state.gameId = saved.id;
         if (state.controls) state.controls.dispose();
@@ -553,17 +758,23 @@ export function createOnline({
       if (state.controls) state.controls.setNotice("onlineResumeSyncing");
 
       let server = null;
+      let context = null;
       let serverSeat = local && local.myColor;
       try {
-        await ensureNode();
-        state.games ||= new GamesClient({ client: state.client });
+        context = await ensureGameContext();
+        state.games = createGamesClient(context);
         const seatSecret = local ? local.seatSecret : secret;
         if (typeof seatSecret !== "string" || seatSecret.length < 16) throw new Error("missing-seat-secret");
         const seats = serverSeat ? [serverSeat] : ["white", "black"];
         let lastError = null;
         for (const seat of seats) {
           try {
-            server = await state.games.sync(id, { seat, secret: seatSecret, haveRev: 0 });
+            server = await state.games.sync(id, {
+              seat,
+              secret: seatSecret,
+              haveRev: 0,
+              presence: { cert: context.identity.cert }
+            });
             serverSeat = seat;
             break;
           } catch (error) {
@@ -577,14 +788,19 @@ export function createOnline({
         if (server.rev !== server.log.length) throw new Error("incomplete-server-log");
       } catch (error) {
         if (local) {
+          const status = Number(error && error.status) || 0;
           if (state.controls) {
-            const notice = error && error.status === 404 ? "onlineResumeServerMissing" : "onlineResumeOffline";
+            const notice = status === 404 ? "onlineResumeServerMissing" : "onlineResumeOffline";
             state.controls.setNotice(notice);
+          }
+          const transient = !status || status === 408 || status === 429 || status >= 500;
+          if (context && state.games && transient && local.seatSecret.length >= 16) {
+            startRendezvous(local, local.myColor, context, null, "onlineResumeOffline");
           }
           return { ok: true, id };
         }
         clearGameHash({ locationRef, historyRef });
-        const notFound = error && error.status === 404;
+        const notFound = Number(error && error.status) === 404;
         showResumeNotice(notFound ? "onlineResumeNotFound" : "onlineResumeUnavailable");
         return { ok: false, reason: notFound ? "not-found" : "unavailable" };
       }
@@ -602,6 +818,8 @@ export function createOnline({
           notation: server.notation, outbox: [], serverRev: server.rev,
           status: server.status === "over" ? "over" : "playing", result: server.result
         }).record;
+      } else {
+        local = store.get(id) || local;
       }
 
       const [action] = reconcile(local, server);
@@ -658,6 +876,9 @@ export function createOnline({
         session.finish(result.winnerColor == null ? null : result.winnerColor === nextRecord.myColor ? "player" : "computer", result.reason || "over");
       }
       if (state.controls) state.controls.setNotice(notice);
+      if (context && server.status !== "over" && nextRecord.status !== "over") {
+        startRendezvous(nextRecord, serverSeat, context, server, notice);
+      }
       return { ok: true, id };
     },
     /** Leave the lobby and release every timer and connection. */
@@ -668,9 +889,13 @@ export function createOnline({
         win.removeEventListener("pagehide", state.pagehideHandler);
       }
       if (state.node) state.node.stop();
+      if (state.rendezvous) state.rendezvous.stop();
+      if (state.chat) state.chat.dispose();
       if (presenter) presenter.setOpponentBar(null);
       opponentBar.dispose();
       state.node = null;
+      state.rendezvous = null;
+      state.chat = null;
     },
     onCheckpoint: checkpointOnlineStep,
     gameStore: store,

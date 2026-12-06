@@ -36,6 +36,20 @@ export class PeerChatController {
     this.#mountControls();
   }
 
+  dispose() {
+    if (this.channel) {
+      this.channel.onmessage = null;
+      this.channel.onclose = null;
+    }
+    this.channel = null;
+    if (this.controls) {
+      this.controls.mute.remove();
+      this.controls.block.remove();
+      this.controls = null;
+    }
+    this.panel.setPending(true);
+  }
+
   setMuted(muted) {
     this.muted = Boolean(muted);
     this.#refreshControls();

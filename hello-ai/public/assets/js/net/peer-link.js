@@ -166,7 +166,9 @@ export function createRtcConnectors({ getIceServers, getIceTransportPolicy = () 
         const sdp = assertIceCandidates(pc.localDescription.sdp);
         const done = finishLink(pc, channels, kind);
         done.catch(() => pc.close());
-        return kind === "mesh" ? { sdp, link: done } : { sdp, channels: done };
+        return kind === "mesh"
+          ? { sdp, link: done }
+          : { sdp, channels: done, cancel: () => pc.close() };
       } catch (error) {
         pc.close();
         throw error;

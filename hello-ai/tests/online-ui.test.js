@@ -313,6 +313,8 @@ test("peer chat: validates, filters links, rate limits, mutes and blocks", async
   chat.block();
   assert.equal(mine.closed, true);
   assert.ok(panel.panel.querySelector(".chat-mute") && panel.panel.querySelector(".chat-block"), "mute and block buttons were mounted");
+  chat.dispose();
+  assert.equal(panel.panel.querySelector(".chat-mute"), null, "disposing chat removes its controls");
 });
 
 test("two browsers: host in the lobby, join from the list, play, resign, rematch with swapped colours", { timeout: 60000 }, async () => {

@@ -139,6 +139,24 @@ export class GameSession {
     }
   }
 
+  replaceOpponent(opponent) {
+    if (!opponent || typeof opponent !== "object") throw new TypeError("opponent is required");
+    if (opponent === this.opponent) return false;
+    const previous = this.opponent;
+    this.opponent = opponent;
+    if (this.opponent.attach) this.opponent.attach(this);
+    if (previous && previous.dispose) previous.dispose();
+    if (this.status === "playing" && this.opponent.onGameStart) this.opponent.onGameStart(this);
+    this.bus.emit("game:configured", {
+      changed: ["opponent"],
+      ruleset: this.ruleset,
+      difficulty: this.difficulty,
+      humanColor: this.humanColor,
+      opponentKind: this.opponent.kind
+    });
+    return true;
+  }
+
   start() {
     this.#cancelTimers();
     this.state = GameState.initial(this.ruleset);

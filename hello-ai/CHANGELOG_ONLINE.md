@@ -94,7 +94,7 @@ Format: **what changed / how to verify / how to roll back**.
 ## G7 - Acknowledged move transport
 - Bumped the game channel to protocol v2. Hello advertises game/revision/notation/seat hash and `ack`/`resume` capabilities; moves can carry a seat MAC, peers acknowledge checkpointed moves, duplicate moves are harmless, sync requests exchange missing steps, and unknown future message types are ignored. A v1 peer is reported as `config-mismatch`.
 - Added `MoveOutbox` with a 3 s ack deadline, server fallback, idempotent retry backoff (2/5/15/30/60 s), and an explicit flush method. Online moves are MAC-signed and the MAC is saved into the local checkpoint; successful peer or server delivery clears queued entries. `pagehide` makes a keepalive push attempt for signed pending steps.
-- Server fallback is wired through `GamesClient` when a room exists. Current mesh game startup does not create/join a GameRoom yet, so fallback attempts remain queued until G9 room rendezvous is wired.
+- Server fallback is wired through `GamesClient` when a room exists. Mesh-created games still need a room-creation path; room-backed resumes now rendezvous through G9.
 - Files: `app/move-outbox.js`, `app/remote-opponent.js`, `net/protocol.js`, `services/game-store.js`, `online.js`, module lists, and transport tests.
 - Verify: focused transport/storage tests and full `node --test tests/*.test.js`. Roll back: revert the G7 change set.
 
@@ -102,5 +102,13 @@ Format: **what changed / how to verify / how to roll back**.
 - Added pure `app/resume.js` reconciliation actions for matching revisions and notation, server fast-forward, MAC-signed local tail push, unpushable server-behind tails, server wins on divergence, finished games, missing server records, portable-link restore, and not-found.
 - `online.resume()` now renders a local checkpoint before signing in, syncs the full server log, applies the reconciliation policy, restores server-only games from a portable secret, and leaves the local game playable when the server is unreachable. Added distinct EN/FR notices for missing and unavailable server copies.
 - Registered the module in the import map and online patch module list. Added a unit test for each reconciliation row and integration tests for offline, server-missing, server-ahead, and portable-link resumes.
-- Limitation: portable links need a server room; current mesh startup does not create/join rooms until G9.
+- Limitation: portable links and room rendezvous need an existing server room; mesh-created games still need a room-creation path.
 - Verify: `node --test tests/resume.test.js tests/game-url.test.js` and full `node --test tests/*.test.js`. Roll back: revert the G8 change set.
+
+## G9 - Room rendezvous for resumed games
+- Added `GameRendezvous`, which registers a short-lived signed presence certificate through authenticated room syncs, polls with capped backoff under the `/sync` limit, and establishes the game/chat channels without starting the lobby mesh.
+- White is the only offerer; Black answers. SDP is encrypted with the existing ECDH/AES-GCM suite and bound to the game, peer identities, role, and connection id. Signal sequence numbers and connection ids are deduplicated; stale peer certificates are ignored, and pending RTC operations/timers are cancelled on stop.
+- Resumes now install the live `RemoteOpponent` after the P2P link opens, continue heartbeats/reconnect attempts, apply later server moves, and push locally queued signed moves while waiting. EN/FR status messages distinguish waiting, connecting, and pending moves.
+- Added real Worker-route/fake-RTC tests for staggered resume and P2P move delivery, signal-path tests, poll-rate coverage, and opponent replacement without resetting the board.
+- Limitation: new mesh-created games still need a room creation/join path before they can use room persistence or rendezvous.
+- Verify: `node --test tests/game-rendezvous.test.js tests/resume.test.js tests/session.test.js tests/peer-link.test.js` and full `node --test tests/*.test.js`. Roll back: revert the G9 change set.

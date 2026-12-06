@@ -391,7 +391,9 @@ Format as in the existing plan. Every step: run `npm test` before and after, add
 ### G9. Room rendezvous (resume reconnects P2P)
 - **Files:** `net/game-rendezvous.js` (new, injected clock), `online.js`, tests (extend `online-e2e.test.js` style with real Worker routes and fake RTC).
 - **Do:** §8.2 including backoff polling, presence heartbeat, deterministic offerer, signal dedupe, cleanup on stop.
-- **Done when:** two browsers that were both closed reopen `#game=<id>` at different times and end up on one P2P channel with equal notation; poll rate respects the limiter.
+- **Done:** staggered local resumes use authenticated room presence and encrypted SDP signaling without starting the lobby mesh; White offers, Black answers, both install the game/chat channels, reconcile server-delivered moves, and keep presence alive. Polling is capped below the `/sync` rate limit and stop cancels pending work.
+- **Verified:** `tests/game-rendezvous.test.js` covers staggered resume through real Worker routes/fake RTC, move delivery over the re-established channel, deduplication by the server signal cursor, and the per-minute polling bound.
+- **Remaining limitation:** games created only through the legacy lobby mesh still need the G10 room-creation/join path before room rendezvous can be used.
 - **Rollback:** revert; resumed games still work through the server only.
 
 ### G10. Invite v2 and race fixes (requirement 6)

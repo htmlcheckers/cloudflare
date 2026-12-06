@@ -20,6 +20,7 @@ export const NEW_MODULES = [
   "net/gossip.js",
   "net/greeter.js",
   "net/games-client.js",
+  "net/game-rendezvous.js",
   "net/limits.js",
   "net/mesh.js",
   "net/node.js",

@@ -80,7 +80,7 @@ Simulation figures (80 peers, fake crypto, 30 to 100 ms link latency; not a pred
 - **Styling was not checked against your `style.css`**; `online.css` only adds what the existing menu look lacks.
   Run the app in a browser, including iOS Safari (background timers, WebRTC permissions).
 - Your existing `ui.smoke.test.js`, `bot.test.js` and e2e specs were not available. Run the whole `npm test` after applying.
-- **No resume after a page reload and no ICE restart yet.** A dropped game link shows a notice, and after 60 s the player can claim the win. Resumable/async play is specified in `RESUMABLE_GAMES_PLAN.md` with confirmed G0 architecture decisions in `docs/persistence-decisions.md` (flexible `serverSync`/retention and local-storage merge-conflict reconciliation).
+- **Resume and room rendezvous are implemented for games with an existing GameRoom.** A local checkpoint is rendered first; authenticated Worker sync reconciles it, then end-to-end encrypted room signals reconnect the WebRTC game/chat channels without starting the lobby mesh. Verification uses real Worker routes and fake RTC; real-browser/provider network behavior and ICE restart remain unverified. Games created only through the legacy lobby mesh still need the planned room-creation/join path.
 - No report button (the controller's `reportPayload()` exists; the destination and retention are a product decision). Mute and block exist.
 - No certificate revocation list; certificates last at most 24 h. The greeter lottery could be ground by an attacker, but the server caps greeters at 3
   and joiners take offers from two different greeters.

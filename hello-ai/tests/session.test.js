@@ -66,6 +66,36 @@ test("rulesets and colours cannot change mid-game", () => {
   session.configure({ difficulty: "hard" });
 });
 
+test("replaceOpponent swaps the transport without resetting the resumed position", () => {
+  const { session, events } = setup();
+  const calls = { oldDisposed: 0, attached: 0, started: 0 };
+  const oldOpponent = {
+    kind: "remote", attach() {}, onGameStart() {}, onTurnStart() {},
+    onLocalMove() {}, dispose() { calls.oldDisposed++; }
+  };
+  const nextOpponent = {
+    kind: "remote",
+    attach(value) { assert.equal(value, session); calls.attached++; },
+    onGameStart() { calls.started++; },
+    onTurnStart() {},
+    onLocalMove() {},
+    dispose() {}
+  };
+  session.configure({ ruleset: "british", opponent: oldOpponent });
+  session.start();
+  const [from, moves] = [...session.getLegalMoves()][0];
+  session.tryMove(from, moves[0].to);
+  const before = session.snapshot();
+  events.length = 0;
+
+  assert.equal(session.replaceOpponent(nextOpponent), true);
+  assert.equal(session.opponent, nextOpponent);
+  assert.equal(session.snapshot().notation, before.notation);
+  assert.equal(session.snapshot().rev, before.rev);
+  assert.deepEqual(calls, { oldDisposed: 1, attached: 1, started: 1 });
+  assert.deepEqual(events.map((event) => event.type), ["game:configured"]);
+});
+
 test("random full games always finish without errors (both rulesets)", () => {
   for (const ruleset of ["british", "international"]) {
     for (let game = 0; game < 6; game++) {
