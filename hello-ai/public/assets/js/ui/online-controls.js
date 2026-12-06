@@ -14,15 +14,44 @@ const defaultSchedule = (callback, ms) => {
  * `schedule(callback, ms)` returns a cancel function (injectable for tests).
  */
 export class OnlineControls {
-  constructor({ container, i18n, remote, onRematchAgreed = () => {}, schedule = defaultSchedule }) {
+  constructor({
+    container,
+    i18n,
+    remote,
+    onRematchAgreed = () => {},
+    onCopyResume = null,
+    schedule = defaultSchedule
+  }) {
     this.container = container;
     this.i18n = i18n;
     this.remote = remote;
+    this.onCopyResume = onCopyResume;
     this.schedule = schedule;
     this.cancelConfirm = null;
     this.notice = el("div", { class: "online-notice", role: "status", "aria-live": "polite" });
     this.actionsEl = el("div", { class: "online-actions" });
-    this.content = el("div", { id: "online-controls", class: "online-controls" }, this.notice, this.actionsEl);
+    this.resumeEl = null;
+    this.resumeInput = null;
+    const children = [this.notice, this.actionsEl];
+    if (typeof onCopyResume === "function") {
+      this.resumeInput = el("input", {
+        id: "online-resume-url",
+        class: "online-resume-url",
+        type: "text",
+        readonly: true,
+        hidden: true,
+        "aria-label": this.#t("onlineCopyResumeLink")
+      });
+      this.resumeEl = el(
+        "div",
+        { id: "online-resume-section", class: "online-resume-section" },
+        this.#button("onlineCopyResumeLink", () => this.#copyResume(), "online-copy-resume"),
+        el("p", { id: "online-resume-warning", class: "online-resume-warning" }, this.#t("onlineResumeLinkWarning")),
+        this.resumeInput
+      );
+      children.push(this.resumeEl);
+    }
+    this.content = el("div", { id: "online-controls", class: "online-controls" }, ...children);
     this.root = el(
       "details",
       { id: "online-controls-menu", class: "online-controls-menu" },
@@ -31,6 +60,22 @@ export class OnlineControls {
     );
     container.appendChild(this.root);
     this.showIdle();
+  }
+
+  async #copyResume() {
+    if (!this.onCopyResume) return;
+    const result = await this.onCopyResume();
+    if (!result) return;
+    if (result.copied) {
+      if (this.resumeInput) this.resumeInput.hidden = true;
+      this.setNotice("onlineResumeLinkCopied");
+    } else if (result.url && this.resumeInput) {
+      this.resumeInput.value = result.url;
+      this.resumeInput.hidden = false;
+      this.resumeInput.focus();
+      this.resumeInput.select();
+      this.setNotice("onlineCopyManual");
+    }
   }
 
   #t(key) {
@@ -97,6 +142,7 @@ export class OnlineControls {
   /** Remove the game buttons once the game is over (rematch is offered by the overlay). */
   gameOver() {
     this.#setActions();
+    if (this.resumeEl) this.resumeEl.hidden = true;
     this.root.open = false;
   }
 

@@ -142,5 +142,8 @@ export const en = {
   resignYes: "Yes, resign",
   resignNo: "No, keep playing",
   onlineJoiningInvite: "Joining your friend's game…",
+  onlineCopyResumeLink: "Copy my resume link",
+  onlineResumeLinkCopied: "Resume link copied",
+  onlineResumeLinkWarning: "Anyone with this link can play your side. Keep it private.",
   capturedCount: "Pieces captured: {count}"
 };

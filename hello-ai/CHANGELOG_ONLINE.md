@@ -74,3 +74,9 @@ Format: **what changed / how to verify / how to roll back**.
 - Wired `GameSession.checkpoint`, initial/rematch/game-over record updates, and leave flushes in `public/assets/js/app.js` and `public/assets/js/online.js`; registered `services/game-store.js` in `public/index.html` and `NEW_MODULES` in `scripts/apply-online-patch.mjs`.
 - Verify: `node --test tests/game-store.test.js` and full `node --test tests/*.test.js`. Roll back: revert the G3 commit.
 
+## G4 – Game URL and startup routing
+- Added `public/assets/js/services/game-url.js` (`parseHash`, `formatHash`, `buildResumeUrl`, `setGameHash`, `clearGameHash`) supporting `#game=<id>`, `#game=<id>.<seatSecret>`, `#join=<id>.<inviteSecret>`, and legacy `#join=`.
+- Wired `online.js` and `app.js` to set `#game=<id>` on game start/rematch/resume, clear it on `game:over` and before `reload` on Restart, route `#game=` on startup to `online.resume(id)`, refuse reopening finished games, and expose **"Copy my resume link"** with its privacy warning in `OnlineControls` (`locales/en.js`, `locales/fr.js`).
+- Registered `services/game-url.js` in `public/index.html` and `NEW_MODULES` in `scripts/apply-online-patch.mjs`.
+- Verify: `node --test tests/game-url.test.js` and full `node --test tests/*.test.js`. Roll back: revert the G4 commit.
+

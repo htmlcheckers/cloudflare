@@ -24,6 +24,7 @@ export const NEW_MODULES = [
   "net/protocol.js",
   "net/sdp.js",
   "services/game-store.js",
+  "services/game-url.js",
   "ui/lobby-view.js",
   "ui/opponent-bar.js",
   "ui/online-controls.js"

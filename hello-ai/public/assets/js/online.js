@@ -6,6 +6,7 @@ import { OnlineNode } from "./net/node.js";
 import { createRtcConnectors } from "./net/peer-link.js";
 import { sanitizeName } from "./net/protocol.js";
 import { createGameStore } from "./services/game-store.js";
+import { buildResumeUrl, clearGameHash, setGameHash } from "./services/game-url.js";
 import { LobbyView } from "./ui/lobby-view.js";
 import { OpponentBar } from "./ui/opponent-bar.js";
 import { OnlineControls } from "./ui/online-controls.js";
@@ -36,6 +37,7 @@ export function createOnline({
   fetchImpl = (...args) => globalThis.fetch(...args),
   RTC = globalThis.RTCPeerConnection,
   locationRef = globalThis.location,
+  historyRef = doc && doc.defaultView && locationRef === doc.defaultView.location ? doc.defaultView.history : null,
   clipboard = globalThis.navigator && globalThis.navigator.clipboard,
   share = globalThis.navigator && typeof globalThis.navigator.share === "function" ? (data) => globalThis.navigator.share(data) : null,
   presenter = null,
@@ -296,6 +298,51 @@ export function createOnline({
     }, { myTurn: color === "white" });
   }
 
+  const randomSecret = () => {
+    const bytes = new Uint8Array(24);
+    globalThis.crypto.getRandomValues(bytes);
+    return toB64u(bytes);
+  };
+
+  function createOfflineRemote(peerName) {
+    return {
+      kind: "remote",
+      peerName: peerName || "Opponent",
+      attach() {},
+      onGameStart() {},
+      onTurnStart() {},
+      onLocalMove() {},
+      dispose() {},
+      resign() {
+        session.finish("computer", "resign");
+      },
+      offerDraw() {},
+      answerDraw() {},
+      offerRematch() {},
+      answerRematch() {},
+      claimAbandon() {}
+    };
+  }
+
+  async function copyResumeLink() {
+    if (!state.gameId) return null;
+    const record = store.get(state.gameId);
+    if (!record) return null;
+    let secret = record.seatSecret;
+    if (!secret) {
+      secret = randomSecret();
+      store.save({ ...record, seatSecret: secret });
+    }
+    const url = buildResumeUrl({ id: state.gameId, secret }, locationRef);
+    try {
+      if (!clipboard || typeof clipboard.writeText !== "function") throw new Error("no clipboard");
+      await clipboard.writeText(url);
+      return { copied: true, url };
+    } catch {
+      return { copied: false, url };
+    }
+  }
+
   function startGame(game) {
     resetRematch();
     view.hide();
@@ -312,7 +359,12 @@ export function createOnline({
     });
     remote.peerName = game.peerName;
     state.remote = remote;
-    state.controls = new OnlineControls({ container: center, i18n, remote });
+    state.controls = new OnlineControls({
+      container: center,
+      i18n,
+      remote,
+      onCopyResume: copyResumeLink
+    });
     opponentBar.show({
       name: game.peerName,
       color: opposite(game.color),
@@ -322,14 +374,16 @@ export function createOnline({
     });
     session.configure({ ruleset: game.ruleset, humanColor: game.color, opponent: remote });
     session.start();
+    const gameId = game.id || randomGameId();
     saveInitialRecord({
-      id: game.id || randomGameId(),
+      id: gameId,
       mode: game.mode || "live",
       ruleset: game.ruleset,
       color: game.color,
       peerName: game.peerName,
       seatSecret: game.seatSecret || ""
     });
+    setGameHash(gameId, { locationRef, historyRef });
     new PeerChatController({ panel, i18n, doc }).start({ channel: game.channels.chat, peerName: game.peerName });
     onGameStarted();
   }
@@ -344,19 +398,22 @@ export function createOnline({
     const nextColor = opposite(session.humanColor);
     session.configure({ humanColor: nextColor });
     session.start();
+    const gameId = randomGameId();
     saveInitialRecord({
-      id: randomGameId(),
+      id: gameId,
       mode: "live",
       ruleset: session.ruleset,
       color: nextColor,
       peerName: state.remote ? state.remote.peerName : "Opponent"
     });
+    setGameHash(gameId, { locationRef, historyRef });
   }
 
   bus.on("game:over", ({ winnerColor, reason } = {}) => {
     if (session.opponentKind !== "remote") return;
     if (state.controls) state.controls.gameOver();
     if (state.gameId) store.markOver(state.gameId, { winnerColor, reason });
+    clearGameHash({ locationRef, historyRef });
   });
 
   return {
@@ -390,6 +447,49 @@ export function createOnline({
         state.rematchRequested = true;
         state.remote.offerRematch();
       }
+    },
+    async resume(id, { secret = null } = {}) {
+      const record = store.get(id);
+      if (record && record.status === "over") {
+        clearGameHash({ locationRef, historyRef });
+        return { ok: false, reason: "finished" };
+      }
+      if (!record) {
+        clearGameHash({ locationRef, historyRef });
+        return { ok: false, reason: "not-found" };
+      }
+      if (secret && !record.seatSecret) {
+        store.save({ ...record, seatSecret: secret });
+      }
+      resetRematch();
+      view.hide();
+      if (state.controls) state.controls.dispose();
+      const remote = createOfflineRemote(record.opponentName);
+      state.remote = remote;
+      state.gameId = record.id;
+      state.controls = new OnlineControls({
+        container: center,
+        i18n,
+        remote,
+        onCopyResume: copyResumeLink
+      });
+      opponentBar.show({
+        name: record.opponentName,
+        color: opposite(record.myColor),
+        playerName: record.myName || state.name,
+        playerColor: record.myColor,
+        actions: state.controls.root
+      });
+      setGameHash(record.id, { locationRef, historyRef });
+      session.restore({
+        ruleset: record.ruleset,
+        humanColor: record.myColor,
+        log: record.log,
+        macs: record.macs,
+        opponent: remote
+      });
+      onGameStarted();
+      return { ok: true, id: record.id };
     },
     /** Leave the lobby and release every timer and connection. */
     stop() {

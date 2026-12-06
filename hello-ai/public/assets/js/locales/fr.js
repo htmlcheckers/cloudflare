@@ -142,5 +142,8 @@ export const fr = {
   resignYes: "Oui, abandonner",
   resignNo: "Non, continuer",
   onlineJoiningInvite: "Connexion à la partie de votre ami…",
+  onlineCopyResumeLink: "Copier mon lien de reprise",
+  onlineResumeLinkCopied: "Lien de reprise copié",
+  onlineResumeLinkWarning: "Toute personne disposant de ce lien peut jouer votre camp. Gardez-le privé.",
   capturedCount: "Pièces capturées : {count}"
 };

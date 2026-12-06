@@ -1,5 +1,6 @@
 import { EventBus } from "./services/event-bus.js";
 import { createGameStore } from "./services/game-store.js";
+import { clearGameHash, parseHash } from "./services/game-url.js";
 import { createStorage } from "./services/storage.js";
 import { I18n } from "./services/i18n.js";
 import { SoundService } from "./services/sound.js";
@@ -29,9 +30,15 @@ export function createApp({
   rng,
   createAudio,
   reload = () => globalThis.location.reload(),
-  locationRef = globalThis.location
+  locationRef = globalThis.location,
+  historyRef = doc && doc.defaultView && locationRef === doc.defaultView.location ? doc.defaultView.history : null,
+  createOnlineImpl = createOnline
 } = {}) {
   const byId = (id) => doc.getElementById(id);
+  const restart = () => {
+    clearGameHash({ locationRef, historyRef });
+    reload();
+  };
 
   const bus = new EventBus();
   const i18n = new I18n({ storage });
@@ -72,7 +79,7 @@ export function createApp({
     getPersona: () => chat?.persona,
     messagesEl: byId("messages"),
     gameEl,
-    onExit: reload,
+    onExit: restart,
     onRematch: () => (online && online.active ? online.rematch() : menu?.rematch())
   });
   presenter.init();
@@ -121,21 +128,24 @@ export function createApp({
 
   // --- online ---
   online = config && config.online
-    ? createOnline({
+    ? createOnlineImpl({
         doc, config, session, bus, i18n, panel, gameEl, center: byId("center"), storage, presenter,
-        locationRef, gameStore,
-        onGameStarted: () => { menu.isOpen = false; menu.hiddenMenu(); }
+        locationRef, historyRef, gameStore,
+        onGameStarted: () => { menu.clearMenu(); menu.isOpen = false; menu.hiddenMenu(); }
       })
     : null;
 
   // --- menu ---
-  menu = new Menu({ gameEl, session, i18n, sound, scores, presenter, getPersona: () => chat.persona, setNextPersona: (persona) => chat.setNextPersona(persona), getPersonaChoice: () => chat.personaChoice, setPersonaChoice: (choice) => chat.setPersonaChoice(choice), onRestart: reload, onOnline: online ? () => { menu.clearMenu(); online.open({ onBack: () => menu.createMenu() }); } : undefined, doc });
+  menu = new Menu({ gameEl, session, i18n, sound, scores, presenter, getPersona: () => chat.persona, setNextPersona: (persona) => chat.setNextPersona(persona), getPersonaChoice: () => chat.personaChoice, setPersonaChoice: (choice) => chat.setPersonaChoice(choice), onRestart: restart, onOnline: online ? () => { menu.clearMenu(); online.open({ onBack: () => menu.createMenu() }); } : undefined, doc });
   menu.createMenu();
 
-  // An invite link (#join=...) opens the online lobby straight away and joins that game.
-  if (online && locationRef && typeof locationRef.hash === "string" && locationRef.hash.startsWith("#join=")) {
+  // Startup URL hash routing: invite links open the lobby; game links resume active games.
+  const initialRoute = online && locationRef ? parseHash(locationRef.hash) : null;
+  if (initialRoute && initialRoute.kind === "join") {
     menu.clearMenu();
     online.open({ onBack: () => menu.createMenu() });
+  } else if (initialRoute && initialRoute.kind === "game") {
+    Promise.resolve(online.resume(initialRoute.id, { secret: initialRoute.secret })).catch(() => {});
   }
 
   const versionEl = byId("app-version");
