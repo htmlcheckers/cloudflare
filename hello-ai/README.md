@@ -49,3 +49,100 @@ flowchart LR
 | `POST /chat` | Optional LLM chat proxy | Chat request/context; separate from peer-to-peer game chat |
 
 The bootstrap APIs and `/chat` use HTTPS. Online game discovery and play use WebRTC data channels, not WebSockets. Mesh gossip and routed signaling are certificate-authenticated and encrypted; the server's bootstrap Durable Object is deliberately ephemeral and does not store listings, moves, or chat (planned resumable/async games in `RESUMABLE_GAMES_PLAN.md` will store move logs in a separate `GameRoom` Durable Object with flexible sync/retention and local-storage merge reconciliation, while keeping peer chat unstored).
+
+#### Bootstrap API sequence: two peers
+
+This simplified example shows Browser B volunteering as a greeter and Browser A joining through its offer. Each browser first creates its own temporary keys and session. The IDs `peer-A`, `peer-B`, `offer-17`, and `claim-abc` below are illustrative.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant A as Browser A (joiner)
+  participant B as Browser B (greeter)
+  participant W as Cloudflare Worker
+  participant D as Bootstrap Durable Object
+
+  A->>W: GET /api/keys
+  W-->>A: {kid, pub}
+  A->>W: POST /api/session {sp, ap, turnstileToken?}
+  W-->>A: {token, cert, shard}
+  B->>W: GET /api/keys
+  W-->>B: {kid, pub}
+  B->>W: POST /api/session {sp, ap, turnstileToken?}
+  W-->>B: {token, cert, shard}
+
+  Note over B,W: B sends a heartbeat every 5 seconds with offers to add or retain
+  B->>W: POST /api/bootstrap/greet<br/>Bearer B token<br/>{epoch: 42, add: [{id: "offer-17", sdp: "offer SDP"}], keep: []}
+  W->>D: greet with B's peerId from its token
+  D-->>W: {ids: ["offer-17"], answers: [], population: 2}
+  W-->>B: {ids: ["offer-17"], answers: [], population: 2}
+  Note over D: The DO stores offer-17 under peer-B as an open offer with its SDP
+
+  A->>W: POST /api/bootstrap/join<br/>Bearer A token<br/>{}
+  W->>D: join with A's peerId from its token
+  D-->>W: {offers: [{id: "peer-B:offer-17", greeterId: "peer-B", claimToken: "claim-abc", offer: "offer SDP"}], population: 2}
+  W-->>A: same offers and population
+  Note over D: The offer becomes claimed by peer-A with a claim token and claim time
+
+  Note over A: A creates an SDP answer to the returned offer
+  A->>W: POST /api/bootstrap/answer<br/>Bearer A token<br/>{id: "peer-B:offer-17", claimToken: "claim-abc", answer: "answer SDP"}
+  W->>D: answer with A's peerId from its token
+  D-->>W: {ok: true}
+  W-->>A: {ok: true}
+  Note over D: The offer is now answered and the DO stores the answer SDP
+
+  Note over B,W: On its next greet heartbeat, B keeps offer-17 while polling for the joiner's answer
+  B->>W: POST /api/bootstrap/greet<br/>Bearer B token<br/>{epoch: 42, add: [], keep: ["offer-17"]}
+  W->>D: greet with B's peerId from its token
+  D-->>W: {answers: [{id: "offer-17", answer: "answer SDP"}], ids: [], hot: true, population: 2}
+  W-->>B: same answers and status
+  Note over D: The DO removes this one-time offer after returning its answer
+  Note over A,B: B applies the answer and both browsers run ICE connectivity checks
+  Note over A,B: Once ICE succeeds the negotiated WebRTC mesh data channel opens
+
+  opt If the client explicitly calls the leave endpoint
+    A->>W: POST /api/bootstrap/leave<br/>Bearer A token<br/>{}
+    W->>D: leave with A's peerId from its token
+    D-->>W: {ok: true}
+    W-->>A: {ok: true}
+  end
+```
+
+The `offer-17` ID is the greeter's local offer key. `join` returns it qualified with the greeter's peer ID (`peer-B:offer-17`) so the later `/answer` can be matched to the right greeter; the `claimToken` prevents another peer from answering that claimed offer. In `greet`, `keep` uses the original local offer ID (`offer-17`), not the qualified ID. The SDP fields carry WebRTC negotiation data, including ICE candidates; these endpoints do not carry game moves or chat.
+
+#### Example Durable Object state
+
+The bootstrap Durable Object keeps this state in memory for its shard. The example below shows the offer after A has answered but before B's next `greet`; timestamps and SDP are illustrative.
+
+```json
+{
+  "peers": {
+    "peer-A": 1710000000000,
+    "peer-B": 1710000000000
+  },
+  "greeters": {
+    "peer-B": {
+      "lastSeen": 1710000000000,
+      "offers": {
+        "offer-17": {
+          "id": "offer-17",
+          "sdp": "<B's offer SDP>",
+          "state": "answered",
+          "claimToken": "claim-abc",
+          "claimedBy": "peer-A",
+          "claimedAt": 1710000001000,
+          "answer": "<A's answer SDP>"
+        }
+      }
+    }
+  }
+}
+```
+
+`peers` is only used for an approximate population count. Each greeter entry has a heartbeat time and a map of temporary offers. An offer starts `open`, becomes `claimed` when a joiner receives it, and becomes `answered` when the Worker accepts the matching answer. The next `greet` returns that answer and removes the offer. Unanswered claims are reopened after 20 seconds, greeter slots expire after 20 seconds without a heartbeat, and peer counts expire after 15 minutes.
+
+#### How the WebRTC connection forms
+
+Browser B creates an `RTCPeerConnection`, makes an offer, and sends the SDP to the Worker. Browser A receives that SDP from `join`, sets it as the remote offer, creates an SDP answer, and submits the answer to `/api/bootstrap/answer`. On B's next `greet`, the Worker returns the answer; B sets it as the remote answer. Both browsers then run ICE connectivity checks using the candidates in the SDP. When ICE connects, the pre-negotiated mesh data channel opens and the browsers attach it to the mesh. The Worker only brokers the offer and answer; it is not in the data-channel path.
+
+`/api/turn` is separate from this bootstrap exchange: the client may request ICE server configuration with its bearer session token when creating game connections. Although `/api/bootstrap/leave` exists, the current `OnlineNode.stop()` path does not call it; an inactive greeter slot instead expires after its heartbeat lease times out.

@@ -14,31 +14,71 @@ export class BootstrapClient {
     this.iceEntry = null;
   }
 
-  async #call(path, { method = "POST", body, auth = true } = {}) {
+  async request(path, { method = "POST", body, auth = true, timeoutMs = 0, keepalive = false } = {}) {
+    if (typeof path !== "string" || !path.startsWith("/")) throw new TypeError("path must be an absolute URL path");
+    if (!Number.isFinite(timeoutMs) || timeoutMs < 0) throw new TypeError("timeoutMs must be a non-negative number");
     const headers = { "Content-Type": "application/json" };
     if (auth && this.token) headers.Authorization = `Bearer ${this.token}`;
-    const res = await this.fetchImpl(`${this.base}${path}`, {
+    const controller = timeoutMs > 0 && typeof globalThis.AbortController === "function" ? new globalThis.AbortController() : null;
+    if (timeoutMs > 0 && !controller) throw new Error("AbortController is unavailable");
+    const init = {
       method,
       headers,
       body: method === "GET" ? undefined : JSON.stringify(body || {})
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      const error = new Error(data.error || `http ${res.status}`);
-      error.status = res.status;
+    };
+    if (keepalive) init.keepalive = true;
+    if (controller) init.signal = controller.signal;
+    let timedOut = false;
+    const timer = controller
+      ? globalThis.setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, timeoutMs)
+      : null;
+    try {
+      const res = await this.fetchImpl(`${this.base}${path}`, init);
+      let data;
+      try {
+        data = await res.json();
+      } catch (error) {
+        if (res.ok) {
+          const invalid = new Error("Invalid JSON response");
+          invalid.status = res.status;
+          invalid.code = "invalid-response";
+          throw invalid;
+        }
+        data = {};
+      }
+      if (!res.ok) {
+        const code = data && typeof data.error === "string" ? data.error : `http ${res.status}`;
+        const error = new Error(code);
+        error.status = res.status;
+        error.code = code;
+        error.data = data;
+        throw error;
+      }
+      return data;
+    } catch (error) {
+      if (timedOut) {
+        const timeout = new Error(`Request timed out after ${timeoutMs} ms`);
+        timeout.name = "AbortError";
+        timeout.code = "timeout";
+        throw timeout;
+      }
       throw error;
+    } finally {
+      if (timer !== null) globalThis.clearTimeout(timer);
     }
-    return data;
   }
 
   /** Public key used to verify membership certificates. */
   async keys() {
-    return this.#call("/api/keys", { method: "GET", auth: false });
+    return this.request("/api/keys", { method: "GET", auth: false });
   }
 
   async session({ sp, ap }) {
     const turnstileToken = this.getTurnstileToken ? await this.getTurnstileToken() : undefined;
-    const data = await this.#call("/api/session", { body: { sp, ap, turnstileToken }, auth: false });
+    const data = await this.request("/api/session", { body: { sp, ap, turnstileToken }, auth: false });
     this.token = data.token;
     this.iceEntry = null;
     return data;
@@ -50,7 +90,7 @@ export class BootstrapClient {
     if (kind === "mesh" && !this.turnForMesh) return ICE_SERVERS;
     if (this.iceEntry && this.iceEntry.until > Date.now()) return this.iceEntry.promise;
     const entry = { until: Infinity, promise: null };
-    entry.promise = this.#call("/api/turn").then((data) => {
+    entry.promise = this.request("/api/turn").then((data) => {
       if (!Array.isArray(data.iceServers) || !data.iceServers.length || !data.iceServers.every((server) => server && (typeof server.urls === "string" || Array.isArray(server.urls)))) {
         throw new Error("bad ICE servers");
       }
@@ -66,18 +106,18 @@ export class BootstrapClient {
   }
 
   join() {
-    return this.#call("/api/bootstrap/join");
+    return this.request("/api/bootstrap/join");
   }
 
   answer(body) {
-    return this.#call("/api/bootstrap/answer", { body });
+    return this.request("/api/bootstrap/answer", { body });
   }
 
   greet(body) {
-    return this.#call("/api/bootstrap/greet", { body });
+    return this.request("/api/bootstrap/greet", { body });
   }
 
   leave() {
-    return this.#call("/api/bootstrap/leave").catch(() => {});
+    return this.request("/api/bootstrap/leave").catch(() => {});
   }
 }

@@ -1,0 +1,239 @@
+import { sha256Bytes, toB64u } from "./crypto-suite.js";
+
+/**
+ * Client for the /api/games routes (GameRoom Durable Object). All network I/O goes
+ * through BootstrapClient.request(), which owns the session token.
+ *
+ * Every failure is a GamesError with `kind`:
+ *   transient  network, timeout, 408/429/5xx   -> retry later with backoff
+ *   auth       401 (session expired)           -> retried once if `refreshSession` is given
+ *   conflict   409 conflict / ahead            -> do not retry; reconcile with `error.data` ({ rev, tail })
+ *   terminal   everything else (403, 404, 409 taken/exists/game-over/waiting, 422, 400, 413)
+ * Bad local arguments throw TypeError before any request is made.
+ */
+
+const GAME_ID = /^[A-Za-z0-9_-]{8,64}$/;
+
+export const MAX_PUSH_STEPS = 200; // server limit per push
+export const MAX_SUMMARY = 10; // server limit per summary request
+
+export function errorKind(status, code) {
+  if (!status) return "transient";
+  if (status === 401) return "auth";
+  if (status === 408 || status === 429 || status >= 500) return "transient";
+  if (status === 409 && (code === "conflict" || code === "ahead")) return "conflict";
+  return "terminal";
+}
+
+export class GamesError extends Error {
+  constructor(message, { status = 0, code = "", kind = "transient", data = null } = {}) {
+    super(message);
+    this.name = "GamesError";
+    this.status = status;
+    this.code = code;
+    this.kind = kind;
+    this.data = data;
+  }
+}
+
+/** True when the same request may succeed later without any change. */
+export const isRetryable = (error) => error instanceof GamesError && (error.kind === "transient" || error.kind === "auth");
+
+function toGamesError(error) {
+  if (error instanceof GamesError) return error;
+  const status = Number(error && error.status) || 0;
+  const data = (error && error.data) || null;
+  const aborted = error && error.name === "AbortError";
+  const code = aborted ? "timeout" : (data && data.error) || (error && error.code) || (error && error.message) || "network";
+  return new GamesError(String(code), { status, code: String(code), kind: errorKind(status, code), data });
+}
+
+/** Hash stored by the server for an invite secret (the server never sees it again in clear after join). */
+export async function inviteSecretHash(secret) {
+  if (typeof secret !== "string" || !secret) throw new TypeError("invite secret is required");
+  return toB64u(await sha256Bytes(secret));
+}
+
+function gameId(id) {
+  if (typeof id !== "string" || !GAME_ID.test(id)) throw new TypeError("Invalid game id");
+  return id;
+}
+
+function seatProof({ seat, secret }) {
+  if (seat !== "white" && seat !== "black") throw new TypeError("seat must be white or black");
+  if (typeof secret !== "string" || secret.length < 16 || secret.length > 256) throw new TypeError("secret must be 16 to 256 characters");
+  return { seat, secret };
+}
+
+function validSeatInput(seat, name) {
+  if (!seat || typeof seat !== "object" || Array.isArray(seat)) throw new TypeError(`${name} seat must be an object`);
+  const hasSecret = typeof seat.secret === "string" && seat.secret.length >= 16 && seat.secret.length <= 256;
+  const hasSecretHash = typeof seat.secretHash === "string" && seat.secretHash.length >= 16;
+  if (!hasSecret && !hasSecretHash) throw new TypeError(`${name} seat needs a secret or secretHash`);
+  if (seat.name !== undefined && typeof seat.name !== "string") throw new TypeError(`${name} seat name must be a string`);
+  if (seat.cert !== undefined && (typeof seat.cert !== "string" || seat.cert.length > 1200)) throw new TypeError(`${name} seat cert is invalid`);
+}
+
+function cleanSteps(steps) {
+  if (!Array.isArray(steps) || steps.length > MAX_PUSH_STEPS) throw new TypeError(`steps must be an array of at most ${MAX_PUSH_STEPS}`);
+  return steps.map((step) => {
+    if (!step || !Number.isInteger(step.from) || !Number.isInteger(step.to)) throw new TypeError("Invalid step");
+    return { from: step.from, to: step.to, mac: typeof step.mac === "string" ? step.mac : "" };
+  });
+}
+
+function revision(value, name) {
+  if (!Number.isInteger(value) || value < 0) throw new TypeError(`${name} must be a non-negative integer`);
+  return value;
+}
+
+export class GamesClient {
+  /**
+   * @param {{client: {request: Function, token: string|null}, refreshSession?: () => Promise<void>, timeoutMs?: number}} options
+   *   `refreshSession` re-creates the session (new token) after a 401; concurrent calls share one refresh.
+   */
+  constructor({ client, refreshSession = null, timeoutMs = 10000 }) {
+    if (!client || typeof client.request !== "function") throw new TypeError("client.request is required");
+    if (refreshSession !== null && typeof refreshSession !== "function") throw new TypeError("refreshSession must be a function");
+    if (!Number.isFinite(timeoutMs) || timeoutMs < 0) throw new TypeError("timeoutMs must be a non-negative number");
+    this.client = client;
+    this.refreshSession = refreshSession;
+    this.timeoutMs = timeoutMs;
+    this.refreshing = null;
+  }
+
+  async #refresh() {
+    this.refreshing ||= Promise.resolve()
+      .then(() => this.refreshSession())
+      .finally(() => {
+        this.refreshing = null;
+      });
+    return this.refreshing;
+  }
+
+  async #post(path, body, retryAuth = true) {
+    try {
+      return await this.client.request(path, { body, timeoutMs: this.timeoutMs });
+    } catch (error) {
+      const wrapped = toGamesError(error);
+      if (wrapped.kind !== "auth" || !retryAuth || !this.refreshSession) throw wrapped;
+      try {
+        await this.#refresh();
+      } catch (refreshError) {
+        throw toGamesError(refreshError);
+      }
+      return this.#post(path, body, false);
+    }
+  }
+
+  /**
+   * Create a room. Match: both seats with a secret or secret hash. Invite: one seat plus `inviteSecretHash`.
+   * Idempotent by id. @returns {Promise<{id: string}>}
+   */
+  create({ id, ruleset, mode = "live", seats, inviteSecretHash: hash, moveTimeoutMs, abandonAfterMs }) {
+    gameId(id);
+    if (ruleset !== "british" && ruleset !== "international") throw new TypeError("Invalid ruleset");
+    if (mode !== "live" && mode !== "async") throw new TypeError("Invalid game mode");
+    if (!seats || typeof seats !== "object" || Array.isArray(seats)) throw new TypeError("seats are required");
+    const colors = Object.keys(seats);
+    if (!colors.length || colors.some((color) => color !== "white" && color !== "black")) throw new TypeError("seats must contain white and/or black");
+    for (const color of colors) validSeatInput(seats[color], color);
+    if (hash !== undefined && (typeof hash !== "string" || hash.length < 16)) throw new TypeError("inviteSecretHash is invalid");
+    if (colors.length === 1 && hash === undefined) throw new TypeError("inviteSecretHash is required for an invite game");
+    if (colors.length === 2 && !colors.some((color) => typeof seats[color].secret === "string")) {
+      throw new TypeError("A match needs at least one seat secret");
+    }
+    if (moveTimeoutMs !== undefined && moveTimeoutMs !== null && moveTimeoutMs !== 0 && (!Number.isFinite(moveTimeoutMs) || moveTimeoutMs < 0)) {
+      throw new TypeError("moveTimeoutMs must be non-negative");
+    }
+    if (abandonAfterMs !== undefined && (!Number.isFinite(abandonAfterMs) || abandonAfterMs <= 0)) {
+      throw new TypeError("abandonAfterMs must be positive");
+    }
+    const body = { id, ruleset, mode, seats };
+    if (hash !== undefined) body.inviteSecretHash = hash;
+    if (moveTimeoutMs !== undefined) body.moveTimeoutMs = moveTimeoutMs;
+    if (abandonAfterMs !== undefined) body.abandonAfterMs = abandonAfterMs;
+    return this.#post("/api/games", body);
+  }
+
+  /** Take the open seat. First caller wins; the other gets a terminal `taken`. @returns {Promise<{seat, game}>} */
+  join(id, { inviteSecret, seatSecret, name, cert }) {
+    gameId(id);
+    if (typeof inviteSecret !== "string" || !inviteSecret) throw new TypeError("inviteSecret is required");
+    if (typeof seatSecret !== "string" || seatSecret.length < 16 || seatSecret.length > 256) throw new TypeError("seatSecret must be 16 to 256 characters");
+    if (name !== undefined && typeof name !== "string") throw new TypeError("name must be a string");
+    if (cert !== undefined && (typeof cert !== "string" || cert.length > 1200)) throw new TypeError("cert is invalid");
+    const body = { inviteSecret, seatSecret, name };
+    if (cert !== undefined) body.cert = cert;
+    return this.#post(`/api/games/${id}/join`, body);
+  }
+
+  /**
+   * Append steps. 200 -> { rev, notation, status, result }. Failures:
+   * conflict (409 conflict/ahead, data: { rev, tail }), terminal 422 (data: { rejectedAt, error }).
+   */
+  push(id, { seat, secret, baseRev, steps }) {
+    gameId(id);
+    return this.#post(`/api/games/${id}/push`, { ...seatProof({ seat, secret }), baseRev: revision(baseRev, "baseRev"), steps: cleanSteps(steps) });
+  }
+
+  /** Poll and heartbeat. @returns {Promise<{rev, notation, status, result, tail, peer, signals, ...}>} */
+  sync(id, { seat, secret, haveRev = 0, signalSince = 0, presence }) {
+    gameId(id);
+    const body = { ...seatProof({ seat, secret }), haveRev: revision(haveRev, "haveRev"), signalSince: revision(signalSince, "signalSince") };
+    if (presence !== undefined) {
+      if (!presence || typeof presence !== "object" || Array.isArray(presence)) throw new TypeError("presence must be an object");
+      if (presence.cert !== undefined && (typeof presence.cert !== "string" || presence.cert.length > 1200)) throw new TypeError("presence cert is invalid");
+      body.presence = presence;
+    }
+    return this.#post(`/api/games/${id}/sync`, body);
+  }
+
+  /** Store an end-to-end encrypted signal for the other seat. @returns {Promise<{n: number}>} */
+  signal(id, { seat, secret, enc }) {
+    gameId(id);
+    if (typeof enc !== "string" || !enc || enc.length > 16384) throw new TypeError("enc must be a non-empty string of at most 16384 characters");
+    return this.#post(`/api/games/${id}/signal`, { ...seatProof({ seat, secret }), enc });
+  }
+
+  /** type: "resign" | "draw" (action: offer|accept|decline) | "claim-abandon". */
+  event(id, { seat, secret, type, action }) {
+    gameId(id);
+    if (!["resign", "draw", "claim-abandon"].includes(type)) throw new TypeError("Invalid game event type");
+    if (type === "draw" && !["offer", "accept", "decline"].includes(action)) throw new TypeError("Invalid draw action");
+    if (type !== "draw" && action !== undefined) throw new TypeError("action is only valid for draw events");
+    const body = { ...seatProof({ seat, secret }), type };
+    if (action !== undefined) body.action = action;
+    return this.#post(`/api/games/${id}/event`, body);
+  }
+
+  /** Summaries for the lobby list, in input order (batched by 10). Unknown games come back as { found: false }. */
+  async summary(games) {
+    if (!Array.isArray(games)) throw new TypeError("games must be an array");
+    const list = games.map((game) => ({ id: gameId(game && game.id), ...seatProof(game || {}) }));
+    const out = [];
+    for (let i = 0; i < list.length; i += MAX_SUMMARY) {
+      out.push(...(await this.#post("/api/games/summary", { games: list.slice(i, i + MAX_SUMMARY) })));
+    }
+    return out;
+  }
+
+  /**
+   * Best-effort push while the page is closing (keepalive request). Never throws,
+   * never retries, never refreshes the session. Resolves true only if the server answered 2xx.
+   */
+  pushOnLeave(id, { seat, secret, baseRev, steps }) {
+    try {
+      gameId(id);
+      const cleaned = cleanSteps(steps);
+      if (cleaned.length === 0 || !this.client.token) return Promise.resolve(false);
+      const body = { ...seatProof({ seat, secret }), baseRev: revision(baseRev, "baseRev"), steps: cleaned };
+      return this.client.request(`/api/games/${id}/push`, { body, keepalive: true }).then(
+        () => true,
+        () => false
+      );
+    } catch {
+      return Promise.resolve(false);
+    }
+  }
+}

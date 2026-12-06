@@ -85,3 +85,8 @@ Format: **what changed / how to verify / how to roll back**.
 - Registered the `GAMES` binding and `v2` SQLite migration, plus in-memory Durable Object test support.
 - Verify: `node --test tests/games.test.js` and full `node --test tests/*.test.js`. Roll back: do not call the routes from the client until G6 is applied; remove the binding only through a migration plan.
 
+## G6 – Games client API
+- Added `GamesClient` for create/join/push/sync/signal/event/summary, batched summaries, keepalive move pushes, auth refresh, and typed transient/auth/conflict/terminal errors.
+- Exposed authenticated `BootstrapClient.request()`, added the seat-step HMAC helper, and registered `net/games-client.js` in the import map and module list.
+- Verify: `node --test tests/games-client.test.js` and full `npm test`.
+

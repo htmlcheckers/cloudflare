@@ -23,6 +23,22 @@ export async function sha256Bytes(text, crypto = globalThis.crypto) {
   return new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(text)));
 }
 
+export async function mac(secret, gameId, rev, from, to, crypto = globalThis.crypto) {
+  if (typeof secret !== "string" || secret.length < 16 || secret.length > 256) throw new TypeError("Invalid seat secret");
+  if (typeof gameId !== "string" || !gameId) throw new TypeError("gameId is required");
+  if (!Number.isInteger(rev) || rev < 1) throw new TypeError("rev must be a positive integer");
+  if (!Number.isInteger(from) || !Number.isInteger(to)) throw new TypeError("from and to must be integers");
+  const key = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const signature = await crypto.subtle.sign("HMAC", key, encoder.encode(`${gameId}|${rev}|${from}|${to}`));
+  return toB64u(new Uint8Array(signature));
+}
+
 export async function peerIdOf(sp, ap, crypto = globalThis.crypto) {
   return toB64u((await sha256Bytes(`${sp}|${ap}`, crypto)).slice(0, 12));
 }
@@ -155,6 +171,7 @@ export function createSuite({ crypto = globalThis.crypto, serverPublicJwk = null
       return decoder.decode(data);
     },
 
+    mac: (secret, gameId, rev, from, to) => mac(secret, gameId, rev, from, to, crypto),
     peerIdOf: (sp, ap) => peerIdOf(sp, ap, crypto),
 
     randomId(bytes = 8) {

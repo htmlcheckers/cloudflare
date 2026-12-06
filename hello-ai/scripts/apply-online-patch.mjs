@@ -17,6 +17,7 @@ export const NEW_MODULES = [
   "net/crypto-suite.js",
   "net/gossip.js",
   "net/greeter.js",
+  "net/games-client.js",
   "net/limits.js",
   "net/mesh.js",
   "net/node.js",
