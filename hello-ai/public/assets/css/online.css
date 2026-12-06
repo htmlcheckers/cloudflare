@@ -120,6 +120,14 @@
 .opponent-bar[data-connection="disconnected"] .opponent-connection-dot { background: #f05b56; }
 .opponent-bar[data-connection="offline"] .opponent-connection-dot { background: #9aa0a6; }
 .online-connectivity-banner { width: calc(100% - 24px); box-sizing: border-box; margin: 8px 12px 0; padding: 0.65em 0.75em; border: 1px solid rgba(255, 193, 71, 0.75); border-radius: 10px; background: rgba(75, 55, 10, 0.92); color: #fff8dc; font-size: 0.9rem; text-align: center; }
+.lobby-my-games { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.45em; max-height: 12rem; overflow-y: auto; }
+.lobby-my-game { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.6em; padding: 0.5em 0.65em; border: 1px solid rgba(255,255,255,0.18); border-radius: 8px; background: rgba(255,255,255,0.06); }
+.lobby-my-game-details { display: flex; align-items: center; flex-wrap: wrap; gap: 0.35em; min-width: 0; }
+.lobby-my-game-name { max-width: 10em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lobby-my-game-actions { display: flex; gap: 0.35em; }
+.lobby-resume, .lobby-remove-game { min-height: 2.2em; }
+.lobby-turn-badge { padding: 0.15em 0.45em; border-radius: 999px; background: rgba(255,255,255,0.12); font-size: 0.78em; }
+.lobby-turn-own { background: rgba(98,216,121,0.25); color: #dcffe3; }
 .opponent-countdown { font-variant-numeric: tabular-nums; }
 .opponent-claim-win { min-height: 2em; padding: 0.2em 0.65em; }
 @media (prefers-reduced-motion: reduce) { .opponent-bar * { scroll-behavior: auto; } }

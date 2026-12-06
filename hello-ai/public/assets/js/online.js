@@ -79,6 +79,7 @@ export function createOnline({
     lastConnection: null,
     client: null,
     nodeStarting: null,
+    resumeHandler: null,
     games: null,
     gameContext: null,
     rendezvous: null,
@@ -396,6 +397,14 @@ export function createOnline({
   }
 
   const actions = {
+    onResumeGame(id) {
+      view.hide();
+      return state.resumeHandler ? state.resumeHandler(id) : null;
+    },
+    onRemoveGame(id) {
+      store.remove(id);
+      refreshMyGames();
+    },
     onHideIp(enabled) {
       state.hideIp = state.turnAvailable && Boolean(enabled);
       view.setHideIp(state.hideIp);
@@ -553,6 +562,45 @@ export function createOnline({
   };
 
   const view = new LobbyView({ gameEl, i18n, actions, name: state.name, canShare: Boolean(share), storage });
+
+  async function refreshMyGames() {
+    const listed = typeof store.list === "function" ? store.list() : null;
+    const local = Array.isArray(listed)
+      ? listed
+      : (listed && Array.isArray(listed.kept) ? listed.kept : []);
+    view.setMyGames(local);
+    const active = local.filter((game) => game.status === "playing").slice(0, 10);
+    if (!active.length) return;
+    if (!state.games) {
+      try {
+        const context = await ensureGameContext();
+        state.games = createGamesClient(context);
+      } catch {
+        return;
+      }
+    }
+    try {
+      const summaries = await state.games.summary(active.map((game) => ({
+        id: game.id,
+        seat: game.myColor,
+        secret: game.seatSecret
+      })));
+      const merged = local.map((game) => {
+        const summary = summaries.find((item) => item.id === game.id);
+        if (!summary || !summary.found) return game;
+        return {
+          ...game,
+          status: summary.status === "over" ? "over" : "playing",
+          myTurn: summary.status === "playing" && summary.turn === game.myColor,
+          opponentName: summary.peer?.name || game.opponentName,
+          updatedAt: summary.lastMoveAt || game.updatedAt
+        };
+      });
+      view.setMyGames(merged);
+    } catch {
+      view.setMyGames(local);
+    }
+  }
 
   function showResumeNotice(key) {
     if (!view.visible) view.show();
@@ -994,6 +1042,7 @@ export function createOnline({
     open({ onBack = () => {} } = {}) {
       state.onBack = onBack;
       view.show();
+      refreshMyGames();
       view.setStatus({ state: "connecting" });
       const pending = locationRef && locationRef.hash && locationRef.hash.startsWith("#join=")
         ? locationRef.hash
@@ -1042,6 +1091,7 @@ export function createOnline({
       }
     },
     async resume(id, { secret = null } = {}) {
+      state.resumeHandler ||= (resumeId, options = {}) => this.resume(resumeId, options);
       if (session.status === "playing") {
         showResumeNotice("onlineGameInProgress");
         return { ok: false, reason: "game-in-progress" };

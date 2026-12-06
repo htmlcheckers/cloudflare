@@ -6,7 +6,7 @@ import { PERSONAS } from "../chat/bot/personas.js";
  * Element ids and classes are the ones the existing stylesheet expects.
  */
 export class Menu {
-  constructor({ gameEl, session, i18n, sound, scores, presenter, getPersona = () => null, setNextPersona = () => {}, getPersonaChoice = () => "random", setPersonaChoice = () => {}, onRestart, onOnline, doc = globalThis.document }) {
+  constructor({ gameEl, session, i18n, sound, scores, presenter, getPersona = () => null, setNextPersona = () => {}, getPersonaChoice = () => "random", setPersonaChoice = () => {}, onRestart, onOnline, onContinue = null, hasContinue = () => false, doc = globalThis.document }) {
     this.gameEl = gameEl;
     this.session = session;
     this.i18n = i18n;
@@ -19,6 +19,8 @@ export class Menu {
     this.presenter = presenter;
     this.onRestart = onRestart;
     this.onOnline = onOnline;
+    this.onContinue = onContinue;
+    this.hasContinue = hasContinue;
     this.doc = doc;
     this.isOpen = true;
 
@@ -87,6 +89,9 @@ export class Menu {
     } else {
       menu.append(
         el("div", { class: "menu-title" }, this.#t("playMode")),
+        this.hasContinue() && this.onContinue
+          ? el("button", { class: "menu-item menu-action", id: "continue-game", type: "button", onclick: this.#click(() => this.onContinue()) }, this.#t("onlineContinue"))
+          : null,
         el("button", { class: "menu-item menu-action", id: "vs-computer", type: "button", onclick: this.#click(() => this.setupComputerGame()) }, this.#t("vsComputer")),
         el("button", { class: "menu-item menu-action", id: "vs-local", type: "button", disabled: true }, this.#t("vsLocal")),
         el("button", { class: "menu-item menu-action", id: "vs-online", type: "button", disabled: !this.onOnline, onclick: this.#click(() => this.onOnline && this.onOnline()) }, this.#t("vsOnline")),

@@ -50,6 +50,7 @@ export class LobbyView {
     this.waitingStartedAt = 0;
     this.hideIpAvailable = false;
     this.hideIpEnabled = false;
+    this.myGames = [];
   }
 
   #t(key, params) {
@@ -97,6 +98,7 @@ export class LobbyView {
     this.noticeEl = el("div", { class: "lobby-notice", role: "status", "aria-live": "polite" });
     this.listEl = el("ul", { class: "lobby-list", id: "lobby-list", "aria-label": t("onlineOpenGames") });
     this.waitingEl = el("div", { class: "lobby-waiting", hidden: true });
+    this.myGamesEl = el("ul", { class: "lobby-my-games", id: "lobby-my-games", "aria-label": t("onlineMyGames") });
     this.hostButton = el("button", { class: "menu-item menu-action", id: "lobby-host", type: "button", onclick: () => this.#host() }, t("onlineHost"));
     this.quickButton = el("button", { class: "menu-item menu-action", id: "lobby-quick", type: "button", onclick: () => this.actions.onQuickMatch(this.ruleset.value) }, t("onlineQuickMatch"));
     this.joinInviteButton = el("button", { class: "menu-item menu-action", id: "lobby-join-invite", type: "button", onclick: () => this.actions.onJoinInvite(this.inviteInput.value.trim()) }, t("onlineInviteJoin"));
@@ -139,6 +141,10 @@ export class LobbyView {
       inviteSection,
       this.hideIpLabel,
       this.waitingEl,
+      el("section", { class: "lobby-section lobby-my-games-section" },
+        el("h3", {}, t("onlineMyGames")),
+        this.myGamesEl
+      ),
       el("section", { class: "lobby-section lobby-open-games" },
         el("h3", {}, t("onlineOpenGames")),
         this.listEl
@@ -242,6 +248,55 @@ export class LobbyView {
     this.listings = listings;
     this.myId = myId;
     this.#renderListings();
+  }
+
+  setMyGames(games) {
+    this.myGames = Array.isArray(games) ? games : [];
+    this.#renderMyGames();
+  }
+
+  #renderMyGames() {
+    if (!this.root) return;
+    if (!this.myGames.length) {
+      this.myGamesEl.replaceChildren(el("li", { class: "lobby-empty lobby-my-games-empty" }, this.#t("onlineNoSavedGames")));
+      return;
+    }
+    const rows = this.myGames.map((game) => {
+      const status = game.status === "over"
+        ? this.#t("onlineGameFinished")
+        : game.myTurn
+          ? this.#t("yourTurn")
+          : this.#t("onlineWaitingOpponent");
+      const rulesetBadge = game.ruleset === "british" ? "8x8" : "10x10";
+      const name = game.opponentName || this.#t("onlineOpponent");
+      const resumeLabel = this.#t("onlineResume");
+      return el(
+        "li",
+        { class: "lobby-my-game", "data-game-id": game.id },
+        el("div", { class: "lobby-my-game-details" },
+          el("strong", { class: "lobby-my-game-name" }, name),
+          el("span", { class: "lobby-ruleset-badge" }, rulesetBadge),
+          el("span", { class: game.myTurn ? "lobby-turn-badge lobby-turn-own" : "lobby-turn-badge" }, status)
+        ),
+        el("div", { class: "lobby-my-game-actions" },
+          game.status === "playing"
+            ? el("button", {
+                class: "lobby-resume",
+                type: "button",
+                "aria-label": `${resumeLabel}: ${name}`,
+                onclick: () => this.actions.onResumeGame(game.id)
+              }, resumeLabel)
+            : null,
+          el("button", {
+            class: "lobby-remove-game",
+            type: "button",
+            "aria-label": `${this.#t("onlineRemoveGame")}: ${name}`,
+            onclick: () => this.actions.onRemoveGame(game.id)
+          }, this.#t("onlineRemove"))
+        )
+      );
+    });
+    this.myGamesEl.replaceChildren(...rows);
   }
 
   #renderListings() {

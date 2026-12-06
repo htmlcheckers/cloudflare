@@ -38,6 +38,46 @@ function fakePanel(root) {
   return panel;
 }
 
+test("My games renders turn badges and resume/remove actions", () => {
+  const calls = [];
+  const gameEl = doc.getElementById("gameA");
+  gameEl.replaceChildren();
+  const i18n = { t: (key, params) => params ? `${key}${JSON.stringify(params)}` : key, onChange: () => null };
+  const view = new LobbyView({
+    gameEl,
+    i18n,
+    actions: {
+      onResumeGame: (id) => calls.push(["resume", id]),
+      onRemoveGame: (id) => calls.push(["remove", id]),
+      onHost() {},
+      onQuickMatch() {},
+      onJoin() {},
+      onJoinInvite() {},
+      onRetry() {},
+      onName() {},
+      onBack() {},
+      onCancelHost() {},
+      onCopy() {},
+      onShare() {},
+      onHideIp() {}
+    },
+    storage: null
+  });
+  view.show();
+  view.setMyGames([
+    { id: "game-one", opponentName: "Ann", ruleset: "british", status: "playing", myTurn: true },
+    { id: "game-two", opponentName: "Bob", ruleset: "international", status: "playing", myTurn: false }
+  ]);
+  const rows = [...gameEl.querySelectorAll(".lobby-my-game")];
+  assert.equal(rows.length, 2);
+  assert.match(rows[0].querySelector(".lobby-turn-badge").textContent, /yourTurn/);
+  assert.match(rows[1].querySelector(".lobby-turn-badge").textContent, /onlineWaitingOpponent/);
+  rows[0].querySelector(".lobby-resume").click();
+  rows[1].querySelector(".lobby-remove-game").click();
+  assert.deepEqual(calls, [["resume", "game-one"], ["remove", "game-two"]]);
+  view.hide();
+});
+
 test("lobby view renders listings, hides my own game and reports choices", () => {
   const calls = [];
   const actions = new Proxy({}, { get: (_, name) => (...args) => calls.push([name, ...args]) });

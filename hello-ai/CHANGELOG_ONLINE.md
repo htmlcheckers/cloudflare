@@ -20,6 +20,11 @@ Format: **what changed / how to verify / how to roll back**.
 - Verify: host and join a public listed game, move, and confirm no `/sync` or `/push` 404 is returned.
 - Roll back: revert the room-creation callback; room invites remain functional.
 
+## G12 – Lobby My games and Continue
+- Added saved-game rows in the lobby with opponent, ruleset, turn status, Resume, and Remove actions. Added a main-menu Continue button for the last active local game. The lobby refreshes up to 10 active games through `/api/games/summary` while preserving local rows offline.
+- Verify: store two games and confirm both badges; Resume opens the selected game; Remove deletes it; offline open shows local rows and Continue resumes the last active game.
+- Roll back: revert G12; direct resume URLs remain available.
+
 ## X0 – baseline
 - Added this changelog and `docs/online-manual-test.md`.
 - Verify: both files exist; the checklist has an expected result per line.

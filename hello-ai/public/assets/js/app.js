@@ -136,7 +136,28 @@ export function createApp({
     : null;
 
   // --- menu ---
-  menu = new Menu({ gameEl, session, i18n, sound, scores, presenter, getPersona: () => chat.persona, setNextPersona: (persona) => chat.setNextPersona(persona), getPersonaChoice: () => chat.personaChoice, setPersonaChoice: (choice) => chat.setPersonaChoice(choice), onRestart: restart, onOnline: online ? () => { menu.clearMenu(); online.open({ onBack: () => menu.createMenu() }); } : undefined, doc });
+  menu = new Menu({
+    gameEl,
+    session,
+    i18n,
+    sound,
+    scores,
+    presenter,
+    getPersona: () => chat.persona,
+    setNextPersona: (persona) => chat.setNextPersona(persona),
+    getPersonaChoice: () => chat.personaChoice,
+    setPersonaChoice: (choice) => chat.setPersonaChoice(choice),
+    onRestart: restart,
+    onOnline: online ? () => { menu.clearMenu(); online.open({ onBack: () => menu.createMenu() }); } : undefined,
+    hasContinue: () => Boolean(gameStore && gameStore.getLastGame()),
+    onContinue: online ? () => {
+      const record = gameStore && gameStore.getLastGame();
+      if (!record) return;
+      menu.clearMenu();
+      online.resume(record.id, { secret: record.seatSecret });
+    } : null,
+    doc
+  });
   menu.createMenu();
 
   // Startup URL hash routing: invite links open the lobby; game links resume active games.
