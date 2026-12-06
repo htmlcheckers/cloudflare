@@ -23,7 +23,7 @@ export class GamePresenter {
     this.overRematchButton = null;
 
     bus.on("game:configured", (e) => this.#onConfigured(e));
-    bus.on("game:started", () => this.#onStarted());
+    bus.on("game:started", (e) => this.#onStarted(e));
     bus.on("game:move", (e) => this.#onMove(e));
     bus.on("game:turn", () => this.refreshTurn());
     bus.on("game:over", (e) => this.#onOver(e));
@@ -94,8 +94,11 @@ export class GamePresenter {
     this.boardView.setOrientation(this.session.humanColor);
   }
 
-  #onStarted() {
-    this.#resetGameOverState();
+  #onStarted({ resumed = false } = {}) {
+    if (!resumed) this.#resetGameOverState();
+    if (this.boardView.squares.length !== this.session.state.squares.length) {
+      this.boardView.buildGrid(this.session.ruleset);
+    }
     this.boardView.setOrientation(this.session.humanColor);
     this.boardView.render(this.session.state);
   }

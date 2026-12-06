@@ -26,7 +26,9 @@ export class ChatController {
     this.pending = false;
     this.turnAccumulator = null;
 
-    bus.on("game:started", () => { if (this.isActive()) this.start(); });
+    bus.on("game:started", (event) => {
+      if (this.isActive() && !event?.resumed) this.start();
+    });
     bus.on("game:move", (move) => this.#onMove(move));
     bus.on("game:turn", (turn) => this.#onTurn(turn));
     bus.on("game:over", (over) => {

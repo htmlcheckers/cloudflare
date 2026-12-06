@@ -1,5 +1,5 @@
 import { GameState } from "../core/game-state.js";
-import { applyStep, evaluateOutcome as evaluateStateOutcome } from "../core/replay.js";
+import { applyStep, evaluateOutcome as evaluateStateOutcome, replay } from "../core/replay.js";
 import { RulesEngine } from "../core/rules-engine.js";
 import {
   DEFAULT_RULESET,
@@ -13,7 +13,7 @@ import { ComputerOpponent } from "./opponent.js";
  * Events emitted on the bus (all payloads are plain data):
  *
  *  game:configured { changed: string[], ruleset, difficulty, humanColor }
- *  game:started    { snapshot }
+ *  game:started    { snapshot, resumed? }
  *  game:move       { by, color, from, to, captures, capturedPieces, removed,
  *                    pendingCaptures, promoted, turnCompleted, totals,
  *                    capturedByColor, revision }
@@ -47,13 +47,15 @@ export class GameSession {
     storage,
     scheduler = timeoutScheduler,
     rng = Math.random,
-    historyLimit = 24
+    historyLimit = 24,
+    checkpoint = null
   }) {
     this.bus = bus;
     this.storage = storage;
     this.scheduler = scheduler;
     this.rng = rng;
     this.historyLimit = historyLimit;
+    this.checkpoint = typeof checkpoint === "function" ? checkpoint : null;
 
     const savedRuleset = storage ? storage.get("ruleset") : null;
     const savedDifficulty = storage ? storage.get("difficulty") : null;
@@ -70,6 +72,8 @@ export class GameSession {
   #reset() {
     this.captured = { white: 0, black: 0 }; // pieces captured BY each colour
     this.history = [];
+    this.log = [];
+    this.macs = [];
     this.turnsPlayed = 0;
     this.#legalCache = null;
   }
@@ -146,6 +150,73 @@ export class GameSession {
     this.#scheduleOpponent(false);
   }
 
+  /**
+   * Silently rebuild a position from a move log and notify listeners that the
+   * game resumed rather than starting fresh.
+   */
+  restore({
+    ruleset = this.ruleset,
+    humanColor = this.humanColor,
+    log = [],
+    macs = [],
+    opponent,
+    difficulty
+  } = {}) {
+    if (!isRuleset(ruleset)) throw new RangeError(`Unsupported ruleset: ${ruleset}`);
+    if (humanColor !== "white" && humanColor !== "black") {
+      throw new RangeError(`Unsupported player color: ${humanColor}`);
+    }
+    if (difficulty !== undefined && !isDifficulty(difficulty)) {
+      throw new RangeError(`Unsupported difficulty: ${difficulty}`);
+    }
+    if (!Array.isArray(log)) throw new TypeError("log must be an array");
+    if (macs != null && !Array.isArray(macs)) throw new TypeError("macs must be an array");
+
+    const replayed = replay(ruleset, log);
+    this.#cancelTimers();
+    if (difficulty !== undefined) this.difficulty = difficulty;
+    if (opponent !== undefined && opponent !== this.opponent) {
+      this.opponent.dispose();
+      this.opponent = opponent;
+      if (this.opponent.attach) this.opponent.attach(this);
+    }
+
+    this.ruleset = ruleset;
+    this.engine = new RulesEngine(ruleset);
+    this.humanColor = humanColor;
+    this.state = replayed.state;
+    this.captured = { ...replayed.captured };
+    this.turnsPlayed = replayed.turnsPlayed;
+    this.#legalCache = null;
+    this.log = log.map((step) => (Array.isArray(step) ? [step[0], step[1]] : [step.from, step.to]));
+    this.macs = this.log.map((_, index) => (macs && typeof macs[index] === "string" ? macs[index] : ""));
+    this.history = replayed.history.slice(-this.historyLimit).map((entry) => ({
+      by: this.roleOf(entry.color),
+      from: entry.from,
+      to: entry.to,
+      captures: entry.captures,
+      promoted: entry.promoted
+    }));
+
+    if (replayed.outcome) {
+      this.status = "over";
+      this.bus.emit("game:started", { snapshot: this.snapshot(), resumed: true });
+      this.bus.emit("game:over", {
+        winner: this.roleOf(replayed.outcome.winnerColor),
+        winnerColor: replayed.outcome.winnerColor,
+        reason: replayed.outcome.reason
+      });
+      return;
+    }
+
+    this.status = "playing";
+    const continuing = this.state.continuationSquare != null;
+    this.bus.emit("game:started", { snapshot: this.snapshot(), resumed: true });
+    this.bus.emit("game:turn", this.#turnPayload(continuing));
+    if (this.opponent.onGameStart) this.opponent.onGameStart(this);
+    this.#scheduleOpponent(continuing);
+  }
+
   /** Legal moves of the side to move: Map<from, [{to, captures, capture}]>. */
   getLegalMoves() {
     if (this.status !== "playing") return new Map();
@@ -172,17 +243,17 @@ export class GameSession {
   }
 
   /** Human intent. Returns { valid, error?, keepTurn? }. */
-  tryMove(from, to) {
+  tryMove(from, to, mac = "") {
     if (!this.isHumanTurn()) return { valid: false, error: "It is not the player's turn" };
-    return this.#applyMove(from, to, "player");
+    return this.#applyMove(from, to, "player", mac);
   }
 
   /** Move chosen by the opponent (computer or remote). Returns { valid, error? }. */
-  applyOpponentMove(from, to) {
+  applyOpponentMove(from, to, mac = "") {
     if (this.status !== "playing" || this.state.turn === this.humanColor) {
       return { valid: false, error: "It is not the opponent's turn" };
     }
-    return this.#applyMove(from, to, "computer");
+    return this.#applyMove(from, to, "computer", mac);
   }
 
   /** Tracked timer for opponents; cancelled when the game ends or restarts. */
@@ -247,8 +318,11 @@ export class GameSession {
         captures: entry.captures,
         promoted: entry.promoted
       })),
+      log: this.log.map(([from, to]) => [from, to]),
+      macs: this.macs.slice(),
       notation: this.state.toNotation(),
-      revision: this.state.revision
+      revision: this.state.revision,
+      rev: this.state.revision
     };
   }
 
@@ -268,19 +342,38 @@ export class GameSession {
     };
   }
 
-  #applyMove(from, to, by) {
+  #applyMove(from, to, by, mac = "") {
     const result = applyStep(this.engine, this.state, { from, to });
     if (!result.valid) return result;
 
     const { color, captures, capture, keepTurn, promoted, capturedPieces, removed } = result;
+    const stepMac = typeof mac === "string" ? mac : "";
     this.captured[color] += captures.length;
     if (!keepTurn) this.turnsPlayed += 1;
+    this.log.push([from, to]);
+    this.macs.push(stepMac);
     this.history.push({ by, from, to, captures: captures.length, promoted });
-    this.#legalCache = null;
-    if (by === "player") this.opponent.onLocalMove({ from, to });
     if (this.history.length > this.historyLimit * 2) {
       this.history.splice(0, this.history.length - this.historyLimit);
     }
+    this.#legalCache = null;
+
+    if (this.checkpoint) {
+      this.checkpoint({
+        by,
+        color,
+        from,
+        to,
+        mac: stepMac,
+        rev: this.state.revision,
+        keepTurn,
+        promoted,
+        captures: captures.slice(),
+        snapshot: this.snapshot()
+      });
+    }
+
+    if (by === "player") this.opponent.onLocalMove({ from, to });
 
     this.bus.emit("game:move", {
       by,

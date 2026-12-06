@@ -64,3 +64,8 @@ Format: **what changed / how to verify / how to roll back**.
 - Registered `core/replay.js` in `public/index.html` and `NEW_MODULES` in `scripts/apply-online-patch.mjs`.
 - Verify: `node --test tests/replay.test.js` (including 500-game random equivalence across British and International rulesets) and full `node --test tests/*.test.js`. Roll back: revert the G1 commit.
 
+## G2 – GameSession.restore() and checkpoint port
+- Added `GameSession.restore({ ruleset, humanColor, log, macs, opponent, difficulty })` using `core/replay.js` to silently rebuild state and emit `game:started { snapshot, resumed: true }` plus `game:turn`, and added `log`, `macs`, and `rev` to `snapshot()`.
+- Added the synchronous `checkpoint` constructor port invoked inside `#applyMove` after `state.applyMove` and before `opponent.onLocalMove` and `bus.emit`; updated `ChatController` and `GamePresenter` so `resumed: true` does not restart chat or reset new-game presenter state (while rebuilding the grid if ruleset size changed).
+- Verify: `node --test tests/session.test.js` and full `node --test tests/*.test.js`. Roll back: revert the G2 commit.
+

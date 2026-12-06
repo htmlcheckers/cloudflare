@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { GameSession } from "../public/assets/js/app/game-session.js";
+import { ChatController } from "../public/assets/js/chat/chat-controller.js";
 import { EventBus } from "../public/assets/js/services/event-bus.js";
 import { createStorage } from "../public/assets/js/services/storage.js";
+import { GamePresenter } from "../public/assets/js/ui/game-presenter.js";
 import { manualScheduler, memoryBackend } from "./helpers.js";
 
 function setup(opts = {}) {
@@ -104,4 +106,203 @@ test("a won game emits game:over exactly once and stops the clock", () => {
   assert.equal(events.find((e) => e.type === "game:over").detail.winner, "player");
   assert.equal(session.status, "over");
   assert.equal(scheduler.pending, 0);
+});
+
+test("checkpoint runs synchronously after state update and before opponent.onLocalMove and bus.emit", () => {
+  const order = [];
+  const bus = new EventBus();
+  const session = new GameSession({
+    bus,
+    storage: createStorage(() => memoryBackend()),
+    scheduler: manualScheduler(),
+    checkpoint(entry) {
+      order.push(`checkpoint:${entry.rev}:${session.state.revision}:${entry.snapshot.log.length}`);
+    }
+  });
+  session.configure({
+    ruleset: "british",
+    opponent: {
+      kind: "remote",
+      attach() {},
+      onGameStart() {},
+      onTurnStart() {},
+      onLocalMove({ from, to }) {
+        order.push(`onLocalMove:${from}->${to}`);
+      },
+      dispose() {}
+    }
+  });
+  session.start();
+  bus.on("game:move", (e) => order.push(`bus:move:${e.revision}`));
+  bus.on("game:turn", (e) => order.push(`bus:turn:${e.revision}`));
+
+  const [from, moves] = [...session.getLegalMoves()][0];
+  const to = moves[0].to;
+  assert.equal(session.tryMove(from, to, "mac-1").valid, true);
+  assert.deepEqual(order, [
+    "checkpoint:1:1:1",
+    `onLocalMove:${from}->${to}`,
+    "bus:move:1",
+    "bus:turn:1"
+  ]);
+
+  // Opponent move also triggers checkpoint before bus.emit and records MAC in snapshot.
+  order.length = 0;
+  const [oFrom, oMoves] = [...session.getLegalMoves()][0];
+  const oTo = oMoves[0].to;
+  assert.equal(session.applyOpponentMove(oFrom, oTo, "mac-2").valid, true);
+  assert.deepEqual(order, ["checkpoint:2:2:2", "bus:move:2", "bus:turn:2"]);
+
+  const snap = session.snapshot();
+  assert.equal(snap.rev, 2);
+  assert.deepEqual(snap.log, [[from, to], [oFrom, oTo]]);
+  assert.deepEqual(snap.macs, ["mac-1", "mac-2"]);
+  session.dispose();
+});
+
+test("restore() on any prefix of a random game matches playing it and emits resumed events silently", () => {
+  const passiveOpponent = () => ({
+    kind: "computer",
+    attach() {},
+    onGameStart() {},
+    onTurnStart() {},
+    onLocalMove() {},
+    dispose() {}
+  });
+
+  for (const ruleset of ["british", "international"]) {
+    const humanColor = ruleset === "british" ? "white" : "black";
+    const source = setup({ ruleset });
+    source.session.configure({ ruleset, humanColor, opponent: passiveOpponent() });
+    source.session.start();
+
+    const prefixes = [];
+    for (let ply = 0; ply < 30 && source.session.status === "playing"; ply++) {
+      const all = [...source.session.getLegalMoves()].flatMap(([from, list]) =>
+        list.map((m) => ({ from, to: m.to }))
+      );
+      const pick = all[(ply * 7 + 3) % all.length];
+      const mac = `m${ply + 1}`;
+      const res = source.session.isHumanTurn()
+        ? source.session.tryMove(pick.from, pick.to, mac)
+        : source.session.applyOpponentMove(pick.from, pick.to, mac);
+      assert.equal(res.valid, true);
+      prefixes.push({
+        notation: source.session.state.toNotation(),
+        captured: { ...source.session.captured },
+        turnsPlayed: source.session.turnsPlayed,
+        snapshot: source.session.snapshot()
+      });
+    }
+
+    for (const expected of prefixes) {
+      let checkpointCalled = 0;
+      const resumed = setup({ checkpoint: () => { checkpointCalled += 1; } });
+      resumed.session.restore({
+        ruleset,
+        humanColor,
+        log: expected.snapshot.log,
+        macs: expected.snapshot.macs,
+        opponent: passiveOpponent()
+      });
+
+      assert.equal(checkpointCalled, 0, "restore must not trigger checkpoint");
+      assert.equal(resumed.session.state.toNotation(), expected.notation);
+      assert.deepEqual(resumed.session.captured, expected.captured);
+      assert.equal(resumed.session.turnsPlayed, expected.turnsPlayed);
+      assert.deepEqual(resumed.session.snapshot().log, expected.snapshot.log);
+      assert.deepEqual(resumed.session.snapshot().macs, expected.snapshot.macs);
+      assert.equal(resumed.session.snapshot().rev, expected.snapshot.rev);
+
+      assert.deepEqual(resumed.events.map((e) => e.type), ["game:started", "game:turn"]);
+      assert.equal(resumed.events[0].detail.resumed, true);
+      assert.equal(resumed.events[1].detail.revision, expected.snapshot.rev);
+      assert.equal(resumed.events[1].detail.continuing, expected.snapshot.turnsPlayed < expected.snapshot.rev && resumed.session.state.continuationSquare != null);
+      resumed.session.dispose();
+    }
+    source.session.dispose();
+  }
+});
+
+test("ChatController and GamePresenter do not treat resumed game:started as a new game", () => {
+  const bus = new EventBus();
+  const storage = createStorage(() => memoryBackend());
+  const session = new GameSession({ bus, storage, scheduler: manualScheduler() });
+
+  let botStarts = 0;
+  let botCreates = 0;
+  let panelClears = 0;
+  const chat = new ChatController({
+    bus,
+    panel: {
+      clear() { panelClears += 1; },
+      activate() {},
+      setPending() {},
+      setPersona() {},
+      addMessage() {},
+      addDivider() {},
+      showThinking() {},
+      focusIfOpen() {},
+      onSubmit() {}
+    },
+    i18n: { language: "en", onChange() {}, t: (k) => k },
+    contextBuilder: { build: () => ({}) },
+    createBot: () => {
+      botCreates += 1;
+      return {
+        name: "Lucas",
+        recentTranscript: () => [],
+        start() { botStarts += 1; return false; },
+        destroy() {},
+        startPlayerTurnTimer() {}
+      };
+    }
+  });
+
+  const gridBuilds = [];
+  const boardView = {
+    squares: Array(64),
+    buildGrid(ruleset) {
+      gridBuilds.push(ruleset);
+      this.squares = Array(ruleset === "international" ? 100 : 64);
+    },
+    setOrientation() {},
+    render() {},
+    setInteractive() {}
+  };
+  const presenter = new GamePresenter({
+    bus,
+    session,
+    boardView,
+    i18n: { onChange() {}, t: (k) => k },
+    sound: { play() {} },
+    scores: { getByPersona: () => ({}) },
+    messagesEl: { textContent: "" },
+    gameEl: { ownerDocument: { getElementById: () => null } },
+    onExit() {}
+  });
+
+  session.configure({ ruleset: "british", humanColor: "white" });
+  session.start();
+  assert.equal(botCreates, 1);
+  assert.equal(botStarts, 1);
+  assert.equal(panelClears, 1);
+
+  presenter.setGameOverNotice("keep-me");
+  gridBuilds.length = 0;
+  session.restore({
+    ruleset: "international",
+    humanColor: "black",
+    log: [[61, 50]]
+  });
+
+  assert.equal(botCreates, 1, "resumed must not recreate the companion bot");
+  assert.equal(botStarts, 1, "resumed must not trigger a new-game greeting");
+  assert.equal(panelClears, 1, "resumed must not clear the chat panel");
+  assert.equal(presenter.overState.notice, "keep-me", "resumed must not reset presenter game-over notice");
+  assert.deepEqual(gridBuilds, ["international"], "board grid rebuilds when resumed ruleset board size differs");
+
+  chat.dispose();
+  presenter.dispose();
+  session.dispose();
 });
