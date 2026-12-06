@@ -1,6 +1,6 @@
 import { EventBus } from "./services/event-bus.js";
 import { createGameStore } from "./services/game-store.js";
-import { clearGameHash, parseHash } from "./services/game-url.js";
+import { clearGameHash, parseHash, setGameHash } from "./services/game-url.js";
 import { createStorage } from "./services/storage.js";
 import { I18n } from "./services/i18n.js";
 import { SoundService } from "./services/sound.js";
@@ -49,12 +49,67 @@ export function createApp({
   const scores = new ScoreBoard(storage);
   const gameStore = createGameStore({ storage });
   let online = null;
+  let computerGameId = null;
+  const newComputerGameId = () => {
+    const bytes = new Uint8Array(16);
+    globalThis.crypto.getRandomValues(bytes);
+    return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  };
   const session = new GameSession({
     bus,
     storage,
     scheduler,
     rng,
-    checkpoint: (entry) => online && online.onCheckpoint && online.onCheckpoint(entry)
+    checkpoint: (entry) => {
+      if (session.opponentKind === "computer" && computerGameId) {
+        const snapshot = entry.snapshot;
+        const record = gameStore.get(computerGameId);
+        if (record) {
+          gameStore.save({
+            ...record,
+            difficulty: snapshot.difficulty,
+            log: snapshot.log,
+            macs: snapshot.macs,
+            rev: snapshot.rev,
+            notation: snapshot.notation,
+            outbox: [],
+            status: snapshot.status === "over" ? "over" : "playing"
+          }, { myTurn: snapshot.status === "playing" && snapshot.turnColor === snapshot.humanColor });
+        }
+        return;
+      }
+      if (online && online.onCheckpoint) online.onCheckpoint(entry);
+    }
+  });
+  bus.on("game:started", ({ snapshot }) => {
+    if (!snapshot || snapshot.opponentKind !== "computer") {
+      computerGameId = null;
+      return;
+    }
+    computerGameId = computerGameId || newComputerGameId();
+    gameStore.save({
+      id: computerGameId,
+      opponentKind: "computer",
+      difficulty: snapshot.difficulty,
+      mode: "live",
+      ruleset: snapshot.ruleset,
+      myColor: snapshot.humanColor,
+      myName: "Player",
+      opponentName: "Computer",
+      seatSecret: "",
+      log: snapshot.log,
+      macs: snapshot.macs,
+      rev: snapshot.rev,
+      notation: snapshot.notation,
+      outbox: [],
+      serverRev: snapshot.rev,
+      status: snapshot.status === "over" ? "over" : "playing",
+      result: null
+    }, { myTurn: snapshot.status === "playing" && snapshot.turnColor === snapshot.humanColor });
+    setGameHash(computerGameId, { locationRef, historyRef });
+  });
+  bus.on("game:over", (result) => {
+    if (session.opponentKind === "computer" && computerGameId) gameStore.markOver(computerGameId, result);
   });
   let chat = null;
   let menu = null;
@@ -149,24 +204,55 @@ export function createApp({
     setPersonaChoice: (choice) => chat.setPersonaChoice(choice),
     onRestart: restart,
     onOnline: online ? () => { menu.clearMenu(); online.open({ onBack: () => menu.createMenu() }); } : undefined,
-    hasContinue: () => Boolean(gameStore && gameStore.getLastGame()),
-    onContinue: online ? () => {
+    hasContinue: () => {
+      const record = gameStore && gameStore.getLastGame();
+      return Boolean(record && (record.opponentKind === "computer" || online));
+    },
+    onContinue: () => {
       const record = gameStore && gameStore.getLastGame();
       if (!record) return;
       menu.clearMenu();
-      online.resume(record.id, { secret: record.seatSecret });
-    } : null,
+      if (record.opponentKind === "computer") {
+        computerGameId = record.id;
+        session.restore({
+          ruleset: record.ruleset,
+          humanColor: record.myColor,
+          difficulty: record.difficulty,
+          log: record.log,
+          macs: record.macs
+        });
+        menu.isOpen = false;
+        menu.hiddenMenu();
+      } else {
+        if (online) online.resume(record.id, { secret: record.seatSecret });
+      }
+    },
     doc
   });
   menu.createMenu();
 
   // Startup URL hash routing: invite links open the lobby; game links resume active games.
-  const initialRoute = online && locationRef ? parseHash(locationRef.hash) : null;
-  if (initialRoute && initialRoute.kind === "join") {
+  const initialRoute = locationRef ? parseHash(locationRef.hash) : null;
+  if (initialRoute && initialRoute.kind === "join" && online) {
     menu.clearMenu();
     online.open({ onBack: () => menu.createMenu() });
   } else if (initialRoute && initialRoute.kind === "game") {
-    Promise.resolve(online.resume(initialRoute.id, { secret: initialRoute.secret })).catch(() => {});
+    const savedGame = gameStore.get(initialRoute.id);
+    if (savedGame && savedGame.opponentKind === "computer") {
+      computerGameId = savedGame.id;
+      session.restore({
+        ruleset: savedGame.ruleset,
+        humanColor: savedGame.myColor,
+        difficulty: savedGame.difficulty,
+        log: savedGame.log,
+        macs: savedGame.macs
+      });
+      menu.clearMenu();
+      menu.isOpen = false;
+      menu.hiddenMenu();
+    } else if (online) {
+      Promise.resolve(online.resume(initialRoute.id, { secret: initialRoute.secret })).catch(() => {});
+    }
   }
 
   const versionEl = byId("app-version");

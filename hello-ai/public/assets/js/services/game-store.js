@@ -40,6 +40,8 @@ function normalizeRecord(input, timestamp) {
     v: SCHEMA_VERSION,
     id: input.id,
     mode: input.mode === "async" ? "async" : "live",
+    opponentKind: input.opponentKind === "computer" ? "computer" : "remote",
+    difficulty: typeof input.difficulty === "string" ? input.difficulty : "easy",
     ruleset: input.ruleset || "british",
     myColor: input.myColor === "black" ? "black" : "white",
     myName: typeof input.myName === "string" ? input.myName : "Player",
@@ -66,6 +68,7 @@ function toIndexEntry(record, myTurn = false) {
     opponentName: record.opponentName,
     ruleset: record.ruleset,
     myColor: record.myColor,
+    opponentKind: record.opponentKind,
     status: record.status,
     myTurn: record.status === "playing" && Boolean(myTurn),
     updatedAt: record.updatedAt

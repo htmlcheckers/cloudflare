@@ -25,6 +25,11 @@ Format: **what changed / how to verify / how to roll back**.
 - Verify: store two games and confirm both badges; Resume opens the selected game; Remove deletes it; offline open shows local rows and Continue resumes the last active game.
 - Roll back: revert G12; direct resume URLs remain available.
 
+## G15 – Resume computer games
+- Computer games now save move checkpoints, difficulty, and rules locally; Continue and `#game=<id>` restore the saved position without online requests or outbox entries.
+- Verify: start a computer game, make moves, reload and Continue; also open its `#game=<id>` URL locally.
+- Roll back: revert G15; online game persistence and resume are unchanged.
+
 ## X0 – baseline
 - Added this changelog and `docs/online-manual-test.md`.
 - Verify: both files exist; the checklist has an expected result per line.

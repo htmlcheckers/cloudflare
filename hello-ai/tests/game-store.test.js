@@ -57,6 +57,7 @@ test("save, get, index, lastGame, and reload from a fresh store instance", () =>
     opponentName: "Bob",
     ruleset: "british",
     myColor: "white",
+    opponentKind: "remote",
     status: "playing",
     myTurn: false,
     updatedAt: 1000
@@ -154,7 +155,7 @@ test("after each move a reload restores the exact same position from storage; pa
     checkpoint: (entry) => online && online.onCheckpoint(entry)
   });
 
-  // Computer games must not be written into the online gameStore.
+  // Persistence is opt-in; a bare computer session has no server outbox.
   session.configure({ ruleset: "british", humanColor: "white" });
   session.start();
   const [cFrom, cMoves] = [...session.getLegalMoves()][0];

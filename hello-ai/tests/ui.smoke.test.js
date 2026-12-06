@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import { createStorage } from "../public/assets/js/services/storage.js";
+import { createGameStore } from "../public/assets/js/services/game-store.js";
 import { BoardView } from "../public/assets/js/ui/board-view.js";
 import { manualScheduler, memoryBackend } from "./helpers.js";
 
@@ -18,6 +19,69 @@ function boot({ language = "en", storageBackend = memoryBackend() } = {}) {
 }
 
 const click = (dom, node) => node.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, cancelable: true }));
+
+test("computer game checkpoints resume locally through Continue and #game URL", async () => {
+  const backend = memoryBackend();
+  const first = boot({ storageBackend: backend });
+  const { createApp } = await import("../public/assets/js/app.js");
+  const scheduler = manualScheduler();
+  const app = createApp({
+    config: { version: "test", llmEndpoint: null },
+    doc: first.dom.window.document,
+    storage: first.storage,
+    scheduler,
+    reload: () => {},
+    createAudio: () => ({ play: async () => {} })
+  });
+  const doc = first.dom.window.document;
+  click(first.dom, doc.getElementById("vs-computer"));
+  doc.getElementById("difficulty-select").value = "hard";
+  doc.getElementById("difficulty-select").dispatchEvent(new first.dom.window.Event("change", { bubbles: true }));
+  click(first.dom, doc.getElementById("start-computer"));
+  const [from, moves] = [...app.session.getLegalMoves()][0];
+  app.session.tryMove(from, moves[0].to);
+  assert.equal(scheduler.runNext(), true);
+  const saved = createGameStore({ storage: first.storage }).getLastGame();
+  assert.ok(saved);
+  assert.equal(saved.opponentKind, "computer");
+  assert.equal(saved.difficulty, "hard");
+  assert.equal(saved.log.length, 2);
+  assert.deepEqual(saved.outbox, []);
+  const expectedNotation = app.session.state.toNotation();
+  app.dispose();
+
+  const resumed = boot({ storageBackend: backend });
+  const resumedApp = createApp({
+    config: { version: "test", llmEndpoint: null },
+    doc: resumed.dom.window.document,
+    storage: resumed.storage,
+    scheduler: manualScheduler(),
+    reload: () => {},
+    createAudio: () => ({ play: async () => {} })
+  });
+  const continueButton = resumed.dom.window.document.getElementById("continue-game");
+  assert.ok(continueButton);
+  click(resumed.dom, continueButton);
+  assert.equal(resumedApp.session.state.toNotation(), expectedNotation);
+  assert.equal(resumedApp.session.difficulty, "hard");
+  assert.equal(resumed.dom.window.document.querySelector(".menu-hidden") !== null, true);
+  resumedApp.dispose();
+
+  const linked = boot({ storageBackend: backend });
+  linked.dom.window.history.replaceState(null, "", `/#game=${saved.id}`);
+  const linkedApp = createApp({
+    config: { version: "test", llmEndpoint: null },
+    doc: linked.dom.window.document,
+    storage: linked.storage,
+    scheduler: manualScheduler(),
+    reload: () => {},
+    createAudio: () => ({ play: async () => {} })
+  });
+  assert.equal(linkedApp.session.state.toNotation(), expectedNotation);
+  assert.equal(linkedApp.session.difficulty, "hard");
+  assert.equal(linkedApp.online, null);
+  linkedApp.dispose();
+});
 
 test("drag preview stays clean through chained captures", () => {
   const dom = new JSDOM("<div id=\"game\"></div>", { pretendToBeVisual: true });
