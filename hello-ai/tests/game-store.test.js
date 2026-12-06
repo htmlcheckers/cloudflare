@@ -33,6 +33,7 @@ test("save, get, index, lastGame, and reload from a fresh store instance", () =>
     myColor: "white",
     myName: "Ann",
     opponentName: "Bob",
+    persona: "Lucas",
     seatSecret: "sec-1",
     log: [[40, 33]],
     macs: ["m1"],
@@ -50,6 +51,7 @@ test("save, get, index, lastGame, and reload from a fresh store instance", () =>
   const loaded = reloadedStore.get("g1");
   assert.equal(loaded.v, 1);
   assert.equal(loaded.opponentName, "Bob");
+  assert.equal(loaded.persona, "Lucas");
   assert.deepEqual(loaded.log, [[40, 33]]);
   assert.equal(reloadedStore.getLastGame().id, "g1");
   assert.deepEqual(reloadedStore.list(), [{

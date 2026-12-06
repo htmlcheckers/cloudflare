@@ -262,11 +262,12 @@ test("ChatController and GamePresenter do not treat resumed game:started as a ne
   let botStarts = 0;
   let botCreates = 0;
   let panelClears = 0;
+  let panelActivations = 0;
   const chat = new ChatController({
     bus,
     panel: {
       clear() { panelClears += 1; },
-      activate() {},
+      activate() { panelActivations += 1; },
       setPending() {},
       setPersona() {},
       addMessage() {},
@@ -317,6 +318,7 @@ test("ChatController and GamePresenter do not treat resumed game:started as a ne
   assert.equal(botCreates, 1);
   assert.equal(botStarts, 1);
   assert.equal(panelClears, 1);
+  assert.equal(panelActivations, 1);
 
   presenter.setGameOverNotice("keep-me");
   gridBuilds.length = 0;
@@ -329,10 +331,68 @@ test("ChatController and GamePresenter do not treat resumed game:started as a ne
   assert.equal(botCreates, 1, "resumed must not recreate the companion bot");
   assert.equal(botStarts, 1, "resumed must not trigger a new-game greeting");
   assert.equal(panelClears, 1, "resumed must not clear the chat panel");
+  assert.equal(panelActivations, 2, "resumed games must reveal the existing chat panel");
   assert.equal(presenter.overState.notice, "keep-me", "resumed must not reset presenter game-over notice");
   assert.deepEqual(gridBuilds, ["international"], "board grid rebuilds when resumed ruleset board size differs");
 
   chat.dispose();
   presenter.dispose();
   session.dispose();
+});
+
+test("resumed remote games reveal chat while waiting for the peer connection", () => {
+  const bus = new EventBus();
+  let panelActivations = 0;
+  let botCreates = 0;
+  const chat = new ChatController({
+    bus,
+    panel: {
+      activate() { panelActivations += 1; },
+      onSubmit() {}
+    },
+    i18n: { language: "en", onChange() {} },
+    contextBuilder: { build: () => ({}) },
+    isActive: () => false,
+    createBot: () => { botCreates += 1; }
+  });
+
+  bus.emit("game:started", { resumed: true });
+
+  assert.equal(panelActivations, 1);
+  assert.equal(botCreates, 0, "remote resume must not start a companion bot");
+  chat.dispose();
+});
+
+test("resumed computer games restore the matching transcript without a greeting", () => {
+  const bus = new EventBus();
+  const shown = [];
+  let botStarts = 0;
+  const chat = new ChatController({
+    bus,
+    panel: {
+      activate() {},
+      clear() { shown.length = 0; },
+      setPersona(name) { shown.push(name); },
+      setPending() {},
+      addMessage(text) { shown.push(text); },
+      addDivider() { shown.push("divider"); },
+      showThinking() {},
+      onSubmit() {}
+    },
+    i18n: { language: "en", onChange() {} },
+    contextBuilder: { build: () => ({}) },
+    createBot: () => ({
+      name: "Lucas",
+      recentTranscript: () => [{ role: "user", content: "Remember our last game?" }],
+      start() { botStarts += 1; return true; },
+      destroy() {}
+    })
+  });
+
+  chat.setResumePersona("Lucas");
+  bus.emit("game:started", { resumed: true });
+
+  assert.deepEqual(shown, ["Lucas", "Remember our last game?"]);
+  assert.equal(botStarts, 0);
+  chat.dispose();
 });

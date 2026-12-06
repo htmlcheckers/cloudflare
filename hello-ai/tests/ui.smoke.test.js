@@ -44,9 +44,13 @@ test("computer game checkpoints resume locally through Continue and #game URL", 
   const saved = createGameStore({ storage: first.storage }).getLastGame();
   assert.ok(saved);
   assert.equal(saved.opponentKind, "computer");
+  assert.equal(saved.persona, app.chat.persona.firstName);
+  assert.equal(saved.opponentName, app.chat.persona.firstName);
   assert.equal(saved.difficulty, "hard");
   assert.equal(saved.log.length, 2);
   assert.deepEqual(saved.outbox, []);
+  app.chat.bot.chat.append("user", "I remember this position.");
+  app.chat.bot.chat.append("assistant", "I remember too.");
   const expectedNotation = app.session.state.toNotation();
   app.dispose();
 
@@ -65,6 +69,12 @@ test("computer game checkpoints resume locally through Continue and #game URL", 
   assert.equal(resumedApp.session.state.toNotation(), expectedNotation);
   assert.equal(resumedApp.session.difficulty, "hard");
   assert.equal(resumed.dom.window.document.querySelector(".menu-hidden") !== null, true);
+  assert.equal(resumed.dom.window.document.getElementById("computer-chat").hidden, false);
+  assert.equal(resumed.dom.window.document.getElementById("chat-toggle").hidden, false);
+  assert.equal(resumedApp.chat.persona.firstName, saved.persona);
+  assert.match(resumed.dom.window.document.getElementById("chat-log").textContent, /I remember this position\./);
+  assert.match(resumed.dom.window.document.getElementById("chat-log").textContent, /I remember too\./);
+  assert.equal(resumed.dom.window.document.querySelector(".chat-divider"), null);
   resumedApp.dispose();
 
   const linked = boot({ storageBackend: backend });
@@ -80,6 +90,10 @@ test("computer game checkpoints resume locally through Continue and #game URL", 
   assert.equal(linkedApp.session.state.toNotation(), expectedNotation);
   assert.equal(linkedApp.session.difficulty, "hard");
   assert.equal(linkedApp.online, null);
+  assert.equal(linked.dom.window.document.getElementById("computer-chat").hidden, false);
+  assert.equal(linked.dom.window.document.getElementById("chat-toggle").hidden, false);
+  assert.equal(linkedApp.chat.persona.firstName, saved.persona);
+  assert.match(linked.dom.window.document.getElementById("chat-log").textContent, /I remember this position\./);
   linkedApp.dispose();
 });
 

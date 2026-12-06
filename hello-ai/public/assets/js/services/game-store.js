@@ -42,6 +42,7 @@ function normalizeRecord(input, timestamp) {
     mode: input.mode === "async" ? "async" : "live",
     opponentKind: input.opponentKind === "computer" ? "computer" : "remote",
     difficulty: typeof input.difficulty === "string" ? input.difficulty : "easy",
+    persona: typeof input.persona === "string" ? input.persona : "",
     ruleset: input.ruleset || "british",
     myColor: input.myColor === "black" ? "black" : "white",
     myName: typeof input.myName === "string" ? input.myName : "Player",

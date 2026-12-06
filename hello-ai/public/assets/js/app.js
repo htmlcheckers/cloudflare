@@ -15,6 +15,8 @@ import { Menu } from "./ui/menu.js";
 import { ChatPanel } from "./ui/chat-panel.js";
 import { ChatController } from "./chat/chat-controller.js";
 import { CompanionBot } from "./chat/bot/companion-bot.js";
+import { getMostRecentConversationPersona } from "./chat/bot/conversation-store.js";
+import { PERSONAS } from "./chat/bot/personas.js";
 import { PlayerMemory } from "./chat/bot/player-memory.js";
 import { createOnline } from "./online.js";
 
@@ -180,6 +182,16 @@ export function createApp({
         llm: config && config.llmEndpoint ? { endpoint: config.llmEndpoint } : null
       })
   });
+  bus.on("game:started", ({ snapshot, resumed = false }) => {
+    if (resumed || !snapshot || snapshot.opponentKind !== "computer" || !computerGameId || !chat.persona) return;
+    const record = gameStore.get(computerGameId);
+    if (!record) return;
+    gameStore.save({
+      ...record,
+      persona: chat.persona.firstName,
+      opponentName: chat.persona.firstName
+    });
+  });
 
   // --- online ---
   online = config && config.online
@@ -214,6 +226,7 @@ export function createApp({
       menu.clearMenu();
       if (record.opponentKind === "computer") {
         computerGameId = record.id;
+        chat.setResumePersona(record.persona || getMostRecentConversationPersona(storage, PERSONAS));
         session.restore({
           ruleset: record.ruleset,
           humanColor: record.myColor,
@@ -240,6 +253,7 @@ export function createApp({
     const savedGame = gameStore.get(initialRoute.id);
     if (savedGame && savedGame.opponentKind === "computer") {
       computerGameId = savedGame.id;
+      chat.setResumePersona(savedGame.persona || getMostRecentConversationPersona(storage, PERSONAS));
       session.restore({
         ruleset: savedGame.ruleset,
         humanColor: savedGame.myColor,

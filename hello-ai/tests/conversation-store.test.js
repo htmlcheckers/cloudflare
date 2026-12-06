@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ConversationStore, getConversationStore, clearAllConversations } from "../public/assets/js/chat/bot/conversation-store.js";
+import {
+  ConversationStore,
+  getConversationStore,
+  getMostRecentConversationPersona,
+  clearAllConversations
+} from "../public/assets/js/chat/bot/conversation-store.js";
 
 class FakeStorage {
   constructor() { this.map = new Map(); this.failSets = 0; }
@@ -166,4 +171,19 @@ test("registry shares one instance per persona; clearAllConversations wipes ever
   assert.equal(b.size, 0);
   assert.equal([...storage.map.keys()].length, 0);
   assert.equal(getConversationStore(new FakeStorage(), "Lucas") === a1, false);
+});
+
+test("legacy game restore can identify the persona with the most recent saved chat", () => {
+  const storage = new FakeStorage();
+  getConversationStore(storage, "Lucas").append("user", "older conversation");
+  const newer = getConversationStore(storage, "Hugo");
+  newer.append("user", "newer conversation");
+  newer.state.messages[0].at += 1000;
+  newer.state.lastActivityAt += 1000;
+  storage.set("checkers_bot_chat_v2_hugo", JSON.stringify(newer.state));
+
+  assert.equal(getMostRecentConversationPersona(storage, [
+    { firstName: "Lucas" },
+    { firstName: "Hugo" }
+  ]), "Hugo");
 });

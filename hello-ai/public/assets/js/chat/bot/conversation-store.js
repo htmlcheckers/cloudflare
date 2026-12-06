@@ -261,6 +261,27 @@ export function getConversationStore(storage, persona, limits) {
   return stores.get(personaKey);
 }
 
+/** Best-effort persona recovery for game records created before persona was saved. */
+export function getMostRecentConversationPersona(storage, personas) {
+  const index = parseJson(storage.get(INDEX_KEY, "[]") || "[]");
+  if (!Array.isArray(index)) return null;
+  const knownKeys = new Set(index.filter((key) => typeof key === "string"));
+  let latestPersona = null;
+  let latestActivity = 0;
+
+  for (const persona of personas) {
+    if (!persona || typeof persona.firstName !== "string") continue;
+    const key = encodeURIComponent(persona.firstName.toLowerCase());
+    if (!knownKeys.has(key)) continue;
+    const activity = getConversationStore(storage, persona.firstName).lastActivityAt;
+    if (activity > latestActivity) {
+      latestActivity = activity;
+      latestPersona = persona.firstName;
+    }
+  }
+  return latestPersona;
+}
+
 /** Forget every persona's conversation (loaded or not). */
 export function clearAllConversations(storage) {
   const stores = registries.get(storage);

@@ -20,6 +20,7 @@ export class ChatController {
     this.isActive = isActive;
     this.persona = null;
     this.nextPersona = null;
+    this.resumePersona = null;
     this.personaChoice = "random";
     this.bot = null;
     this.generation = 0;
@@ -27,7 +28,12 @@ export class ChatController {
     this.turnAccumulator = null;
 
     bus.on("game:started", (event) => {
-      if (this.isActive() && !event?.resumed) this.start();
+      if (event?.resumed) {
+        this.panel.activate();
+        if (this.isActive() && this.resumePersona) this.#restore();
+        return;
+      }
+      if (this.isActive()) this.start();
     });
     bus.on("game:move", (move) => this.#onMove(move));
     bus.on("game:turn", (turn) => this.#onTurn(turn));
@@ -53,6 +59,31 @@ export class ChatController {
       ? this.selectPersona()
       : PERSONAS.find((persona) => persona.firstName === this.personaChoice) || this.selectPersona());
     this.nextPersona = null;
+    this.resumePersona = null;
+    this.#createBot(generation);
+    this.panel.setPersona(this.bot.name);
+    this.#renderTranscript(true);
+    if (!this.bot.start()) this.#setPending(false);
+  }
+
+  #restore() {
+    const persona = this.resumePersona;
+    this.resumePersona = null;
+    if (this.bot && this.persona?.firstName === persona.firstName) return;
+    if (this.bot) this.bot.destroy();
+
+    this.generation++;
+    const generation = this.generation;
+    this.turnAccumulator = null;
+    this.panel.clear();
+    this.persona = persona;
+    this.#createBot(generation);
+    this.panel.setPersona(this.bot.name);
+    this.#renderTranscript(false);
+    this.#setPending(false);
+  }
+
+  #createBot(generation) {
     this.bot = this.createBot({
       name: this.persona.firstName,
       persona: this.persona,
@@ -63,14 +94,14 @@ export class ChatController {
       onMessage: (message) => this.#onBotMessage(message, generation),
       getContext: () => this.contextBuilder.build()
     });
-    this.panel.setPersona(this.bot.name);
-    // Resume after a refresh / new game: show the recent part of the saved conversation.
+  }
+
+  #renderTranscript(addNewGameDivider) {
     const previousMessages = this.bot.recentTranscript(8);
     for (const message of previousMessages) {
       this.panel.addMessage(message.content, message.role === "user" ? "player" : "computer");
     }
-    if (previousMessages.length) this.panel.addDivider();
-    if (!this.bot.start()) this.#setPending(false);
+    if (addNewGameDivider && previousMessages.length) this.panel.addDivider();
   }
 
   dispose() {
@@ -81,6 +112,10 @@ export class ChatController {
 
   setNextPersona(persona) {
     this.nextPersona = persona || null;
+  }
+
+  setResumePersona(name) {
+    this.resumePersona = PERSONAS.find((persona) => persona.firstName === name) || null;
   }
 
   setPersonaChoice(choice) {
