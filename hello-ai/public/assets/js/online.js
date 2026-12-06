@@ -1,7 +1,8 @@
 import { RemoteOpponent } from "./app/remote-opponent.js";
 import { PeerChatController } from "./chat/peer-chat-controller.js";
 import { BootstrapClient } from "./net/bootstrap-client.js";
-import { createSuite, toB64u } from "./net/crypto-suite.js";
+import { createSuite, mac as makeMoveMac, toB64u } from "./net/crypto-suite.js";
+import { GamesClient } from "./net/games-client.js";
 import { OnlineNode } from "./net/node.js";
 import { createRtcConnectors } from "./net/peer-link.js";
 import { sanitizeName } from "./net/protocol.js";
@@ -71,6 +72,7 @@ export function createOnline({
     opponentBar: null,
     lastConnection: null,
     client: null,
+    games: null,
     hideIp: false,
     turnAvailable: false
   };
@@ -264,7 +266,20 @@ export function createOnline({
     session.checkpoint = checkpointOnlineStep;
   }
 
-  const flushOnLeave = () => store.flush();
+  const flushOnLeave = () => {
+    store.flush();
+    const record = state.gameId && store.get(state.gameId);
+    if (!record || !state.games || !record.seatSecret) return;
+    const steps = record.outbox.filter((step) => step.rev > record.serverRev && step.mac);
+    if (steps.length) {
+      state.games.pushOnLeave(record.id, {
+        seat: record.myColor,
+        secret: record.seatSecret,
+        baseRev: steps[0].rev - 1,
+        steps: steps.map(({ from, to, mac }) => ({ from, to, mac }))
+      });
+    }
+  };
   const win = doc && doc.defaultView;
   if (win && typeof win.addEventListener === "function") {
     state.pagehideHandler = flushOnLeave;
@@ -347,9 +362,57 @@ export function createOnline({
     resetRematch();
     view.hide();
     if (state.controls) state.controls.dispose();
+    const gameId = game.gameId || game.id || randomGameId();
+    const seatSecret = game.seatSecret || randomSecret();
+    const myColor = game.color;
+    saveInitialRecord({
+      id: gameId,
+      mode: game.mode || "live",
+      ruleset: game.ruleset,
+      color: myColor,
+      peerName: game.peerName,
+      seatSecret
+    });
+    const moveMac = async (rev, from, to) => {
+      const value = await makeMoveMac(seatSecret, gameId, rev, from, to);
+      store.setMoveMac(gameId, rev, value);
+      return value;
+    };
+    const readPendingMoves = () => {
+      const record = store.get(gameId);
+      if (!record) return [];
+      return record.outbox.filter((step) => step.rev > record.serverRev && step.mac).map((step) => ({ ...step }));
+    };
+    state.games = state.client ? new GamesClient({ client: state.client }) : null;
+    const pushMoves = state.games && seatSecret
+      ? (steps) => state.games.push(gameId, {
+          seat: myColor,
+          secret: seatSecret,
+          baseRev: steps[0].rev - 1,
+          steps: steps.map(({ from, to, mac }) => ({ from, to, mac }))
+        })
+      : null;
+    const markMovesDelivered = (rev, response, source) => {
+      store.markDelivered(gameId, rev);
+      if (source === "server" && response) {
+        const latest = store.get(gameId);
+        if (latest) store.save({ ...latest, serverRev: Math.max(latest.serverRev, response.rev || rev) });
+      }
+    };
     const remote = new RemoteOpponent({
       channel: game.channels.game,
       name: state.name,
+      game: {
+        gameId: game.gameId || game.id,
+        seatSecret,
+        rev: session.state.revision,
+        notation: session.state.toNotation()
+      },
+      moveMac,
+      pushMoves,
+      getPendingMoves: readPendingMoves,
+      markDelivered: markMovesDelivered,
+      scheduler: (ms, fn) => session.schedule(ms, fn),
       onEvent: (event) => {
         if (state.controls) state.controls.handle(event);
         opponentBar.handleEvent(event);
@@ -374,15 +437,6 @@ export function createOnline({
     });
     session.configure({ ruleset: game.ruleset, humanColor: game.color, opponent: remote });
     session.start();
-    const gameId = game.id || randomGameId();
-    saveInitialRecord({
-      id: gameId,
-      mode: game.mode || "live",
-      ruleset: game.ruleset,
-      color: game.color,
-      peerName: game.peerName,
-      seatSecret: game.seatSecret || ""
-    });
     setGameHash(gameId, { locationRef, historyRef });
     new PeerChatController({ panel, i18n, doc }).start({ channel: game.channels.chat, peerName: game.peerName });
     onGameStarted();

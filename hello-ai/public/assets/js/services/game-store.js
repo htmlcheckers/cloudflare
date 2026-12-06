@@ -290,6 +290,16 @@ export function createGameStore({
     return save({ ...current, outbox, updatedAt: now() });
   }
 
+  function setMoveMac(id, rev, mac) {
+    const current = get(id);
+    if (!current || !Number.isInteger(rev) || typeof mac !== "string") return null;
+    const macs = current.macs.slice();
+    if (rev < 1 || rev > macs.length) return null;
+    macs[rev - 1] = mac;
+    const outbox = current.outbox.map((step) => step.rev === rev ? { ...step, mac } : step);
+    return save({ ...current, macs, outbox, updatedAt: now() });
+  }
+
   function remove(id) {
     if (typeof id !== "string" || !id) return;
     safeRemove(storage, recordKey(id));
@@ -333,6 +343,7 @@ export function createGameStore({
     checkpointStep,
     markOver,
     markDelivered,
+    setMoveMac,
     list,
     remove,
     prune,

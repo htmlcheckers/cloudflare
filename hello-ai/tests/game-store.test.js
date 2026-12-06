@@ -257,3 +257,18 @@ test("after each move a reload restores the exact same position from storage; pa
   peerSession.dispose();
   restored.dispose();
 });
+
+test("seat MAC is persisted into both the checkpoint log and queued step", () => {
+  const storage = createStorage(() => memoryBackend());
+  const store = createGameStore({ storage, now: () => 1 });
+  store.save({ id: "mac-step-123", mode: "live", ruleset: "british", myColor: "white", seatSecret: "s".repeat(24), log: [], macs: [], rev: 0, outbox: [] });
+  store.checkpointStep("mac-step-123", {
+    by: "player", from: 40, to: 33, rev: 1, mac: "", snapshot: {
+      ruleset: "british", humanColor: "white", log: [[40, 33]], macs: [""], rev: 1,
+      notation: "b state", status: "playing", turnColor: "black"
+    }
+  });
+  store.setMoveMac("mac-step-123", 1, "signed-step");
+  assert.equal(store.get("mac-step-123").macs[0], "signed-step");
+  assert.equal(store.get("mac-step-123").outbox[0].mac, "signed-step");
+});

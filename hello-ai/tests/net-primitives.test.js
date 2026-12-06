@@ -50,13 +50,16 @@ test("SDP guard accepts direct ICE candidates and strips malformed candidates", 
 });
 
 test("game messages are validated", () => {
-  assert.deepEqual(parseGameMessage({ t: "move", from: 4, to: 9, rev: 0 }), { t: "move", from: 4, to: 9, rev: 0, n: undefined });
+  assert.deepEqual(parseGameMessage({ t: "move", from: 4, to: 9, rev: 0 }), { t: "move", from: 4, to: 9, rev: 0, n: undefined, m: undefined });
   for (const bad of [
     null, {}, { t: "move", from: -1, to: 2, rev: 0 }, { t: "move", from: 1.5, to: 2, rev: 0 },
     { t: "move", from: 1, to: 2, rev: 0, n: 5 }, { t: "draw", action: "nope" }, { t: "hello", v: 2 },
-    { t: "hello", v: 1, ruleset: "chess", color: "white" }, { t: "ping", n: "x" }, { t: "unknown" }
+    { t: "hello", v: 1, ruleset: "chess", color: "white" }, { t: "ping", n: "x" }
   ]) assert.equal(parseGameMessage(bad), null, JSON.stringify(bad));
   assert.equal(parseGameMessage({ t: "hello", v: 1, name: "<b>x", ruleset: "british", color: "white" }).name, "Player");
+  assert.equal(parseGameMessage({ t: "future-message" }).t, "unknown");
+  assert.equal(parseGameMessage({ t: "ack", rev: 2 }).rev, 2);
+  assert.equal(parseGameMessage({ t: "move", from: 4, to: 9, rev: 0, m: "signed" }).m, "signed");
 });
 
 test("chat and names are sanitised", () => {

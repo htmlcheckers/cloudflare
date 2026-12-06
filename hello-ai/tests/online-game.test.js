@@ -127,6 +127,50 @@ test("hello mismatches (same colour or other ruleset) are rejected", async () =>
   assert.ok(b.events.some((e) => e.reason === "config-mismatch"));
 });
 
+test("a v1 peer is reported as a protocol configuration mismatch", async () => {
+  const { black, channels } = makePair();
+  black.session.start();
+  channels[1].onmessage({ t: "hello", v: 1, name: "Legacy", ruleset: "british", color: "white" });
+  assert.ok(black.events.some((event) => event.type === "problem" && event.reason === "config-mismatch"));
+});
+
+test("dropping peer acknowledgements falls back to one server push", async () => {
+  const [ca, cb] = channelPair({ drop: (message) => message.t === "ack" });
+  const pending = [];
+  const pushed = [];
+  const scheduler = manualScheduler();
+  const makeSide = (channel, color, name, extra = {}) => {
+    const bus = new EventBus();
+    const session = new GameSession({ bus, scheduler: manualScheduler() });
+    const remote = new RemoteOpponent({
+      channel, name, pingMs: 100000,
+      ...extra
+    });
+    session.configure({ ruleset: "british", humanColor: color, opponent: remote });
+    return { session, remote };
+  };
+  const white = makeSide(ca, "white", "Ann", {
+    moveMac: async () => "signed",
+    scheduler: scheduler.after.bind(scheduler),
+    getPendingMoves: () => pending,
+    pushMoves: async (steps) => { pushed.push(steps); return { rev: 1 }; },
+    markDelivered: (rev) => { while (pending.length && pending[0].rev <= rev) pending.shift(); }
+  });
+  const black = makeSide(cb, "black", "Bob", { scheduler: (ms, fn) => setTimeout(fn, ms) });
+  white.session.start(); black.session.start();
+  await settle();
+  const [from, moves] = [...white.session.getLegalMoves()][0];
+  white.session.tryMove(from, moves[0].to);
+  pending.push({ rev: 1, from, to: moves[0].to, mac: "signed" });
+  await settle();
+  assert.equal(black.session.state.revision, 1, "the move still reached the opponent");
+  scheduler.runNext(); // ack deadline
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(pushed.length, 1);
+  assert.equal(pushed[0][0].mac, "signed");
+  white.remote.dispose(); black.remote.dispose();
+});
+
 test("resign and draw outcomes", async () => {
   let { white, black } = makePair();
   white.session.start(); black.session.start();

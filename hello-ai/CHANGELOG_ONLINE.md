@@ -90,3 +90,10 @@ Format: **what changed / how to verify / how to roll back**.
 - Exposed authenticated `BootstrapClient.request()`, added the seat-step HMAC helper, and registered `net/games-client.js` in the import map and module list.
 - Verify: `node --test tests/games-client.test.js` and full `npm test`.
 
+
+## G7 - Acknowledged move transport
+- Bumped the game channel to protocol v2. Hello advertises game/revision/notation/seat hash and `ack`/`resume` capabilities; moves can carry a seat MAC, peers acknowledge checkpointed moves, duplicate moves are harmless, sync requests exchange missing steps, and unknown future message types are ignored. A v1 peer is reported as `config-mismatch`.
+- Added `MoveOutbox` with a 3 s ack deadline, server fallback, idempotent retry backoff (2/5/15/30/60 s), and an explicit flush method. Online moves are MAC-signed and the MAC is saved into the local checkpoint; successful peer or server delivery clears queued entries. `pagehide` makes a keepalive push attempt for signed pending steps.
+- Server fallback is wired through `GamesClient` when a room exists. Current mesh game startup does not create/join a GameRoom yet, so fallback attempts remain queued until G9 room rendezvous is wired.
+- Files: `app/move-outbox.js`, `app/remote-opponent.js`, `net/protocol.js`, `services/game-store.js`, `online.js`, module lists, and transport tests.
+- Verify: focused transport/storage tests and full `node --test tests/*.test.js`. Roll back: revert the G7 change set.

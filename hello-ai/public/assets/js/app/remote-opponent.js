@@ -1,4 +1,6 @@
 import { PROTOCOL_VERSION, parseGameMessage, sanitizeName } from "../net/protocol.js";
+import { MoveOutbox } from "./move-outbox.js";
+import { sha256Bytes, toB64u } from "../net/crypto-suite.js";
 
 /**
  * A human on the other end of a reliable, ordered channel
@@ -21,7 +23,14 @@ export class RemoteOpponent {
     pingMs = 10000,
     deadMs = 25000,
     graceMs = 60000,
-    now = Date.now
+    now = Date.now,
+    game = null,
+    moveMac = null,
+    pushMoves = null,
+    getPendingMoves = () => [],
+    markDelivered = () => {},
+    onMovePending = () => {},
+    scheduler = null
   }) {
     this.channel = channel;
     this.name = sanitizeName(name);
@@ -30,6 +39,9 @@ export class RemoteOpponent {
     this.deadMs = deadMs;
     this.graceMs = graceMs;
     this.now = now;
+    this.game = game;
+    this.moveMac = moveMac;
+    this.peerCaps = new Set();
     this.session = null;
     this.started = false;
     this.queue = [];
@@ -42,6 +54,17 @@ export class RemoteOpponent {
     this.pingCount = 0;
     this.cancelPing = null;
     this.cancelGrace = null;
+    this.moveOutbox = new MoveOutbox({
+      send: (message) => this.channel.send(message),
+      push: pushMoves,
+      pending: getPendingMoves,
+      delivered: markDelivered,
+      onPending: onMovePending,
+      schedule: scheduler || ((ms, fn) => {
+        const id = setTimeout(fn, ms);
+        return () => clearTimeout(id);
+      })
+    });
     channel.onmessage = (raw) => this.#receive(raw);
     channel.onclose = () => this.#lose("closed");
   }
@@ -50,13 +73,6 @@ export class RemoteOpponent {
 
   attach(session) {
     this.session = session;
-    this.#send({
-      t: "hello",
-      v: PROTOCOL_VERSION,
-      name: this.name,
-      ruleset: session.ruleset,
-      color: session.humanColor
-    });
   }
 
   onGameStart() {
@@ -65,6 +81,7 @@ export class RemoteOpponent {
     this.rematchOffered = false;
     this.rematchPeer = false;
     this.lastSeen = this.now();
+    this.#sendHello();
     this.#schedulePing();
     const pending = this.queue.splice(0);
     pending.forEach((msg) => this.#handle(msg));
@@ -72,21 +89,30 @@ export class RemoteOpponent {
 
   onTurnStart() {}
 
+  flushOutbox() {
+    return this.moveOutbox.flush();
+  }
+
   onLocalMove({ from, to }) {
     const state = this.session.state;
-    this.#send({
-      t: "move",
-      from,
-      to,
-      rev: state.revision - 1,
-      n: state.continuationSquare == null ? state.toNotation() : undefined
-    });
+    const rev = state.revision;
+    const send = (m) => {
+      const message = {
+        t: "move", from, to, rev: rev - 1,
+        n: state.continuationSquare == null ? state.toNotation() : undefined,
+        ...(m ? { m } : {})
+      };
+      this.moveOutbox.sendMove({ rev, from, to, mac: m || "" }, message);
+    };
+    if (typeof this.moveMac === "function") Promise.resolve(this.moveMac(rev, from, to)).then(send, () => send(""));
+    else send("");
   }
 
   dispose() {
     if (this.cancelPing) this.cancelPing();
     if (this.cancelGrace) this.cancelGrace();
     this.cancelPing = this.cancelGrace = null;
+    this.moveOutbox.close();
     this.channel.onmessage = null;
     this.channel.onclose = null;
     try {
@@ -150,6 +176,7 @@ export class RemoteOpponent {
       this.onEvent({ type: "reconnected" });
     }
     const msg = parseGameMessage(raw);
+    if (msg && msg.t === "unknown") return undefined;
     if (!msg) return this.#problem("bad-message");
     if (msg.t === "ping") return this.#send({ t: "pong", n: msg.n });
     if (msg.t === "pong") return undefined;
@@ -164,19 +191,41 @@ export class RemoteOpponent {
     const session = this.session;
     switch (msg.t) {
       case "hello":
-        if (msg.ruleset !== session.ruleset || msg.color === session.humanColor) {
+        if (msg.v !== PROTOCOL_VERSION || msg.ruleset !== session.ruleset || msg.color === session.humanColor || (this.game && this.game.gameId && msg.gameId && msg.gameId !== this.game.gameId)) {
           return this.#problem("config-mismatch");
+        }
+        this.peerCaps = new Set(msg.caps || []);
+        if (this.peerCaps.has("resume") && Number.isInteger(msg.rev)) {
+          if (msg.rev > session.state.revision) this.#send({ t: "sync-request", fromRev: session.state.revision });
+          else if (msg.rev < session.state.revision) this.#sendSteps(msg.rev);
+          else if (msg.notation && msg.notation !== session.state.toNotation()) return this.#problem("desync");
         }
         this.peerName = msg.name;
         return this.onEvent({ type: "hello", name: msg.name });
       case "move": {
         if (session.status !== "playing") return undefined;
+        if (msg.rev < session.state.revision) {
+          const previous = session.log[msg.rev];
+          if (previous && previous[0] === msg.from && previous[1] === msg.to) {
+            if (this.peerCaps.has("ack")) this.#send({ t: "ack", rev: msg.rev + 1 });
+            return undefined;
+          }
+          return this.#problem("desync");
+        }
         if (msg.rev !== session.state.revision) return this.#problem("desync");
         const result = session.applyOpponentMove(msg.from, msg.to);
         if (!result.valid) return this.#problem("illegal-move");
         if (msg.n !== undefined && session.state.toNotation() !== msg.n) return this.#problem("desync");
+        if (this.peerCaps.has("ack")) this.#send({ t: "ack", rev: msg.rev + 1 });
         return undefined;
       }
+      case "ack":
+        this.moveOutbox.acknowledge(msg.rev);
+        return undefined;
+      case "sync-request":
+        return this.#sendSteps(msg.fromRev);
+      case "steps":
+        return this.#applySteps(msg);
       case "resign":
         return void (session.finish("player", "resign"), this.onEvent({ type: "resign" }));
       case "draw":
@@ -200,11 +249,57 @@ export class RemoteOpponent {
     }
   }
 
+  async #sendHello() {
+    const game = this.game || {};
+    let seatHash = game.seatHash;
+    if (!seatHash && typeof game.seatSecret === "string" && game.seatSecret.length >= 16) {
+      try {
+        seatHash = toB64u(await sha256Bytes(game.seatSecret));
+      } catch {
+        seatHash = undefined;
+      }
+    }
+    const state = this.session.state;
+    this.#send({
+      t: "hello", v: PROTOCOL_VERSION, name: this.name,
+      ruleset: this.session.ruleset, color: this.session.humanColor,
+      gameId: game.gameId, rev: state.revision, notation: state.toNotation(),
+      seatHash, caps: ["ack", "resume"]
+    });
+  }
+
   #checkRematch() {
     if (this.rematchOffered && this.rematchPeer) {
       this.rematchOffered = this.rematchPeer = false;
       this.onEvent({ type: "rematch-agreed" });
     }
+  }
+
+  #applySteps(msg) {
+    const session = this.session;
+    if (msg.fromRev > session.state.revision || msg.fromRev + msg.steps.length < session.state.revision) return this.#problem("desync");
+    for (let i = 0; i < msg.steps.length; i++) {
+      const rev = msg.fromRev + i;
+      const step = msg.steps[i];
+      if (rev < session.state.revision) {
+        const previous = session.log[rev];
+        if (!previous || previous[0] !== step.from || previous[1] !== step.to) return this.#problem("desync");
+        continue;
+      }
+      const result = session.applyOpponentMove(step.from, step.to, step.m || "");
+      if (!result.valid) return this.#problem("illegal-move");
+    }
+    if (msg.more) this.#send({ t: "sync-request", fromRev: session.state.revision });
+    return undefined;
+  }
+
+  #sendSteps(fromRev) {
+    const session = this.session;
+    return this.#send({
+      t: "steps", fromRev,
+      steps: session.log.slice(fromRev, fromRev + 200).map(([from, to], i) => ({ from, to, m: session.macs[fromRev + i] || "" })),
+      more: fromRev + 200 < session.log.length
+    });
   }
 
   #problem(reason) {

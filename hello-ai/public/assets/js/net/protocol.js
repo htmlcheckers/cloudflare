@@ -1,6 +1,6 @@
 import { isRuleset } from "../core/rulesets.js";
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 export const MAX_CHAT_LENGTH = 280;
 export const MAX_NAME_LENGTH = 20;
 
@@ -39,13 +39,32 @@ export function parseGameMessage(m) {
   if (!m || typeof m !== "object" || typeof m.t !== "string") return null;
   switch (m.t) {
     case "hello":
-      if (m.v !== PROTOCOL_VERSION || !isRuleset(m.ruleset)) return null;
+      if (!Number.isInteger(m.v) || m.v < 1 || !isRuleset(m.ruleset)) return null;
       if (m.color !== "white" && m.color !== "black") return null;
-      return { t: "hello", v: m.v, name: sanitizeName(m.name), ruleset: m.ruleset, color: m.color };
+      if (m.caps !== undefined && (!Array.isArray(m.caps) || m.caps.length > 16 || m.caps.some((cap) => typeof cap !== "string" || cap.length > 32))) return null;
+      if (m.gameId !== undefined && (typeof m.gameId !== "string" || m.gameId.length > 64)) return null;
+      if (m.rev !== undefined && !isInt(m.rev, 1e9)) return null;
+      if (m.notation !== undefined && (typeof m.notation !== "string" || m.notation.length > 1000)) return null;
+      if (m.seatHash !== undefined && (typeof m.seatHash !== "string" || m.seatHash.length > 128)) return null;
+      return {
+        t: "hello", v: m.v, name: sanitizeName(m.name), ruleset: m.ruleset,
+        color: m.color, gameId: m.gameId, rev: m.rev, notation: m.notation,
+        seatHash: m.seatHash, caps: m.caps ? [...new Set(m.caps)] : []
+      };
     case "move":
       if (!isInt(m.from) || !isInt(m.to) || !isInt(m.rev, 1e9)) return null;
       if (m.n !== undefined && (typeof m.n !== "string" || m.n.length > 400)) return null;
-      return { t: "move", from: m.from, to: m.to, rev: m.rev, n: m.n };
+      if (m.m !== undefined && (typeof m.m !== "string" || m.m.length > 128)) return null;
+      return { t: "move", from: m.from, to: m.to, rev: m.rev, n: m.n, m: m.m };
+    case "ack":
+      return isInt(m.rev, 1e9) ? { t: "ack", rev: m.rev } : null;
+    case "sync-request":
+      return isInt(m.fromRev, 1e9) ? { t: "sync-request", fromRev: m.fromRev } : null;
+    case "steps":
+      if (!isInt(m.fromRev, 1e9) || !Array.isArray(m.steps) || m.steps.length > 200) return null;
+      if (m.more !== undefined && typeof m.more !== "boolean") return null;
+      if (m.steps.some((step) => !step || !isInt(step.from) || !isInt(step.to) || (step.m !== undefined && (typeof step.m !== "string" || step.m.length > 128)))) return null;
+      return { t: "steps", fromRev: m.fromRev, steps: m.steps.map((step) => ({ from: step.from, to: step.to, m: step.m })), more: m.more === true };
     case "resign":
       return { t: "resign" };
     case "draw":
@@ -55,7 +74,7 @@ export function parseGameMessage(m) {
     case "pong":
       return isInt(m.n, 1e9) ? { t: m.t, n: m.n } : null;
     default:
-      return null;
+      return { t: "unknown" };
   }
 }
 
