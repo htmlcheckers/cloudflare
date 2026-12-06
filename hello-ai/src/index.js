@@ -1,7 +1,7 @@
 import { serveChatBot } from './chat/handler.js';
-import { handleOnline, Bootstrap } from './online.js';
+import { handleOnline, Bootstrap, GameRoom } from './online.js';
 
-export { Bootstrap };
+export { Bootstrap, GameRoom };
 
 export default {
     async fetch(request, env) {

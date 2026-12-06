@@ -1,8 +1,16 @@
 // Merge into wrangler.jsonc (checked against the Durable Objects docs; newer Wrangler versions also
 // offer a declarative "exports" form instead of "migrations").
 {
-	"durable_objects": { "bindings": [{ "name": "BOOTSTRAP", "class_name": "Bootstrap" }] },
-	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["Bootstrap"] }],
+	"durable_objects": {
+		"bindings": [
+			{ "name": "BOOTSTRAP", "class_name": "Bootstrap" },
+			{ "name": "GAMES", "class_name": "GameRoom" }
+		]
+	},
+	"migrations": [
+		{ "tag": "v1", "new_sqlite_classes": ["Bootstrap"] },
+		{ "tag": "v2", "new_sqlite_classes": ["GameRoom"] }
+	],
 	"vars": {
 		"ALLOWED_ORIGINS": "https://hello-ai.fabien-pozzobon.workers.dev",
 		"CERT_KEY_ID": "1",

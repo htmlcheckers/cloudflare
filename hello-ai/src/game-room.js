@@ -1,0 +1,554 @@
+import { GameState } from "../public/assets/js/core/game-state.js";
+import { applyStep, evaluateOutcome, replay } from "../public/assets/js/core/replay.js";
+import { RulesEngine } from "../public/assets/js/core/rules-engine.js";
+import { isRuleset } from "../public/assets/js/core/rulesets.js";
+import { fromB64u, sha256Bytes, toB64u } from "../public/assets/js/net/crypto-suite.js";
+import { sanitizeName } from "../public/assets/js/net/protocol.js";
+
+const encoder = new TextEncoder();
+
+export const MAX_LOG_STEPS = 1000;
+export const MAX_RECORD_BYTES = 64 * 1024;
+export const MAX_MAILBOX = 20;
+export const MAILBOX_TTL_MS = 2 * 60 * 1000;
+export const ACTIVE_RETENTION_MS = 14 * 24 * 3600 * 1000;
+export const OVER_RETENTION_MS = 7 * 24 * 3600 * 1000;
+export const DEFAULT_ASYNC_MOVE_TIMEOUT_MS = 3 * 24 * 3600 * 1000;
+export const DEFAULT_LIVE_ABANDON_MS = 24 * 3600 * 1000;
+
+const opposite = (color) => (color === "white" ? "black" : "white");
+const isSafeId = (v) => typeof v === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(v);
+const isSecret = (v) => typeof v === "string" && v.length >= 16 && v.length <= 256;
+
+function equalStrings(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+export async function hashSecret(secret) {
+  return toB64u(await sha256Bytes(secret));
+}
+
+export async function verifyStepMac(secret, gameId, rev, from, to, mac) {
+  if (!isSecret(secret) || typeof mac !== "string" || !mac) return false;
+  try {
+    const key = await crypto.subtle.importKey(
+      "raw",
+      encoder.encode(secret),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["verify"]
+    );
+    return await crypto.subtle.verify(
+      "HMAC",
+      key,
+      fromB64u(mac),
+      encoder.encode(`${gameId}|${rev}|${from}|${to}`)
+    );
+  } catch {
+    return false;
+  }
+}
+
+function publicSeat(seat) {
+  if (!seat) return null;
+  return {
+    name: seat.name,
+    lastSeenAt: seat.lastSeenAt || 0,
+    cert: seat.cert || ""
+  };
+}
+
+function sanitizeRoomForSeat(room, mySeat) {
+  const peerColor = opposite(mySeat);
+  return {
+    id: room.id,
+    mode: room.mode,
+    ruleset: room.ruleset,
+    status: room.status,
+    rev: room.rev,
+    notation: room.notation,
+    turn: room.turn,
+    log: room.log,
+    macs: room.macs,
+    result: room.result,
+    drawOffer: room.drawOffer || null,
+    moveTimeoutMs: room.moveTimeoutMs,
+    abandonAfterMs: room.abandonAfterMs,
+    lastMoveAt: room.lastMoveAt,
+    createdAt: room.createdAt,
+    updatedAt: room.updatedAt,
+    seat: mySeat,
+    me: publicSeat(room.seats[mySeat]),
+    peer: publicSeat(room.seats[peerColor])
+  };
+}
+
+/**
+ * SQLite-backed Durable Object for a single resumable/async online game.
+ * Stores moves, seat secrets/hashes, presence, encrypted signal mailbox, and
+ * schedules an alarm for automatic expiry cleanup.
+ */
+export class GameRoom {
+  constructor(state, env = {}) {
+    this.state = state;
+    this.storage = state.storage;
+    this.env = env;
+    this.activeRetentionMs = Number(env?.GAME_RETENTION_MS) || ACTIVE_RETENTION_MS;
+    this.overRetentionMs = Number(env?.GAME_OVER_RETENTION_MS) || OVER_RETENTION_MS;
+  }
+
+  async #load() {
+    return (await this.storage.get("game")) || null;
+  }
+
+  async #save(room, now) {
+    room.updatedAt = now;
+    const raw = JSON.stringify(room);
+    if (raw.length > MAX_RECORD_BYTES) {
+      return { ok: false, status: 413, error: "record-too-large" };
+    }
+    await this.storage.put("game", room);
+    const ttl = room.status === "over" ? this.overRetentionMs : this.activeRetentionMs;
+    if (typeof this.storage.setAlarm === "function") {
+      await this.storage.setAlarm(now + ttl);
+    }
+    return { ok: true };
+  }
+
+  async #authenticate(room, seatColor, secret) {
+    if (seatColor !== "white" && seatColor !== "black") return false;
+    if (!isSecret(secret)) return false;
+    const seat = room.seats && room.seats[seatColor];
+    if (!seat) return false;
+    if (seat.secret) return equalStrings(seat.secret, secret);
+    if (seat.secretHash) {
+      const actualHash = await hashSecret(secret);
+      if (equalStrings(actualHash, seat.secretHash)) {
+        seat.secret = secret;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  #pruneMailbox(room, now) {
+    if (!Array.isArray(room.mailbox)) room.mailbox = [];
+    room.mailbox = room.mailbox.filter((item) => item && now - item.at <= MAILBOX_TTL_MS);
+    if (room.mailbox.length > MAX_MAILBOX) {
+      room.mailbox.splice(0, room.mailbox.length - MAX_MAILBOX);
+    }
+  }
+
+  async alarm() {
+    const room = await this.#load();
+    if (!room) return;
+    const now = Date.now();
+    const ttl = room.status === "over" ? this.overRetentionMs : this.activeRetentionMs;
+    if (now - room.updatedAt >= ttl) {
+      await this.storage.deleteAll();
+    } else if (typeof this.storage.setAlarm === "function") {
+      await this.storage.setAlarm(room.updatedAt + ttl);
+    }
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    const op = url.pathname.slice(1);
+    const body = await request.json();
+    const now = Number.isFinite(body._now) ? body._now : Date.now();
+
+    if (op === "create") return this.#create(body, now);
+
+    const room = await this.#load();
+    if (!room) return Response.json({ error: "not-found" }, { status: 404 });
+
+    if (op === "join") return this.#join(room, body, now);
+
+    const authed = await this.#authenticate(room, body.seat, body.secret);
+    if (!authed) return Response.json({ error: "forbidden" }, { status: 403 });
+
+    if (op === "push") return this.#push(room, body, now);
+    if (op === "sync") return this.#sync(room, body, now);
+    if (op === "signal") return this.#signal(room, body, now);
+    if (op === "event") return this.#event(room, body, now);
+    if (op === "summary") return this.#summary(room, body);
+    return Response.json({ error: "not-found" }, { status: 404 });
+  }
+
+  async #create(body, now) {
+    const existing = await this.#load();
+    if (existing) {
+      // Idempotent if a creator retries with matching credentials.
+      for (const color of ["white", "black"]) {
+        const offered = body.seats && body.seats[color];
+        if (offered && offered.secret && (await this.#authenticate(existing, color, offered.secret))) {
+          return Response.json({ id: existing.id });
+        }
+      }
+      return Response.json({ error: "exists" }, { status: 409 });
+    }
+
+    if (!isSafeId(body.id) || !isRuleset(body.ruleset)) {
+      return Response.json({ error: "bad-request" }, { status: 400 });
+    }
+    const mode = body.mode === "live" ? "live" : "async";
+    const seatsInput = body.seats && typeof body.seats === "object" ? body.seats : null;
+    if (!seatsInput) return Response.json({ error: "bad-request" }, { status: 400 });
+
+    const normalizeSeat = (s) => {
+      if (!s || typeof s !== "object") return null;
+      const secret = isSecret(s.secret) ? s.secret : "";
+      const secretHash = typeof s.secretHash === "string" && s.secretHash.length >= 16 ? s.secretHash : "";
+      if (!secret && !secretHash) return null;
+      return {
+        name: sanitizeName(s.name, "Player"),
+        secret,
+        secretHash: secretHash || "",
+        lastSeenAt: secret ? now : 0,
+        cert: typeof s.cert === "string" ? s.cert.slice(0, 1200) : ""
+      };
+    };
+
+    const white = normalizeSeat(seatsInput.white);
+    const black = normalizeSeat(seatsInput.black);
+    const isInvite = (white && !black) || (black && !white);
+    const isMatch = Boolean(white && black && (white.secret || black.secret));
+
+    if (!isMatch && !(isInvite && typeof body.inviteSecretHash === "string" && body.inviteSecretHash.length >= 16)) {
+      return Response.json({ error: "bad-request" }, { status: 400 });
+    }
+
+    const moveTimeoutMs =
+      body.moveTimeoutMs === 0 || body.moveTimeoutMs === null
+        ? 0
+        : Number.isFinite(body.moveTimeoutMs) && body.moveTimeoutMs > 0
+          ? Math.min(Number(body.moveTimeoutMs), 30 * 24 * 3600 * 1000)
+          : DEFAULT_ASYNC_MOVE_TIMEOUT_MS;
+    const abandonAfterMs =
+      Number.isFinite(body.abandonAfterMs) && body.abandonAfterMs > 0
+        ? Math.min(Number(body.abandonAfterMs), 30 * 24 * 3600 * 1000)
+        : DEFAULT_LIVE_ABANDON_MS;
+
+    const initial = GameState.initial(body.ruleset);
+    const room = {
+      v: 1,
+      id: body.id,
+      mode,
+      ruleset: body.ruleset,
+      status: isInvite ? "waiting" : "playing",
+      seats: { white, black },
+      invite: isInvite ? { secretHash: body.inviteSecretHash } : null,
+      rev: 0,
+      notation: initial.toNotation(),
+      turn: "white",
+      log: [],
+      macs: [],
+      result: null,
+      drawOffer: null,
+      moveTimeoutMs,
+      abandonAfterMs,
+      lastMoveAt: 0,
+      signalSeq: 0,
+      mailbox: [],
+      createdAt: now,
+      updatedAt: now
+    };
+
+    const saved = await this.#save(room, now);
+    if (!saved.ok) return Response.json({ error: saved.error }, { status: saved.status });
+    return Response.json({ id: room.id });
+  }
+
+  async #join(room, body, now) {
+    if (room.status !== "waiting" || !room.invite) {
+      return Response.json({ error: "taken" }, { status: 409 });
+    }
+    if (typeof body.inviteSecret !== "string" || !body.inviteSecret) {
+      return Response.json({ error: "forbidden" }, { status: 403 });
+    }
+    const providedHash = await hashSecret(body.inviteSecret);
+    if (!equalStrings(providedHash, room.invite.secretHash)) {
+      return Response.json({ error: "forbidden" }, { status: 403 });
+    }
+    if (!isSecret(body.seatSecret)) {
+      return Response.json({ error: "bad-request" }, { status: 400 });
+    }
+    const openSeat = !room.seats.white ? "white" : !room.seats.black ? "black" : null;
+    if (!openSeat) return Response.json({ error: "taken" }, { status: 409 });
+
+    room.seats[openSeat] = {
+      name: sanitizeName(body.name, "Player"),
+      secret: body.seatSecret,
+      secretHash: "",
+      lastSeenAt: now,
+      cert: typeof body.cert === "string" ? body.cert.slice(0, 1200) : ""
+    };
+    room.invite = null;
+    room.status = "playing";
+    room.lastMoveAt = now;
+
+    const saved = await this.#save(room, now);
+    if (!saved.ok) return Response.json({ error: saved.error }, { status: saved.status });
+    return Response.json({ seat: openSeat, game: sanitizeRoomForSeat(room, openSeat) });
+  }
+
+  async #push(room, body, now) {
+    if (room.status === "waiting") {
+      return Response.json({ error: "waiting" }, { status: 409 });
+    }
+    if (!Number.isInteger(body.baseRev) || body.baseRev < 0 || !Array.isArray(body.steps) || body.steps.length > 200) {
+      return Response.json({ error: "bad-request" }, { status: 400 });
+    }
+
+    const { baseRev, steps } = body;
+    const tailFrom = (rev) =>
+      room.log.slice(rev).map(([from, to], idx) => ({
+        rev: rev + idx + 1,
+        from,
+        to,
+        mac: room.macs[rev + idx] || ""
+      }));
+
+    if (baseRev > room.rev) {
+      return Response.json({ error: "ahead", rev: room.rev, tail: [] }, { status: 409 });
+    }
+
+    let pendingSteps = steps;
+    if (baseRev < room.rev) {
+      const overlap = Math.min(steps.length, room.rev - baseRev);
+      for (let i = 0; i < overlap; i++) {
+        const s = steps[i];
+        const existing = room.log[baseRev + i];
+        if (!s || s.from !== existing[0] || s.to !== existing[1]) {
+          return Response.json(
+            { error: "conflict", rev: room.rev, tail: tailFrom(baseRev), status: room.status, result: room.result },
+            { status: 409 }
+          );
+        }
+      }
+      pendingSteps = steps.slice(overlap);
+    }
+
+    room.seats[body.seat].lastSeenAt = now;
+
+    if (pendingSteps.length === 0) {
+      await this.#save(room, now);
+      return Response.json({
+        rev: room.rev,
+        notation: room.notation,
+        status: room.status,
+        result: room.result
+      });
+    }
+
+    if (room.status === "over") {
+      return Response.json(
+        { error: "game-over", rev: room.rev, tail: [], status: room.status, result: room.result },
+        { status: 409 }
+      );
+    }
+
+    if (room.log.length + pendingSteps.length > MAX_LOG_STEPS) {
+      return Response.json({ rejectedAt: 0, error: "log-limit" }, { status: 422 });
+    }
+
+    const engine = new RulesEngine(room.ruleset);
+    const { state } = replay(room.ruleset, room.log);
+    const addedLog = [];
+    const addedMacs = [];
+    let outcome = null;
+
+    for (let i = 0; i < pendingSteps.length; i++) {
+      const step = pendingSteps[i];
+      if (!step || !Number.isInteger(step.from) || !Number.isInteger(step.to)) {
+        return Response.json({ rejectedAt: i, error: "bad-step" }, { status: 422 });
+      }
+      if (outcome) {
+        return Response.json({ rejectedAt: i, error: "already-over" }, { status: 422 });
+      }
+      const moverColor = state.turn;
+      const moverSeat = room.seats[moverColor];
+      const nextRev = state.revision + 1;
+      if (!moverSeat || !moverSeat.secret) {
+        return Response.json({ rejectedAt: i, error: "missing-mover-secret" }, { status: 422 });
+      }
+      const macOk = await verifyStepMac(moverSeat.secret, room.id, nextRev, step.from, step.to, step.mac);
+      if (!macOk) {
+        return Response.json({ rejectedAt: i, error: "bad-mac" }, { status: 422 });
+      }
+      const applied = applyStep(engine, state, { from: step.from, to: step.to });
+      if (!applied.valid) {
+        return Response.json({ rejectedAt: i, error: applied.error || "illegal-move" }, { status: 422 });
+      }
+      addedLog.push([step.from, step.to]);
+      addedMacs.push(step.mac);
+      if (!applied.keepTurn) {
+        outcome = evaluateOutcome(engine, state);
+      }
+      if (!outcome && room.log.length + addedLog.length >= MAX_LOG_STEPS) {
+        outcome = { winnerColor: null, reason: "limit" };
+      }
+    }
+
+    room.log.push(...addedLog);
+    room.macs.push(...addedMacs);
+    room.rev = state.revision;
+    room.notation = state.toNotation();
+    room.turn = state.turn;
+    room.lastMoveAt = now;
+    room.drawOffer = null;
+    if (outcome) {
+      room.status = "over";
+      room.result = outcome;
+    }
+
+    const saved = await this.#save(room, now);
+    if (!saved.ok) return Response.json({ error: saved.error }, { status: saved.status });
+    return Response.json({
+      rev: room.rev,
+      notation: room.notation,
+      status: room.status,
+      result: room.result
+    });
+  }
+
+  async #sync(room, body, now) {
+    const haveRev = Number.isInteger(body.haveRev) && body.haveRev >= 0 ? body.haveRev : 0;
+    const signalSince = Number.isInteger(body.signalSince) && body.signalSince >= 0 ? body.signalSince : 0;
+    const seat = room.seats[body.seat];
+    seat.lastSeenAt = now;
+    if (body.presence && typeof body.presence.cert === "string") {
+      seat.cert = body.presence.cert.slice(0, 1200);
+    }
+
+    this.#pruneMailbox(room, now);
+    const saved = await this.#save(room, now);
+    if (!saved.ok) return Response.json({ error: saved.error }, { status: saved.status });
+
+    const tail =
+      haveRev < room.rev
+        ? room.log.slice(haveRev).map(([from, to], idx) => ({
+            rev: haveRev + idx + 1,
+            from,
+            to,
+            mac: room.macs[haveRev + idx] || ""
+          }))
+        : [];
+    const signals = room.mailbox.filter((item) => item.to === body.seat && item.n > signalSince);
+    const peerColor = opposite(body.seat);
+
+    return Response.json({
+      id: room.id,
+      mode: room.mode,
+      ruleset: room.ruleset,
+      rev: room.rev,
+      notation: room.notation,
+      turn: room.turn,
+      status: room.status,
+      result: room.result,
+      drawOffer: room.drawOffer || null,
+      tail,
+      lastMoveAt: room.lastMoveAt,
+      moveTimeoutMs: room.moveTimeoutMs,
+      abandonAfterMs: room.abandonAfterMs,
+      peer: publicSeat(room.seats[peerColor]),
+      signals
+    });
+  }
+
+  async #signal(room, body, now) {
+    if (typeof body.enc !== "string" || !body.enc || body.enc.length > 16384) {
+      return Response.json({ error: "bad-request" }, { status: 400 });
+    }
+    const to = opposite(body.seat);
+    room.seats[body.seat].lastSeenAt = now;
+    this.#pruneMailbox(room, now);
+    room.signalSeq = (room.signalSeq || 0) + 1;
+    const n = room.signalSeq;
+    room.mailbox.push({ n, to, enc: body.enc, at: now });
+    if (room.mailbox.length > MAX_MAILBOX) {
+      room.mailbox.splice(0, room.mailbox.length - MAX_MAILBOX);
+    }
+
+    const saved = await this.#save(room, now);
+    if (!saved.ok) return Response.json({ error: saved.error }, { status: saved.status });
+    return Response.json({ n });
+  }
+
+  async #event(room, body, now) {
+    if (room.status === "waiting") return Response.json({ error: "waiting" }, { status: 409 });
+    room.seats[body.seat].lastSeenAt = now;
+    if (room.status === "over") {
+      await this.#save(room, now);
+      return Response.json({ status: room.status, result: room.result, drawOffer: room.drawOffer });
+    }
+
+    const type = body.type;
+    if (type === "resign") {
+      room.status = "over";
+      room.result = { winnerColor: opposite(body.seat), reason: "resign" };
+      room.drawOffer = null;
+    } else if (type === "draw") {
+      if (body.action === "offer") {
+        room.drawOffer = { by: body.seat, at: now };
+      } else if (body.action === "accept") {
+        if (!room.drawOffer || room.drawOffer.by !== opposite(body.seat)) {
+          return Response.json({ error: "no-draw-offer" }, { status: 409 });
+        }
+        room.status = "over";
+        room.result = { winnerColor: null, reason: "draw" };
+        room.drawOffer = null;
+      } else if (body.action === "decline") {
+        if (room.drawOffer && room.drawOffer.by === opposite(body.seat)) {
+          room.drawOffer = null;
+        }
+      } else {
+        return Response.json({ error: "bad-request" }, { status: 400 });
+      }
+    } else if (type === "claim-abandon") {
+      const peer = room.seats[opposite(body.seat)];
+      if (room.mode === "async") {
+        if (!room.moveTimeoutMs || room.turn === body.seat) {
+          return Response.json({ error: "too-early" }, { status: 403 });
+        }
+        const since = room.lastMoveAt || room.createdAt;
+        if (now - since < room.moveTimeoutMs) {
+          return Response.json({ error: "too-early" }, { status: 403 });
+        }
+      } else {
+        const lastActive = Math.max(peer?.lastSeenAt || 0, room.lastMoveAt || 0, room.createdAt);
+        if (now - lastActive < (room.abandonAfterMs || DEFAULT_LIVE_ABANDON_MS)) {
+          return Response.json({ error: "too-early" }, { status: 403 });
+        }
+      }
+      room.status = "over";
+      room.result = { winnerColor: body.seat, reason: "abandon" };
+      room.drawOffer = null;
+    } else {
+      return Response.json({ error: "bad-request" }, { status: 400 });
+    }
+
+    const saved = await this.#save(room, now);
+    if (!saved.ok) return Response.json({ error: saved.error }, { status: saved.status });
+    return Response.json({ status: room.status, result: room.result, drawOffer: room.drawOffer });
+  }
+
+  async #summary(room, body) {
+    const peer = room.seats[opposite(body.seat)];
+    return Response.json({
+      id: room.id,
+      found: true,
+      mode: room.mode,
+      ruleset: room.ruleset,
+      rev: room.rev,
+      turn: room.turn,
+      status: room.status,
+      result: room.result,
+      lastMoveAt: room.lastMoveAt,
+      peerLastSeenAt: peer ? peer.lastSeenAt || 0 : 0
+    });
+  }
+}

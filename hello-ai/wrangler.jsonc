@@ -50,6 +50,14 @@
 	 * https://developers.cloudflare.com/workers/wrangler/configuration/#service-bindings
 	 */
 	// "services": [  {   "binding": "MY_SERVICE",   "service": "my-service"  } ]
-	"durable_objects": { "bindings": [{ "name": "BOOTSTRAP", "class_name": "Bootstrap" }] },
-	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["Bootstrap"] }]
+	"durable_objects": {
+		"bindings": [
+			{ "name": "BOOTSTRAP", "class_name": "Bootstrap" },
+			{ "name": "GAMES", "class_name": "GameRoom" }
+		]
+	},
+	"migrations": [
+		{ "tag": "v1", "new_sqlite_classes": ["Bootstrap"] },
+		{ "tag": "v2", "new_sqlite_classes": ["GameRoom"] }
+	]
 }

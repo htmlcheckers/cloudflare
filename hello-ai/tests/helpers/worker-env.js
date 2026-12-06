@@ -1,11 +1,46 @@
-import { Bootstrap, handleOnline } from "../../src/online.js";
+import { Bootstrap, GameRoom, handleOnline } from "../../src/online.js";
 import { BootstrapClient } from "../../public/assets/js/net/bootstrap-client.js";
 import { generateServerKeys, createSuite } from "../../public/assets/js/net/crypto-suite.js";
 
-/** A Worker environment with real keys and an in-memory Durable Object namespace. */
+function memoryDoState() {
+  const data = new Map();
+  let alarmAt = null;
+  return {
+    data,
+    get alarmAt() { return alarmAt; },
+    storage: {
+      async get(key) {
+        return data.has(key) ? structuredClone(data.get(key)) : undefined;
+      },
+      async put(key, value) {
+        data.set(key, structuredClone(value));
+      },
+      async delete(key) {
+        return data.delete(key);
+      },
+      async deleteAll() {
+        data.clear();
+        alarmAt = null;
+      },
+      async setAlarm(time) {
+        alarmAt = typeof time === "number" ? time : time.getTime();
+      },
+      async getAlarm() {
+        return alarmAt;
+      },
+      async deleteAlarm() {
+        alarmAt = null;
+      }
+    }
+  };
+}
+
+/** A Worker environment with real keys and in-memory Durable Object namespaces. */
 export async function makeEnv(extra = {}) {
   const keys = await generateServerKeys();
   const objects = new Map();
+  const gameRooms = new Map();
+  const gameStates = new Map();
   const env = {
     ALLOWED_ORIGINS: "*",
     SESSION_SECRET: "test-secret-" + Math.random(),
@@ -21,9 +56,28 @@ export async function makeEnv(extra = {}) {
         return { fetch: (request) => object.fetch(request) };
       }
     },
+    GAMES: {
+      idFromName: (name) => name,
+      get: (id) => {
+        if (!gameRooms.has(id)) {
+          const state = memoryDoState();
+          gameStates.set(id, state);
+          gameRooms.set(id, new GameRoom(state, env));
+        }
+        const room = gameRooms.get(id);
+        let queue = Promise.resolve();
+        return {
+          fetch: (request) => {
+            const result = queue.then(() => room.fetch(request));
+            queue = result.catch(() => {});
+            return result;
+          }
+        };
+      }
+    },
     ...extra
   };
-  return { env, keys, objects };
+  return { env, keys, objects, gameRooms, gameStates };
 }
 
 let counter = 0; // unique client IPs across the whole test run (the limiter is per isolate)

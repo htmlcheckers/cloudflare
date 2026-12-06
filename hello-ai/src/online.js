@@ -1,4 +1,6 @@
 import { BootstrapStore } from "./bootstrap-store.js";
+import { GameRoom } from "./game-room.js";
+import { handleGamesRoutes } from "./games.js";
 import { getIceServers } from "./ice.js";
 import { assertIceCandidates } from "../public/assets/js/net/sdp.js";
 import { createCertSigner, fromB64u, peerIdOf, toB64u, CERT_LIFETIME_MS } from "../public/assets/js/net/crypto-suite.js";
@@ -202,6 +204,11 @@ export async function handleOnline(request, env, deps = {}) {
       );
       return jsonResponse(cors, await res.json(), res.status);
     }
+
+    if (path === "/api/games" || path.startsWith("/api/games/")) {
+      const handled = await handleGamesRoutes(request, env, { path, cors, jsonResponse, limited, readJson, now });
+      if (handled) return handled;
+    }
     return jsonResponse(cors, { error: "not-found" }, 404);
   } catch (error) {
     if (error instanceof SyntaxError || error.message === "too-large") return jsonResponse(cors, { error: "bad-request" }, 400);
@@ -209,6 +216,8 @@ export async function handleOnline(request, env, deps = {}) {
     return jsonResponse(cors, { error: "server" }, 500);
   }
 }
+
+export { GameRoom };
 
 /** Durable Object: one per shard; a thin HTTP shell around BootstrapStore (ephemeral by design). */
 export class Bootstrap {

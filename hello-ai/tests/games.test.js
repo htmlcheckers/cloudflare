@@ -1,0 +1,217 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { GameRoom } from "../src/game-room.js";
+import { toB64u } from "../public/assets/js/net/crypto-suite.js";
+import { makeEnv, workerFetch } from "./helpers/worker-env.js";
+
+async function mac(secret, gameId, rev, from, to) {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const sig = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    new TextEncoder().encode(`${gameId}|${rev}|${from}|${to}`)
+  );
+  return toB64u(new Uint8Array(sig));
+}
+
+async function roomFor(env, id) {
+  const stub = env.GAMES.get(env.GAMES.idFromName(id));
+  return stub;
+}
+
+async function postRoom(room, op, body) {
+  return room.fetch(new Request(`https://games/${op}`, {
+    method: "POST",
+    body: JSON.stringify(body)
+  }));
+}
+
+test("G5 create is idempotent and join is a race-safe first-caller-wins operation", async () => {
+  const { env } = await makeEnv();
+  const id = "g5invite001";
+  const inviteSecret = "invite-secret-123456";
+  const inviteHash = toB64u(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(inviteSecret))));
+
+  const room = await roomFor(env, id);
+  const created = await postRoom(room, "create", {
+    id,
+    ruleset: "british",
+    mode: "async",
+    seats: { white: { name: "Host", secret: "host-seat-secret-123456" } },
+    inviteSecretHash: inviteHash
+  });
+  assert.equal(created.status, 200);
+
+  const retry = await postRoom(room, "create", {
+    id,
+    ruleset: "british",
+    mode: "async",
+    seats: { white: { name: "Host", secret: "host-seat-secret-123456" } },
+    inviteSecretHash: inviteHash
+  });
+  assert.equal(retry.status, 200);
+
+  const joinBody = { inviteSecret, seatSecret: "guest-seat-secret-123456", name: "Guest" };
+  const joins = await Promise.all([
+    postRoom(room, "join", joinBody),
+    postRoom(room, "join", joinBody)
+  ]);
+  assert.deepEqual(joins.map((r) => r.status).sort(), [200, 409]);
+});
+
+test("G5 push verifies MACs, replay, stale revisions, duplicates, and game over", async () => {
+  const { env } = await makeEnv();
+  const id = "g5push0001";
+  const whiteSecret = "white-seat-secret-123456";
+  const blackSecret = "black-seat-secret-123456";
+  const room = await roomFor(env, id);
+
+  const created = await postRoom(room, "create", {
+    id,
+    ruleset: "british",
+    mode: "live",
+    seats: {
+      white: { name: "White", secret: whiteSecret },
+      black: { name: "Black", secret: blackSecret }
+    }
+  });
+  assert.equal(created.status, 200);
+
+  const bad = await postRoom(room, "push", {
+    seat: "white",
+    secret: whiteSecret,
+    baseRev: 0,
+    steps: [{ from: 40, to: 33, mac: "bad" }]
+  });
+  assert.equal(bad.status, 422);
+  assert.equal((await bad.json()).error, "bad-mac");
+
+  const moveMac = await mac(whiteSecret, id, 1, 40, 33);
+  const pushed = await postRoom(room, "push", {
+    seat: "white",
+    secret: whiteSecret,
+    baseRev: 0,
+    steps: [{ from: 40, to: 33, mac: moveMac }]
+  });
+  assert.equal(pushed.status, 200, JSON.stringify(await pushed.clone().json()));
+  assert.equal((await pushed.json()).rev, 1);
+
+  const duplicate = await postRoom(room, "push", {
+    seat: "white",
+    secret: whiteSecret,
+    baseRev: 0,
+    steps: [{ from: 40, to: 33, mac: moveMac }]
+  });
+  assert.equal(duplicate.status, 200);
+
+  const conflict = await postRoom(room, "push", {
+    seat: "white",
+    secret: whiteSecret,
+    baseRev: 0,
+    steps: [{ from: 40, to: 34, mac: "irrelevant" }]
+  });
+  assert.equal(conflict.status, 409);
+  assert.equal((await conflict.json()).error, "conflict");
+
+  const illegal = await postRoom(room, "push", {
+    seat: "black",
+    secret: blackSecret,
+    baseRev: 1,
+    steps: [{ from: 10, to: 3, mac: await mac(blackSecret, id, 2, 10, 3) }]
+  });
+  assert.equal(illegal.status, 422);
+
+  const resign = await postRoom(room, "event", {
+    seat: "black",
+    secret: blackSecret,
+    type: "resign"
+  });
+  assert.equal(resign.status, 200);
+  assert.equal((await resign.json()).result.reason, "resign");
+
+  const afterOver = await postRoom(room, "push", {
+    seat: "white",
+    secret: whiteSecret,
+    baseRev: 1,
+    steps: [{ from: 18, to: 14, mac: await mac(whiteSecret, id, 2, 18, 14) }]
+  });
+  assert.equal(afterOver.status, 409);
+});
+
+test("G5 sync and signal mailbox route use TTL and sequence limits", async () => {
+  const { env } = await makeEnv();
+  const id = "g5mailbox001";
+  const whiteSecret = "white-seat-secret-123456";
+  const blackSecret = "black-seat-secret-123456";
+  const room = await roomFor(env, id);
+
+  await postRoom(room, "create", {
+    id,
+    ruleset: "british",
+    mode: "async",
+    seats: {
+      white: { name: "White", secret: whiteSecret },
+      black: { name: "Black", secret: blackSecret }
+    }
+  });
+
+  const first = await postRoom(room, "signal", {
+    seat: "white",
+    secret: whiteSecret,
+    enc: "encrypted-signal-one"
+  });
+  assert.equal(first.status, 200);
+  assert.equal((await first.json()).n, 1);
+
+  const sync = await postRoom(room, "sync", {
+    seat: "black",
+    secret: blackSecret,
+    haveRev: 0,
+    signalSince: 0
+  });
+  assert.equal(sync.status, 200);
+  const data = await sync.json();
+  assert.equal(data.signals.length, 1);
+  assert.equal(data.signals[0].enc, "encrypted-signal-one");
+
+  const badSignal = await postRoom(room, "signal", {
+    seat: "white",
+    secret: whiteSecret,
+    enc: ""
+  });
+  assert.equal(badSignal.status, 400);
+});
+
+test("G5 wrong secrets and missing seats return 403; alarm deletes expired rooms", async () => {
+  const { env, gameStates, gameRooms } = await makeEnv();
+  const id = "g5auth00001";
+  const secret = "white-seat-secret-123456";
+  const room = await roomFor(env, id);
+  await postRoom(room, "create", {
+    id,
+    ruleset: "international",
+    mode: "async",
+    seats: {
+      white: { name: "White", secret },
+      black: { name: "Black", secret: "black-seat-secret-123456" }
+    }
+  });
+
+  const wrong = await postRoom(room, "sync", { seat: "white", secret: "wrong-seat-secret", haveRev: 0 });
+  assert.equal(wrong.status, 403);
+  const missing = await postRoom(room, "sync", { seat: "black", haveRev: 0 });
+  assert.equal(missing.status, 403);
+
+  const state = gameStates.get(id);
+  const stored = await state.storage.get("game");
+  stored.updatedAt = 0;
+  await state.storage.put("game", stored);
+  await gameRooms.get(id).alarm();
+  assert.equal(await state.storage.get("game"), undefined);
+});

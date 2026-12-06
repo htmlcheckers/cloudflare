@@ -1,0 +1,67 @@
+const ROOM_ID_RE = /^\/api\/games\/([A-Za-z0-9_-]{8,64})\/(join|push|sync|signal|event)$/;
+
+/**
+ * Worker HTTP router for `/api/games*` routes backed by the `GAMES` Durable Object.
+ */
+export async function handleGamesRoutes(request, env, { path, cors, jsonResponse, limited, readJson, now }) {
+  if (request.method !== "POST") return null;
+
+  if (!env.GAMES) {
+    return jsonResponse(cors, { error: "unavailable" }, 503);
+  }
+
+  const callRoom = async (id, op, payload) => {
+    const stub = env.GAMES.get(env.GAMES.idFromName(id));
+    const res = await stub.fetch(
+      new Request(`https://games/${op}`, {
+        method: "POST",
+        body: JSON.stringify({ ...payload, _now: now })
+      })
+    );
+    return { status: res.status, body: await res.json() };
+  };
+
+  if (path === "/api/games") {
+    if (await limited(request, env, "games", 60, now)) return jsonResponse(cors, { error: "slow-down" }, 429);
+    const body = await readJson(request);
+    const res = await callRoom(body.id || "invalid", "create", body);
+    return jsonResponse(cors, res.body, res.status);
+  }
+
+  if (path === "/api/games/summary") {
+    if (await limited(request, env, "games-summary", 10, now)) return jsonResponse(cors, { error: "slow-down" }, 429);
+    const body = await readJson(request);
+    const list = body && body.games;
+    if (!Array.isArray(list) || list.length > 10) {
+      return jsonResponse(cors, { error: "bad-request" }, 400);
+    }
+    const results = await Promise.all(
+      list.map(async (item) => {
+        if (!item || typeof item.id !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(item.id)) {
+          return { id: item && item.id ? String(item.id) : "", found: false };
+        }
+        try {
+          const res = await callRoom(item.id, "summary", { seat: item.seat, secret: item.secret });
+          if (res.status !== 200) return { id: item.id, found: false };
+          return res.body;
+        } catch {
+          return { id: item.id, found: false };
+        }
+      })
+    );
+    return jsonResponse(cors, results, 200);
+  }
+
+  const match = ROOM_ID_RE.exec(path);
+  if (!match) return null;
+
+  const [, id, op] = match;
+  if (op === "sync") {
+    if (await limited(request, env, "games-sync", 30, now)) return jsonResponse(cors, { error: "slow-down" }, 429);
+  } else {
+    if (await limited(request, env, "games", 60, now)) return jsonResponse(cors, { error: "slow-down" }, 429);
+  }
+  const body = await readJson(request);
+  const res = await callRoom(id, op, body);
+  return jsonResponse(cors, res.body, res.status);
+}

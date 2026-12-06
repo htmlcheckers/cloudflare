@@ -80,3 +80,8 @@ Format: **what changed / how to verify / how to roll back**.
 - Registered `services/game-url.js` in `public/index.html` and `NEW_MODULES` in `scripts/apply-online-patch.mjs`.
 - Verify: `node --test tests/game-url.test.js` and full `node --test tests/*.test.js`. Roll back: revert the G4 commit.
 
+## G5 – GameRoom server
+- Added the `GameRoom` Durable Object and `/api/games` routes with create/join, CAS-style revisions, replay/MAC validation, sync signal mailboxes, terminal events, retention alarms, and seat-secret authentication.
+- Registered the `GAMES` binding and `v2` SQLite migration, plus in-memory Durable Object test support.
+- Verify: `node --test tests/games.test.js` and full `node --test tests/*.test.js`. Roll back: do not call the routes from the client until G6 is applied; remove the binding only through a migration plan.
+
