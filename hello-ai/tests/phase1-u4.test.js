@@ -28,7 +28,7 @@ function make(env, locationRef) {
   });
 }
 
-test("opening the lobby with an invite hash consumes it, shows 'joining', and a failed join stays in the lobby", { timeout: 30000 }, async () => {
+test("opening the lobby with an invite hash consumes only terminal failures", { timeout: 30000 }, async () => {
   const { env } = await makeEnv();
   const locationRef = { origin: "https://game.test", pathname: "/", hash: "#join=not-a-real-invite" };
   const online = make(env, locationRef);
@@ -38,7 +38,7 @@ test("opening the lobby with an invite hash consumes it, shows 'joining', and a 
     assert.equal(doc.querySelector(".lobby-notice").textContent, "onlineJoiningInvite");
     await opened;
     assert.equal(locationRef.hash, "", "the hash is consumed so a reload does not retry");
-    assert.equal(doc.querySelector(".lobby-error").textContent, "onlineGameTaken");
+    assert.equal(doc.querySelector(".lobby-error").textContent, "onlineInviteExpired");
     assert.equal(doc.querySelector(".lobby-notice").textContent, "", "the error replaces the 'joining' notice");
     assert.ok(doc.querySelector("#lobby"), "the lobby stays open");
   } finally {

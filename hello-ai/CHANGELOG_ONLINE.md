@@ -3,6 +3,12 @@
 One entry per change set (see MULTIPLAYER_IMPROVEMENT_PLAN.md, rule 9).
 Format: **what changed / how to verify / how to roll back**.
 
+## G10 – Invite v2 and race fixes
+- Private invites now use a persistent room and `#join=<gameId>.<inviteSecret>` instead of mesh-routed certificates. Node startup is memoised, public joins wait for mesh readiness, pending invite hashes survive transient failures in `sessionStorage`, and terminal failures use distinct invite messages.
+- Files: net/node.js, online.js, services/game-url.js, ui/lobby-view.js, locales, tests.
+- Verify: open an invite with zero links, reload while joining, host while hidden/offline, and test the second guest's `taken` result.
+- Roll back: revert G10; legacy lobby invites remain available.
+
 ## X0 – baseline
 - Added this changelog and `docs/online-manual-test.md`.
 - Verify: both files exist; the checklist has an expected result per line.

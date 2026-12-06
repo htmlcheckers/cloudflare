@@ -61,6 +61,7 @@ export class OnlineNode {
     this.lowSince = null;
     this.lastAnchor = clock.now();
     this.pausedByHidden = false;
+    this.starting = null;
   }
 
   get id() {
@@ -112,6 +113,31 @@ export class OnlineNode {
       this.#setState("failed");
       throw error;
     }
+  }
+
+  async whenReady({ minLinks = 1, timeoutMs = 15000 } = {}) {
+      if (this.state === "stopped" || this.state === "failed") throw new Error("node-not-ready");
+      if (this.mesh && this.mesh.degree >= minLinks) return this;
+      const start = this.clock.now();
+      return new Promise((resolve, reject) => {
+        let cancelled = false;
+        const cancelTimeout = this.clock.after(timeoutMs, () => {
+          cancelled = true;
+          reject(new Error("timeout"));
+        });
+        const poll = () => {
+          if (cancelled) return;
+          if (this.mesh && this.mesh.degree >= minLinks) {
+            cancelled = true;
+            cancelTimeout();
+            resolve(this);
+            return;
+          }
+          if (this.clock.now() - start >= timeoutMs) return;
+          this.clock.after(100, poll);
+        };
+        poll();
+      });
   }
 
   stop() {
@@ -286,8 +312,18 @@ export class OnlineNode {
     return game;
   }
 
-  joinListing({ owner, id }) {
-    return this.#join({ owner, listingId: id });
+  async joinListing({ owner, id }) {
+    await this.whenReady({ minLinks: 1, timeoutMs: 15000 });
+    let lastError = null;
+    for (const delay of [1000, 2000, 4000]) {
+      try {
+        return await this.#join({ owner, listingId: id });
+      } catch (error) {
+        lastError = error;
+        await new Promise((resolve) => this.clock.after(delay, resolve));
+      }
+    }
+    throw lastError || new Error("timeout");
   }
 
   async joinInvite(text) {
