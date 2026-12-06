@@ -1038,7 +1038,7 @@ export function createOnline({
     clearGameHash({ locationRef, historyRef });
   });
 
-  return {
+  const api = {
     open({ onBack = () => {} } = {}) {
       state.onBack = onBack;
       view.show();
@@ -1091,7 +1091,6 @@ export function createOnline({
       }
     },
     async resume(id, { secret = null } = {}) {
-      state.resumeHandler ||= (resumeId, options = {}) => this.resume(resumeId, options);
       if (session.status === "playing") {
         showResumeNotice("onlineGameInProgress");
         return { ok: false, reason: "game-in-progress" };
@@ -1294,4 +1293,7 @@ export function createOnline({
       return session.opponentKind === "remote";
     }
   };
+
+  state.resumeHandler = (resumeId, options = {}) => api.resume(resumeId, options);
+  return api;
 }
