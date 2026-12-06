@@ -1,10 +1,11 @@
 import { RemoteOpponent } from "./app/remote-opponent.js";
 import { PeerChatController } from "./chat/peer-chat-controller.js";
 import { BootstrapClient } from "./net/bootstrap-client.js";
-import { createSuite } from "./net/crypto-suite.js";
+import { createSuite, toB64u } from "./net/crypto-suite.js";
 import { OnlineNode } from "./net/node.js";
 import { createRtcConnectors } from "./net/peer-link.js";
 import { sanitizeName } from "./net/protocol.js";
+import { createGameStore } from "./services/game-store.js";
 import { LobbyView } from "./ui/lobby-view.js";
 import { OpponentBar } from "./ui/opponent-bar.js";
 import { OnlineControls } from "./ui/online-controls.js";
@@ -40,18 +41,29 @@ export function createOnline({
   presenter = null,
   onGameStarted = () => {},
   getTurnstileToken = null,
-  nodeOptions = {}
+  nodeOptions = {},
+  gameStore = null
 }) {
   if (!RTC || !globalThis.crypto || !globalThis.crypto.subtle) return null;
+
+  const store = gameStore || createGameStore({ storage });
+  const randomGameId = () => {
+    const bytes = new Uint8Array(16);
+    globalThis.crypto.getRandomValues(bytes);
+    return toB64u(bytes);
+  };
 
   const state = {
     node: null,
     remote: null,
     controls: null,
     hostId: null,
+    gameId: null,
     onBack: () => {},
     name: sanitizeName(storage ? storage.get("onlineName", "") : "", "Player"),
     visibilityHandler: null,
+    pagehideHandler: null,
+    flushVisibilityHandler: null,
     rematchRequested: false,
     rematchIncoming: false,
     opponentBar: null,
@@ -241,6 +253,49 @@ export function createOnline({
     }
   }
 
+  function checkpointOnlineStep(entry) {
+    if (session.opponentKind !== "remote" || !state.gameId) return;
+    store.checkpointStep(state.gameId, entry);
+  }
+
+  if (!session.checkpoint) {
+    session.checkpoint = checkpointOnlineStep;
+  }
+
+  const flushOnLeave = () => store.flush();
+  const win = doc && doc.defaultView;
+  if (win && typeof win.addEventListener === "function") {
+    state.pagehideHandler = flushOnLeave;
+    win.addEventListener("pagehide", state.pagehideHandler);
+  }
+  if (doc && typeof doc.addEventListener === "function") {
+    state.flushVisibilityHandler = () => {
+      if (doc.visibilityState === "hidden") flushOnLeave();
+    };
+    doc.addEventListener("visibilitychange", state.flushVisibilityHandler);
+  }
+
+  function saveInitialRecord({ id, mode = "live", ruleset, color, peerName, seatSecret = "" }) {
+    state.gameId = id;
+    store.save({
+      id,
+      mode,
+      ruleset,
+      myColor: color,
+      myName: state.name,
+      opponentName: peerName,
+      seatSecret,
+      log: [],
+      macs: [],
+      rev: 0,
+      notation: session.state.toNotation(),
+      outbox: [],
+      serverRev: 0,
+      status: "playing",
+      result: null
+    }, { myTurn: color === "white" });
+  }
+
   function startGame(game) {
     resetRematch();
     view.hide();
@@ -267,6 +322,14 @@ export function createOnline({
     });
     session.configure({ ruleset: game.ruleset, humanColor: game.color, opponent: remote });
     session.start();
+    saveInitialRecord({
+      id: game.id || randomGameId(),
+      mode: game.mode || "live",
+      ruleset: game.ruleset,
+      color: game.color,
+      peerName: game.peerName,
+      seatSecret: game.seatSecret || ""
+    });
     new PeerChatController({ panel, i18n, doc }).start({ channel: game.channels.chat, peerName: game.peerName });
     onGameStarted();
   }
@@ -278,12 +341,22 @@ export function createOnline({
     opponentBar.resetConnection();
     state.controls.setNotice("");
     state.controls.showIdle();
-    session.configure({ humanColor: opposite(session.humanColor) });
+    const nextColor = opposite(session.humanColor);
+    session.configure({ humanColor: nextColor });
     session.start();
+    saveInitialRecord({
+      id: randomGameId(),
+      mode: "live",
+      ruleset: session.ruleset,
+      color: nextColor,
+      peerName: state.remote ? state.remote.peerName : "Opponent"
+    });
   }
 
-  bus.on("game:over", () => {
-    if (state.controls && session.opponentKind === "remote") state.controls.gameOver();
+  bus.on("game:over", ({ winnerColor, reason } = {}) => {
+    if (session.opponentKind !== "remote") return;
+    if (state.controls) state.controls.gameOver();
+    if (state.gameId) store.markOver(state.gameId, { winnerColor, reason });
   });
 
   return {
@@ -321,11 +394,17 @@ export function createOnline({
     /** Leave the lobby and release every timer and connection. */
     stop() {
       if (state.visibilityHandler) doc.removeEventListener("visibilitychange", state.visibilityHandler);
+      if (state.flushVisibilityHandler) doc.removeEventListener("visibilitychange", state.flushVisibilityHandler);
+      if (state.pagehideHandler && win && typeof win.removeEventListener === "function") {
+        win.removeEventListener("pagehide", state.pagehideHandler);
+      }
       if (state.node) state.node.stop();
       if (presenter) presenter.setOpponentBar(null);
       opponentBar.dispose();
       state.node = null;
     },
+    onCheckpoint: checkpointOnlineStep,
+    gameStore: store,
     get active() {
       return session.opponentKind === "remote";
     }

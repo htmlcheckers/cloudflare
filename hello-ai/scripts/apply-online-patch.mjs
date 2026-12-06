@@ -23,6 +23,7 @@ export const NEW_MODULES = [
   "net/peer-link.js",
   "net/protocol.js",
   "net/sdp.js",
+  "services/game-store.js",
   "ui/lobby-view.js",
   "ui/opponent-bar.js",
   "ui/online-controls.js"

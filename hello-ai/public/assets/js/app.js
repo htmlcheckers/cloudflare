@@ -1,4 +1,5 @@
 import { EventBus } from "./services/event-bus.js";
+import { createGameStore } from "./services/game-store.js";
 import { createStorage } from "./services/storage.js";
 import { I18n } from "./services/i18n.js";
 import { SoundService } from "./services/sound.js";
@@ -39,10 +40,17 @@ export function createApp({
 
   const sound = new SoundService({ storage, createAudio });
   const scores = new ScoreBoard(storage);
-  const session = new GameSession({ bus, storage, scheduler, rng });
+  const gameStore = createGameStore({ storage });
+  let online = null;
+  const session = new GameSession({
+    bus,
+    storage,
+    scheduler,
+    rng,
+    checkpoint: (entry) => online && online.onCheckpoint && online.onCheckpoint(entry)
+  });
   let chat = null;
   let menu = null;
-  let online = null;
 
   // --- board ---
   const gameEl = byId("game");
@@ -115,7 +123,7 @@ export function createApp({
   online = config && config.online
     ? createOnline({
         doc, config, session, bus, i18n, panel, gameEl, center: byId("center"), storage, presenter,
-        locationRef,
+        locationRef, gameStore,
         onGameStarted: () => { menu.isOpen = false; menu.hiddenMenu(); }
       })
     : null;

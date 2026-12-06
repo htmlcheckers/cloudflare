@@ -69,3 +69,8 @@ Format: **what changed / how to verify / how to roll back**.
 - Added the synchronous `checkpoint` constructor port invoked inside `#applyMove` after `state.applyMove` and before `opponent.onLocalMove` and `bus.emit`; updated `ChatController` and `GamePresenter` so `resumed: true` does not restart chat or reset new-game presenter state (while rebuilding the grid if ruleset size changed).
 - Verify: `node --test tests/session.test.js` and full `node --test tests/*.test.js`. Roll back: revert the G2 commit.
 
+## G3 – Local game store
+- Added `public/assets/js/services/game-store.js` (`checkers_game_v1_<id>`, `checkers_game_index_v1`, `checkers_last_game_v1`), enforcing 20-entry index cap, 30-day active / 7-day finished pruning, quota-failure fallback without throwing (`storage.set` return check), and `flush()` on `pagehide` / `visibilitychange=hidden`.
+- Wired `GameSession.checkpoint`, initial/rematch/game-over record updates, and leave flushes in `public/assets/js/app.js` and `public/assets/js/online.js`; registered `services/game-store.js` in `public/index.html` and `NEW_MODULES` in `scripts/apply-online-patch.mjs`.
+- Verify: `node --test tests/game-store.test.js` and full `node --test tests/*.test.js`. Roll back: revert the G3 commit.
+
