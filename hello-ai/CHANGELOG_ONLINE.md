@@ -57,5 +57,10 @@ Format: **what changed / how to verify / how to roll back**.
 ## G0 – Resumable games decisions, docs, and test baseline cleanup
 - Applied the pending Phase 0 cleanup (`scripts/apply-phase0.mjs`) and updated the stale French regexes in `tests/worker.test.js` to match the English system prompt in `src/chat/prompt.js`.
 - Recorded confirmed G0 persistence decisions in `docs/persistence-decisions.md` and updated `RESUMABLE_GAMES_PLAN.md`, `README.md`, and `ONLINE_README.md` (flexible `serverSync`/retention and local-storage merge-conflict reconciliation).
-- Verify: `node --test tests/*.test.js` (all 167 tests passing). Roll back: revert the commit.
+- Verify: `node --test tests/*.test.js` (all 166 tests passing). Roll back: revert the commit.
+
+## G1 – Pure replay core
+- Extracted `applyStep`, `evaluateOutcome`, and `replay` into `public/assets/js/core/replay.js` (DOM-free, shared by client and upcoming `GameRoom` DO) and wired `GameSession.#applyMove` and `#checkGameOver` to call them without behavioral change.
+- Registered `core/replay.js` in `public/index.html` and `NEW_MODULES` in `scripts/apply-online-patch.mjs`.
+- Verify: `node --test tests/replay.test.js` (including 500-game random equivalence across British and International rulesets) and full `node --test tests/*.test.js`. Roll back: revert the G1 commit.
 

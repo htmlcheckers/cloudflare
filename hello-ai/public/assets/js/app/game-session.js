@@ -1,8 +1,8 @@
 import { GameState } from "../core/game-state.js";
+import { applyStep, evaluateOutcome as evaluateStateOutcome } from "../core/replay.js";
 import { RulesEngine } from "../core/rules-engine.js";
 import {
   DEFAULT_RULESET,
-  RULESETS,
   isRuleset,
   toSquareNumber
 } from "../core/rulesets.js";
@@ -269,50 +269,14 @@ export class GameSession {
   }
 
   #applyMove(from, to, by) {
-    const state = this.state;
-    const validation = this.engine.validateMove(state, { from, to });
-    if (!validation.valid) return { ...validation, keepTurn: false };
+    const result = applyStep(this.engine, this.state, { from, to });
+    if (!result.valid) return result;
 
-    const piece = state.squares[from];
-    const color = piece.color;
-    const wasKing = Boolean(piece.king);
-
-    let keepTurn = false;
-    if (validation.capture) {
-      const provisional = state.clone();
-      provisional.applyMove({
-        from,
-        to,
-        captures: validation.captures,
-        keepTurn: true,
-        revision: state.revision
-      });
-      keepTurn = this.engine.getCaptureOptions(provisional, to).length > 0;
-    }
-
-    const capturedPieces = validation.captures.map((square) => ({
-      square,
-      color: state.squares[square].color,
-      king: Boolean(state.squares[square].king)
-    }));
-    const removed =
-      RULESETS[this.ruleset].deferCapturedPieces && keepTurn
-        ? []
-        : [...new Set([...state.pendingCaptures, ...validation.captures])];
-
-    state.applyMove({
-      from,
-      to,
-      captures: validation.captures,
-      keepTurn,
-      revision: state.revision
-    });
-    this.#legalCache = null;
-
-    const promoted = !wasKing && Boolean(state.squares[to].king);
-    this.captured[color] += validation.captures.length;
+    const { color, captures, capture, keepTurn, promoted, capturedPieces, removed } = result;
+    this.captured[color] += captures.length;
     if (!keepTurn) this.turnsPlayed += 1;
-    this.history.push({ by, from, to, captures: validation.captures.length, promoted });
+    this.history.push({ by, from, to, captures: captures.length, promoted });
+    this.#legalCache = null;
     if (by === "player") this.opponent.onLocalMove({ from, to });
     if (this.history.length > this.historyLimit * 2) {
       this.history.splice(0, this.history.length - this.historyLimit);
@@ -323,10 +287,10 @@ export class GameSession {
       color,
       from,
       to,
-      captures: validation.captures.slice(),
+      captures: captures.slice(),
       capturedPieces,
       removed,
-      pendingCaptures: state.pendingCaptures.slice(),
+      pendingCaptures: this.state.pendingCaptures.slice(),
       promoted,
       turnCompleted: !keepTurn,
       totals: {
@@ -334,40 +298,27 @@ export class GameSession {
         computer: this.captured[this.computerColor]
       },
       capturedByColor: { ...this.captured },
-      revision: state.revision
+      revision: this.state.revision
     });
 
     if (!keepTurn && this.#checkGameOver()) {
-      return { ...validation, keepTurn };
+      return { valid: true, captures, capture, keepTurn };
     }
     this.bus.emit("game:turn", this.#turnPayload(keepTurn));
     this.#scheduleOpponent(keepTurn);
-    return { ...validation, keepTurn };
+    return { valid: true, captures, capture, keepTurn };
   }
 
   #checkGameOver() {
-    const material = this.state.getMaterial();
-    const count = (color) => material[color].men + material[color].kings;
-    let winnerColor = null;
-    let reason = null;
-    if (count("white") === 0) {
-      winnerColor = "black";
-      reason = "pieces";
-    } else if (count("black") === 0) {
-      winnerColor = "white";
-      reason = "pieces";
-    } else if (!this.engine.hasLegalMoves(this.state, this.state.turn)) {
-      winnerColor = opposite(this.state.turn);
-      reason = "no-moves";
-    }
-    if (!winnerColor) return false;
+    const outcome = evaluateStateOutcome(this.engine, this.state);
+    if (!outcome) return false;
 
     this.status = "over";
     this.#cancelTimers();
     this.bus.emit("game:over", {
-      winner: this.roleOf(winnerColor),
-      winnerColor,
-      reason
+      winner: this.roleOf(outcome.winnerColor),
+      winnerColor: outcome.winnerColor,
+      reason: outcome.reason
     });
     return true;
   }
