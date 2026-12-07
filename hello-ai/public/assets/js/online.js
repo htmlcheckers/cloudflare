@@ -25,6 +25,8 @@ const clock = {
 };
 const opposite = (color) => (color === "white" ? "black" : "white");
 const PENDING_INVITE_KEY = "pendingInvite";
+// How long a finished game stays in local storage after this seat confirmed, if the peer never confirms.
+const FINISHED_CONFIRM_GRACE_MS = 60 * 1000;
 
 /**
  * Online play wiring (composition of the lobby, the mesh node and the game).
@@ -50,6 +52,7 @@ export function createOnline({
   onGameStarted = () => {},
   getTurnstileToken = null,
   nodeOptions = {},
+  rendezvousOptions = {},
   gameStore = null
 }) {
   if (!RTC || !globalThis.crypto || !globalThis.crypto.subtle) return null;
@@ -85,13 +88,12 @@ export function createOnline({
     rendezvous: null,
     chat: null,
     hideIp: false,
-    turnAvailable: false,
-    roomCreations: new Map()
+    turnAvailable: false
   };
   const opponentBar = new OpponentBar({
     container: center,
     i18n,
-    onClaimWin: () => state.remote && state.remote.claimAbandon()
+    onPresence: (presence) => state.chat && state.chat.setPresence(presence)
   });
   state.opponentBar = opponentBar;
   if (presenter) presenter.setOpponentBar(opponentBar);
@@ -189,9 +191,8 @@ export function createOnline({
       clock,
       name: state.name,
       visible: () => doc.visibilityState !== "hidden",
-      onListings: (listings) => view.setListings(listings, node.id),
+      onListings: (listings) => view.setListings(listings.filter((l) => l.room !== undefined), node.id),
       onStatus: (status) => view.setStatus(status),
-      onGame: (game) => startGame(game),
       ...nodeOptions
     });
     if (state.visibilityHandler) doc.removeEventListener("visibilitychange", state.visibilityHandler);
@@ -378,8 +379,7 @@ export function createOnline({
       i18n,
       remote,
       onCopyResume: copyResumeLink,
-      onLeaveLater: () => leaveAndContinueLater(remote),
-      isSelfOffline: () => state.connectivity?.isOffline === true
+      onLeaveLater: () => leaveAndContinueLater(remote)
     });
     opponentBar.show({
       name: record.opponentName,
@@ -417,96 +417,34 @@ export function createOnline({
     onHost: ({ ruleset, color, visibility }) =>
       run(async () => {
         if (visibility === "private") {
-          const context = await ensureGameContext();
-          state.games = createGamesClient(context);
-          const id = randomGameId();
-          const inviteSecret = randomSecret();
-          const seatSecret = randomSecret();
-          const inviteHash = await inviteSecretHash(inviteSecret);
-          await state.games.create({
-            id,
-            ruleset,
-            mode: "live",
-            inviteSecretHash: inviteHash,
-            seats: {
-              [color]: { name: state.name, secret: seatSecret, cert: context.identity.cert }
-            }
-          });
-          const saved = store.save({
-            id,
-            mode: "live",
-            ruleset,
-            myColor: color,
-            myName: state.name,
-            opponentName: "Opponent",
-            seatSecret,
-            log: [],
-            macs: [],
-            rev: 0,
-            notation: "",
-            outbox: [],
-            serverRev: 0,
-            status: "playing"
-          }, { myTurn: color === "white" }).record;
-          const remote = createOfflineRemote(saved);
-          state.remote = remote;
-          state.gameId = id;
-          if (state.controls) state.controls.dispose();
-          state.controls = new OnlineControls({
-            container: center,
-            i18n,
-            remote,
-            onCopyResume: copyResumeLink,
-            onLeaveLater: () => leaveAndContinueLater(remote),
-            isSelfOffline: () => state.connectivity?.isOffline === true
-          });
-          opponentBar.show({
-            name: "Opponent",
-            color: opposite(color),
-            playerName: state.name,
-            playerColor: color,
-            actions: state.controls.root
-          });
-          setGameHash(id, { locationRef, historyRef });
-          session.restore({ ruleset, humanColor: color, log: [], macs: [], opponent: remote });
-          onGameStarted();
-          startRendezvous(saved, color, context);
-          state.hostId = id;
+          const { id, inviteSecret } = await createHostedRoom({ ruleset, color });
           state.hostRoom = true;
           const link = `${locationRef.origin}${locationRef.pathname}#join=${encodeURIComponent(`${id}.${inviteSecret}`)}`;
           view.setWaiting(true, link);
           return;
         }
+        // Public: the seat is claimed through the server room; the mesh listing only names the room.
         const node = await ensureNode();
-        const { id, invite } = await node.hostGame({ ruleset, color, visibility });
-        state.hostId = id;
-        const link = invite ? `${locationRef.origin}${locationRef.pathname}#join=${encodeURIComponent(invite)}` : null;
-        view.setWaiting(true, link);
+        const { id, inviteSecret } = await createHostedRoom({ ruleset, color });
+        state.hostRoom = true;
+        const listing = await node.hostGame({ ruleset, color, room: { id, claim: inviteSecret } });
+        state.hostId = listing.id;
+        view.setWaiting(true, null);
       }, "onlineFailed"),
     async onCancelHost() {
-      if (state.hostRoom) {
-        state.hostRoom = false;
-        state.hostId = null;
-        view.setWaiting(false);
-        return;
-      }
-      if (state.node && state.hostId) await state.node.withdraw(state.hostId);
-      state.hostId = null;
-      view.setWaiting(false);
+      await withdrawHosted();
     },
     onWaitingTimeout: () =>
       run(async () => {
-        if (state.node && state.hostId) await state.node.withdraw(state.hostId);
-        state.hostId = null;
-        view.setWaiting(false);
+        await withdrawHosted();
         view.setNotice("onlineHostingTimedOut");
       }, "onlineFailed"),
     onQuickMatch: (ruleset) =>
-      run(async () => (await ensureNode()).quickMatch({ ruleset }), (error) => (error.message === "none-available" ? "onlineNoMatch" : "onlineFailed")),
+      run(async () => (await ensureNode()).quickMatch({ ruleset, joinRoom: claimRoomListing }), (error) => (error.message === "none-available" ? "onlineNoMatch" : "onlineFailed")),
     async onJoin(listing) {
       view.setJoining(listing.key);
       try {
-        await run(async () => (await ensureNode()).joinListing({ owner: listing.owner, id: listing.id }), "onlineGameTaken");
+        await run(() => claimRoomListing(listing), inviteErrorKey);
       } finally {
         view.setJoining(null);
       }
@@ -514,8 +452,8 @@ export function createOnline({
     onJoinInvite: (text) =>
       run(async () => {
         const route = parseJoinRoute(text);
-        if (route.version === 2) return joinRoomInvite(route);
-        return (await ensureNode()).joinInvite(route.raw);
+        if (route.version !== 2) throw new Error("bad-invite");
+        return joinRoomInvite(route);
       }, (error) => inviteErrorKey(error)),
     onRetry: () =>
       run(async () => {
@@ -704,40 +642,6 @@ export function createOnline({
     }
   }
 
-  async function ensureLegacyGameRoom(gameId, myColor, seatSecret, peerSeatHash) {
-    if (!gameId || !seatSecret || !peerSeatHash) return false;
-    if (typeof peerSeatHash !== "string" || peerSeatHash.length < 16) return false;
-    if (state.roomCreations.has(gameId)) return state.roomCreations.get(gameId);
-    const promise = (async () => {
-      const context = state.gameContext || await ensureGameContext();
-      state.games = createGamesClient(context);
-      const peerColor = opposite(myColor);
-      await state.games.create({
-        id: gameId,
-        ruleset: session.ruleset,
-        mode: "live",
-        seats: {
-          [myColor]: { name: state.name, secret: seatSecret, cert: context.identity.cert },
-          [peerColor]: { name: "Opponent", secretHash: peerSeatHash }
-        }
-      });
-      await state.games.sync(gameId, {
-        seat: myColor,
-        secret: seatSecret,
-        haveRev: 0,
-        presence: { cert: context.identity.cert }
-      });
-      if (state.remote && typeof state.remote.flushOutbox === "function") state.remote.flushOutbox();
-      return true;
-    })().catch((error) => {
-      if (error && (error.code === "exists" || error.status === 409)) return true;
-      console.warn("Legacy game room creation failed:", error);
-      return false;
-    }).finally(() => {});
-    state.roomCreations.set(gameId, promise);
-    return promise;
-  }
-
   function createRemoteOpponent({ channel, gameId, peerGameId, seatSecret, myColor, peerName }) {
     const remote = new RemoteOpponent({
       channel,
@@ -769,9 +673,6 @@ export function createOnline({
           ? "onlineYouAreOffline"
           : "onlineMovePending");
       },
-      onSeatHash: (peerSeatHash) => {
-        ensureLegacyGameRoom(gameId, myColor, seatSecret, peerSeatHash).catch(() => {});
-      },
       scheduler: (ms, fn) => session.schedule(ms, fn),
       onEvent: (event) => {
         if (event.type === "disconnected" && state.rendezvous) state.rendezvous.connectionLost();
@@ -799,8 +700,7 @@ export function createOnline({
       i18n,
       remote,
       onCopyResume: copyResumeLink,
-      onLeaveLater: () => leaveAndContinueLater(remote),
-      isSelfOffline: () => state.connectivity?.isOffline === true
+      onLeaveLater: () => leaveAndContinueLater(remote)
     });
     opponentBar.show({
       name: peerName,
@@ -815,6 +715,7 @@ export function createOnline({
     if (state.chat) state.chat.dispose();
     state.chat = new PeerChatController({ panel, i18n, doc });
     state.chat.start({ channel: channels.chat, peerName });
+    state.chat.setPresence(opponentBar.connectionState);
   }
 
   function createOfflineRemote(record) {
@@ -861,8 +762,7 @@ export function createOnline({
       offerDraw() {},
       answerDraw() {},
       offerRematch() {},
-      answerRematch() {},
-      claimAbandon() {}
+      answerRematch() {}
     };
   }
 
@@ -883,44 +783,6 @@ export function createOnline({
     } catch {
       return { copied: false, url };
     }
-  }
-
-  function startGame(game) {
-    resetRematch();
-    view.hide();
-    if (state.rendezvous) {
-      state.rendezvous.stop();
-      state.rendezvous = null;
-    }
-    const gameId = game.gameId || game.id || randomGameId();
-    const seatSecret = game.seatSecret || randomSecret();
-    const myColor = game.color;
-    saveInitialRecord({
-      id: gameId,
-      mode: game.mode || "live",
-      ruleset: game.ruleset,
-      color: myColor,
-      peerName: game.peerName,
-      seatSecret
-    });
-    state.games = state.gameContext
-      ? createGamesClient(state.gameContext)
-      : null;
-    if (!state.games && state.client) state.games = new GamesClient({ client: state.client });
-    const remote = createRemoteOpponent({
-      channel: game.channels.game,
-      gameId,
-      peerGameId: game.gameId || game.id,
-      seatSecret,
-      myColor,
-      peerName: game.peerName
-    });
-    installRemoteControls(remote, { peerName: game.peerName, myColor });
-    session.configure({ ruleset: game.ruleset, humanColor: game.color, opponent: remote });
-    session.start();
-    setGameHash(gameId, { locationRef, historyRef });
-    startPeerChat(game.channels, game.peerName);
-    onGameStarted();
   }
 
   function startRematch() {
@@ -944,7 +806,97 @@ export function createOnline({
     setGameHash(gameId, { locationRef, historyRef });
   }
 
+  /** Create the server room this browser waits in: seat, invite secret hash, and log all live on the room. */
+  async function createHostedRoom({ ruleset, color }) {
+    const context = await ensureGameContext();
+    state.games = createGamesClient(context);
+    const id = randomGameId();
+    const inviteSecret = randomSecret();
+    const seatSecret = randomSecret();
+    const inviteHash = await inviteSecretHash(inviteSecret);
+    await state.games.create({
+      id,
+      ruleset,
+      mode: "live",
+      inviteSecretHash: inviteHash,
+      seats: {
+        [color]: { name: state.name, secret: seatSecret, cert: context.identity.cert }
+      }
+    });
+    const saved = store.save({
+      id,
+      mode: "live",
+      ruleset,
+      myColor: color,
+      myName: state.name,
+      opponentName: "Opponent",
+      seatSecret,
+      log: [],
+      macs: [],
+      rev: 0,
+      notation: "",
+      outbox: [],
+      serverRev: 0,
+      status: "playing"
+    }, { myTurn: color === "white" }).record;
+    const remote = createOfflineRemote(saved);
+    state.remote = remote;
+    state.gameId = id;
+    if (state.controls) state.controls.dispose();
+    state.controls = new OnlineControls({
+      container: center,
+      i18n,
+      remote,
+      onCopyResume: copyResumeLink,
+      onLeaveLater: () => leaveAndContinueLater(remote)
+    });
+    opponentBar.show({
+      name: "Opponent",
+      color: opposite(color),
+      playerName: state.name,
+      playerColor: color,
+      actions: state.controls.root
+    });
+    setGameHash(id, { locationRef, historyRef });
+    session.restore({ ruleset, humanColor: color, log: [], macs: [], opponent: remote });
+    onGameStarted();
+    startRendezvous(saved, color, context);
+    return { id, inviteSecret };
+  }
+
+  /** Take the hosted game off the lobby and clear its waiting view (cancel, timeout, or start). */
+  async function withdrawHosted() {
+    const listingId = state.hostId;
+    state.hostId = null;
+    state.hostRoom = false;
+    try {
+      if (listingId && state.node) await state.node.withdraw(listingId);
+    } finally {
+      view.setWaiting(false);
+    }
+  }
+
+  /** A public listing names its room and claim secret; claiming it takes the seat on the server. */
+  function claimRoomListing(listing) {
+    return joinRoomInvite({ id: listing.room, secret: listing.claim });
+  }
+
+  /**
+   * RESUMABLE_GAMES_PLAN §7 Conflict: stop the live link and move intake, overwrite nothing,
+   * push nothing. The player sees the notice; the game stays on screen.
+   */
+  function freezeOnConflict() {
+    if (state.rendezvous) state.rendezvous.stop();
+    session.freeze("conflict");
+    if (state.controls) state.controls.setNotice("onlineResumeConflict");
+  }
+
   function applyRendezvousSnapshot(snapshot) {
+    if (snapshot.status === "playing" && state.hostRoom) {
+      // The opponent has taken the seat: close the lobby, as a mesh game start does.
+      withdrawHosted().catch(() => {});
+      view.hide();
+    }
     if (snapshot.status === "over") {
       if (session.status === "playing") {
         const result = snapshot.result || {};
@@ -955,20 +907,23 @@ export function createOnline({
 
     for (const step of snapshot.tail || []) {
       const currentRev = session.snapshot().rev;
-      if (step.rev <= currentRev) continue;
-      if (step.rev !== currentRev + 1) {
-        if (state.controls) state.controls.setNotice("onlineResumeDiverged");
-        return;
+      if (step.rev <= currentRev) {
+        // A step already held must be the same move; a different one is a conflict (§7).
+        const held = session.log[step.rev - 1];
+        if (!held || held[0] !== step.from || held[1] !== step.to) return freezeOnConflict();
+        continue;
       }
+      // A gap of more than one turn is not composable (§7 "more than one turn missing").
+      if (step.rev !== currentRev + 1) return freezeOnConflict();
       const applied = session.applyOpponentMove(step.from, step.to, step.mac || "");
-      if (!applied.valid) {
-        if (state.controls) state.controls.setNotice("onlineResumeDiverged");
-        return;
-      }
+      if (!applied.valid) return freezeOnConflict();
     }
 
     const currentRev = session.snapshot().rev;
     if (snapshot.rev > currentRev) return;
+    if (snapshot.rev === currentRev && snapshot.notation && snapshot.notation !== session.state.toNotation()) {
+      return freezeOnConflict();
+    }
     const record = state.gameId && store.get(state.gameId);
     if (record && snapshot.rev > record.serverRev) {
       store.save({ ...record, serverRev: snapshot.rev });
@@ -978,6 +933,7 @@ export function createOnline({
   function startRendezvous(record, seat, context, snapshot = null, initialNotice = "") {
     if (state.rendezvous) state.rendezvous.stop();
     const rendezvous = new GameRendezvous({
+      ...rendezvousOptions,
       games: state.games,
       suite: context.suite,
       identity: context.identity,
@@ -989,13 +945,23 @@ export function createOnline({
       getHaveRev: () => session.snapshot().rev,
       onSnapshot: applyRendezvousSnapshot,
       onStatus: (status) => {
+        // The room is gone: take a still-listed public invite off the lobby so nobody claims it.
+        if (status === "expired" && state.hostId) withdrawHosted().catch((error) => console.warn("Withdraw failed:", error));
+        const presence = {
+          "waiting-opponent": "disconnected",
+          "connecting-peer": "reconnecting",
+          connected: "connected",
+          expired: "disconnected"
+        }[status];
+        if (presence) opponentBar.setPresence(presence);
         if (!state.controls) return;
         if (status === "waiting-opponent" && initialNotice) return;
         const notice = {
           "waiting-opponent": "onlineResumeWaiting",
           "connecting-peer": "onlineResumeConnecting",
           connected: "",
-          offline: "onlineResumeOffline"
+          offline: "onlineResumeOffline",
+          expired: "onlineInviteExpired"
         }[status];
         if (notice !== undefined) state.controls.setNotice(notice);
       },
@@ -1032,9 +998,43 @@ export function createOnline({
     if (session.opponentKind !== "remote") return;
     if (state.rendezvous) state.rendezvous.stop();
     if (state.controls) state.controls.gameOver();
-    if (state.gameId) store.markOver(state.gameId, { winnerColor, reason });
+    const saved = state.gameId ? store.markOver(state.gameId, { winnerColor, reason }) : null;
+    // markOver returns the save result ({ ok, record }); confirm needs the record itself.
+    const record = saved && saved.record;
+    if (record) {
+      // Only my own resignation needs reporting: the winner is then the other colour.
+      // The peer's resignation is reported by the peer's browser.
+      const iResigned = reason === "resign" && winnerColor !== record.myColor;
+      const reported = iResigned ? reportResign(record) : Promise.resolve();
+      reported.then(() => confirmFinishedGame(record));
+    }
     clearGameHash({ locationRef, historyRef });
   });
+
+  // The server does not see a local resignation until it is posted, so the room would stay "playing".
+  function reportResign(record) {
+    if (!state.games || !record.seatSecret || !record.myColor) return Promise.resolve();
+    return Promise.resolve()
+      .then(() => state.games.event(record.id, { seat: record.myColor, secret: record.seatSecret, type: "resign" }))
+      .catch((error) => console.warn("Resignation was not reported to the game server:", error));
+  }
+
+  // The result is on screen. Confirm so the server can delete the room once both seats confirm.
+  // The local record goes when the peer confirmed, or after a grace period.
+  function confirmFinishedGame(record) {
+    if (!state.games || !record.seatSecret || !record.myColor) return;
+    const forget = () => store.remove(record.id);
+    const timer = setTimeout(forget, FINISHED_CONFIRM_GRACE_MS);
+    state.games.confirm(record.id, { seat: record.myColor, secret: record.seatSecret }).then(
+      (result) => {
+        if (result && result.peerConfirmed) {
+          clearTimeout(timer);
+          forget();
+        }
+      },
+      () => {}
+    );
+  }
 
   const api = {
     open({ onBack = () => {} } = {}) {
@@ -1055,8 +1055,8 @@ export function createOnline({
           joining = true;
           try {
             const route = parseJoinRoute(pending);
-            if (route.version === 2) await joinRoomInvite(route);
-            else await (await ensureNode()).joinInvite(route.raw);
+            if (route.version !== 2) throw new Error("bad-invite");
+            await joinRoomInvite(route);
             clearPendingInvite();
           } catch (error) {
             const terminal = ["taken", "closed", "forbidden", "expired", "bad-invite", "not-found"].includes(error.code)
@@ -1124,8 +1124,7 @@ export function createOnline({
           i18n,
           remote,
           onCopyResume: copyResumeLink,
-          onLeaveLater: () => leaveAndContinueLater(remote),
-          isSelfOffline: () => state.connectivity?.isOffline === true
+          onLeaveLater: () => leaveAndContinueLater(remote)
         });
         opponentBar.show({
           name: saved.opponentName,
@@ -1216,13 +1215,22 @@ export function createOnline({
           ...local, serverRev: server.rev,
           outbox: local.outbox.filter((step) => step.rev > server.rev)
         }).record;
-      } else if (action.type === "fast-forward" || action.type === "use-server") {
+      } else if (action.type === "fast-forward") {
         nextRecord = store.save({
           ...local, log: action.log, macs: action.macs, rev: action.log.length,
-          notation: server.notation, outbox: action.dropOutbox ? [] : local.outbox.filter((step) => step.rev > server.rev),
+          notation: server.notation, outbox: local.outbox.filter((step) => step.rev > server.rev),
           serverRev: server.rev, status: server.status === "over" ? "over" : "playing", result: server.result
         }).record;
-        notice = action.type === "fast-forward" ? "onlineResumeFastForward" : "onlineResumeDiverged";
+        notice = "onlineResumeFastForward";
+      } else if (action.type === "conflict") {
+        // §7 Conflict: keep both copies. Nothing is overwritten or pushed; freeze below.
+        nextRecord = local;
+        notice = "onlineResumeConflict";
+      } else if (action.type === "push-local-tail" && context && server.status !== "over") {
+        // Reconnect order (RESUMABLE_GAMES_PLAN §6.3): the tail stays in the outbox.
+        // The rendezvous starts below, and the peer's hello re-sends it over P2P.
+        // The server is written only if that delivery fails (MoveOutbox).
+        nextRecord = local;
       } else if (action.type === "push-local-tail") {
         try {
           let baseRev = action.baseRev;
@@ -1253,7 +1261,7 @@ export function createOnline({
       if (nextRecord !== local || !session.status || session.snapshot().rev !== nextRecord.rev) {
         // Existing local games were already painted above; restore only when the
         // authoritative log changed, or when creating a portable-link record.
-        if (!record || nextRecord.rev !== (record && record.rev) || action.type === "server-over" || action.type === "use-server") {
+        if (!record || nextRecord.rev !== (record && record.rev) || action.type === "server-over") {
           renderRecord(nextRecord);
         }
       }
@@ -1261,8 +1269,9 @@ export function createOnline({
         const result = action.result || {};
         session.finish(result.winnerColor == null ? null : result.winnerColor === nextRecord.myColor ? "player" : "computer", result.reason || "over");
       }
+      if (action.type === "conflict") freezeOnConflict();
       if (state.controls) state.controls.setNotice(notice);
-      if (context && server.status !== "over" && nextRecord.status !== "over") {
+      if (context && server.status !== "over" && nextRecord.status !== "over" && action.type !== "conflict") {
         startRendezvous(nextRecord, serverSeat, context, server, notice);
       }
       return { ok: true, id };

@@ -35,7 +35,7 @@ export const GREETER_DEFAULTS = Object.freeze({
  * a greeter slot, and turns the answers of new joiners into mesh links.
  */
 export class Greeter {
-  constructor({ api, connector, mesh, clock, peerId, shard, eligible = () => true, config = {}, randomId }) {
+  constructor({ api, connector, mesh, clock, peerId, shard, eligible = () => true, config = {}, randomId, rng = Math.random }) {
     this.api = api;
     this.connector = connector;
     this.mesh = mesh;
@@ -45,6 +45,7 @@ export class Greeter {
     this.eligible = eligible;
     this.cfg = { ...GREETER_DEFAULTS, ...config };
     this.randomId = randomId;
+    this.rng = rng;
     this.offers = new Map(); // id -> { finish, cancel }
     this.forced = false;
     this.active = false;
@@ -57,7 +58,7 @@ export class Greeter {
 
   start() {
     this.stopped = false;
-    this.#schedule(this.cfg.tickMs * (0.3 + Math.random() * 0.7));
+    this.#schedule(this.cfg.tickMs * (0.3 + this.rng() * 0.7));
   }
 
   stop() {

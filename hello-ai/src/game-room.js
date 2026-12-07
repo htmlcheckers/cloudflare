@@ -13,8 +13,10 @@ export const MAX_MAILBOX = 20;
 export const MAILBOX_TTL_MS = 2 * 60 * 1000;
 export const ACTIVE_RETENTION_MS = 14 * 24 * 3600 * 1000;
 export const OVER_RETENTION_MS = 7 * 24 * 3600 * 1000;
+export const CONFIRMED_RETENTION_MS = 24 * 3600 * 1000;
 export const DEFAULT_ASYNC_MOVE_TIMEOUT_MS = 3 * 24 * 3600 * 1000;
 export const DEFAULT_LIVE_ABANDON_MS = 24 * 3600 * 1000;
+export const WAITING_IDLE_MS = 60 * 60 * 1000;
 
 const opposite = (color) => (color === "white" ? "black" : "white");
 const isSafeId = (v) => typeof v === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(v);
@@ -104,6 +106,26 @@ export class GameRoom {
     return (await this.storage.get("game")) || null;
   }
 
+  /** When the room expires. Once a seat confirmed a finished game, the 24 h fallback applies. */
+  #expiresAt(room) {
+    if (room.status === "over" && room.confirmedAt) return room.confirmedAt + CONFIRMED_RETENTION_MS;
+    if (room.status === "waiting" && room.log.length === 0) {
+      // Q4 (S7): an invite with no joiner and no move expires 1 h after the creator was last seen.
+      const creator = room.seats.white || room.seats.black;
+      return (creator?.lastSeenAt || room.createdAt) + WAITING_IDLE_MS;
+    }
+    const ttl = room.status === "over" ? this.overRetentionMs : this.activeRetentionMs;
+    return room.updatedAt + ttl;
+  }
+
+  async #destroy() {
+    await this.storage.deleteAll();
+    // deleteAll() keeps the alarm unless the compat flag delete_all_deletes_alarm is set.
+    if (typeof this.storage.deleteAlarm === "function") {
+      await this.storage.deleteAlarm();
+    }
+  }
+
   async #save(room, now) {
     room.updatedAt = now;
     const raw = JSON.stringify(room);
@@ -111,9 +133,8 @@ export class GameRoom {
       return { ok: false, status: 413, error: "record-too-large" };
     }
     await this.storage.put("game", room);
-    const ttl = room.status === "over" ? this.overRetentionMs : this.activeRetentionMs;
     if (typeof this.storage.setAlarm === "function") {
-      await this.storage.setAlarm(now + ttl);
+      await this.storage.setAlarm(this.#expiresAt(room));
     }
     return { ok: true };
   }
@@ -146,11 +167,11 @@ export class GameRoom {
     const room = await this.#load();
     if (!room) return;
     const now = Date.now();
-    const ttl = room.status === "over" ? this.overRetentionMs : this.activeRetentionMs;
-    if (now - room.updatedAt >= ttl) {
-      await this.storage.deleteAll();
+    const expiresAt = this.#expiresAt(room);
+    if (now >= expiresAt) {
+      await this.#destroy();
     } else if (typeof this.storage.setAlarm === "function") {
-      await this.storage.setAlarm(room.updatedAt + ttl);
+      await this.storage.setAlarm(expiresAt);
     }
   }
 
@@ -174,6 +195,7 @@ export class GameRoom {
     if (op === "sync") return this.#sync(room, body, now);
     if (op === "signal") return this.#signal(room, body, now);
     if (op === "event") return this.#event(room, body, now);
+    if (op === "confirm") return this.#confirm(room, body, now);
     if (op === "summary") return this.#summary(room, body);
     return Response.json({ error: "not-found" }, { status: 404 });
   }
@@ -296,9 +318,6 @@ export class GameRoom {
   }
 
   async #push(room, body, now) {
-    if (room.status === "waiting") {
-      return Response.json({ error: "waiting" }, { status: 409 });
-    }
     if (!Number.isInteger(body.baseRev) || body.baseRev < 0 || !Array.isArray(body.steps) || body.steps.length > 200) {
       return Response.json({ error: "bad-request" }, { status: 400 });
     }
@@ -452,6 +471,7 @@ export class GameRoom {
       drawOffer: room.drawOffer || null,
       tail,
       lastMoveAt: room.lastMoveAt,
+      createdAt: room.createdAt,
       moveTimeoutMs: room.moveTimeoutMs,
       abandonAfterMs: room.abandonAfterMs,
       peer: publicSeat(room.seats[peerColor]),
@@ -534,6 +554,23 @@ export class GameRoom {
     const saved = await this.#save(room, now);
     if (!saved.ok) return Response.json({ error: saved.error }, { status: saved.status });
     return Response.json({ status: room.status, result: room.result, drawOffer: room.drawOffer });
+  }
+
+  /**
+   * The seat has seen the final result. When both seats confirm, the room is deleted now;
+   * otherwise the room expires CONFIRMED_RETENTION_MS after the first confirm (if the game is over).
+   */
+  async #confirm(room, body, now) {
+    if (room.status === "waiting") return Response.json({ error: "waiting" }, { status: 409 });
+    room.confirmed = { ...(room.confirmed || {}), [body.seat]: now };
+    if (room.confirmed[opposite(body.seat)]) {
+      await this.#destroy();
+      return Response.json({ deleted: true, peerConfirmed: true });
+    }
+    if (room.status === "over" && !room.confirmedAt) room.confirmedAt = now;
+    const saved = await this.#save(room, now);
+    if (!saved.ok) return Response.json({ error: saved.error }, { status: saved.status });
+    return Response.json({ deleted: false, peerConfirmed: false });
   }
 
   async #summary(room, body) {

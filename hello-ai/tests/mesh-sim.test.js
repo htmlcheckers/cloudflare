@@ -4,9 +4,24 @@ import { OnlineNode } from "../public/assets/js/net/node.js";
 import { BootstrapStore } from "../src/bootstrap-store.js";
 import { SimNet, VirtualClock, bfsComponents, fakeSuite, seededRng, simApi } from "./helpers/sim.js";
 
+// Every listing names a room; the seat itself is claimed through the server, never over the mesh.
+const ROOM = { id: "room1234", claim: "c".repeat(16) };
+
+// Virtual time until the picked peers form one component (null if that does not happen within maxMs).
+// Anchoring heals a split island in tens of seconds to a few minutes, so tests wait for convergence
+// instead of checking at one fixed moment.
+async function settle(w, pick, maxMs = 600000) {
+  const t0 = w.clock.now();
+  while (w.clock.now() - t0 < maxMs) {
+    if (bfsComponents(pick()) === 1) return w.clock.now() - t0;
+    await w.clock.runFor(5000);
+  }
+  return null;
+}
+
 function world({ seed = 3, greeterEpochMs = 20000 } = {}) {
   const clock = new VirtualClock();
-  const suite = fakeSuite({ now: () => clock.now() });
+  const suite = fakeSuite({ now: () => clock.now(), rng: seededRng(seed + 2) });
   const rng = seededRng(seed);
   const store = new BootstrapStore({ now: () => clock.now(), rng, randomToken: () => `t${Math.floor(rng() * 1e9)}` });
   const net = new SimNet({ clock, rng: seededRng(seed + 1) });
@@ -21,8 +36,7 @@ function world({ seed = 3, greeterEpochMs = 20000 } = {}) {
       connectors: net.connectors(label),
       greeter: { epochMs: greeterEpochMs, minUptimeMs: 30000 },
       config: { anchorMs: 90000 },
-      onListings: (l) => listingLog.push({ node: label, at: clock.now(), n: l.length }),
-      onGame: (g) => { node.lastGame = g; }
+      onListings: (l) => listingLog.push({ node: label, at: clock.now(), n: l.length })
     });
     node.label = label;
     nodes.push(node);
@@ -52,14 +66,21 @@ test("80 peers form a connected, bounded-degree mesh and the server load stays f
     await w.addNode();
     await w.clock.runFor(1500); // players arrive one by one
   }
+  const healedMs = await settle(w, () => w.nodes);
+  console.log(`      mesh connected ${healedMs === null ? "not within 10 min" : `after ${Math.round(healedMs / 1000)} s`} past the last join`);
+  // steady-state greeting load over the next 4 minutes; the join phase is busier while peers arrive
+  const greet0 = w.stats.greet;
+  const steady0 = w.clock.now();
   await w.clock.runFor(240000);
+  const steadyGreetPerS = (w.stats.greet - greet0) / ((w.clock.now() - steady0) / 1000);
+  console.log(`      steady greet rate: ${steadyGreetPerS.toFixed(2)} req/s`);
   const degrees = w.nodes.map((n) => n.mesh.degree);
   const avg = degrees.reduce((a, b) => a + b, 0) / N;
   assert.ok(Math.min(...degrees) >= 2, `min degree ${Math.min(...degrees)}`);
   assert.ok(Math.max(...degrees) <= 12, `max degree ${Math.max(...degrees)} (8 plus greeter slack)`);
   assert.ok(degrees.filter((d) => d > 8).length <= N * 0.1, "only a few greeters exceed 8 links");
   assert.ok(avg >= 3 && avg <= 7, `average degree ${avg}`);
-  assert.equal(bfsComponents(w.nodes), 1, "mesh is connected");
+  assert.notEqual(healedMs, null, "mesh is connected within 10 min");
   assert.ok(w.stats.maxGreeters <= 3, `greeter cap respected (${w.stats.maxGreeters})`);
   // server contact: one session + about one join per peer; greet calls only from the greeters
   assert.equal(w.stats.session, N);
@@ -68,7 +89,7 @@ test("80 peers form a connected, bounded-degree mesh and the server load stays f
   assert.ok(w.stats.join <= N * (3 + elapsedS / 90), `joins ${w.stats.join}`);
   const perSecond = (w.stats.greet + w.stats.join + w.stats.answer + w.stats.session) / elapsedS;
   console.log(`      server requests: ${JSON.stringify(w.stats)} => ${perSecond.toFixed(2)} req/s for ${N} peers`);
-  assert.ok(w.stats.greet / elapsedS < 3 * (1 / 1.0), "greet rate bounded by greeters x ticks");
+  assert.ok(steadyGreetPerS < 3, `steady greet rate ${steadyGreetPerS.toFixed(2)} req/s`);
   // (revision 2 would have been N / 5 s = 16 req/s just for list polling)
   assert.ok(perSecond < 8);
 });
@@ -82,7 +103,7 @@ test("listings propagate to nearly everyone within seconds and bandwidth stays u
   const t0 = w.clock.now();
 
   const hosts = [w.nodes[3], w.nodes[17], w.nodes[42]];
-  for (const h of hosts) await h.hostGame({ ruleset: "british", color: "white" });
+  for (const h of hosts) await h.hostGame({ ruleset: "british", color: "white", room: ROOM });
   const published = w.clock.now();
   const seenAt = new Map();
   for (let step = 0; step < 80; step++) {
@@ -111,8 +132,8 @@ test("withdrawn and crashed owners disappear everywhere", async () => {
   for (let i = 0; i < 40; i++) { await w.addNode(); await w.clock.runFor(1200); }
   await w.clock.runFor(300000);
   const [a, b] = [w.nodes[5], w.nodes[20]];
-  const ida = (await a.hostGame({ ruleset: "international", color: "black" })).id;
-  await b.hostGame({ ruleset: "british", color: "white" });
+  const ida = (await a.hostGame({ ruleset: "international", color: "black", room: ROOM })).id;
+  await b.hostGame({ ruleset: "british", color: "white", room: ROOM });
   await w.clock.runFor(8000);
   assert.ok(w.nodes.every((n) => n.mesh.listings().length === 2));
   await a.withdraw(ida);
@@ -137,8 +158,8 @@ test("mesh survives 25% of the peers vanishing", async () => {
     v.mesh.stopped = true; v.timers.forEach((c) => c()); v.greeter.stop();
   }
   const rest = w.nodes.filter((n) => !victims.includes(n));
-  await w.clock.runFor(120000);
-  assert.equal(bfsComponents(rest.filter((n) => n.mesh.degree > 0)), 1);
+  const repairedMs = await settle(w, () => rest.filter((n) => n.mesh.degree > 0));
+  assert.notEqual(repairedMs, null, "survivors reconnect within 10 min");
   assert.ok(rest.every((n) => n.mesh.degree >= 2), "everyone repaired to at least 2 links");
 });
 
@@ -156,13 +177,8 @@ test("greeter duty rotates fairly and the server never exceeds its cap", async (
 });
 
 // ---------------------------------------------------------------------------
-// Games found through the mesh
+// Quick match over the lobby
 // ---------------------------------------------------------------------------
-import { GameSession } from "../public/assets/js/app/game-session.js";
-import { RemoteOpponent } from "../public/assets/js/app/remote-opponent.js";
-import { EventBus } from "../public/assets/js/services/event-bus.js";
-import { manualScheduler } from "./helpers.js";
-
 async function settledWorld(n = 30, seed = 31) {
   const w = world({ seed });
   for (let i = 0; i < n; i++) { await w.addNode(); await w.clock.runFor(1200); }
@@ -170,100 +186,37 @@ async function settledWorld(n = 30, seed = 31) {
   return w;
 }
 
-function startGame(info, channel, name = "x") {
-  const bus = new EventBus();
-  const session = new GameSession({ bus, scheduler: manualScheduler() });
-  const events = [];
-  const over = [];
-  bus.on("game:over", (e) => over.push(e));
-  const remote = new RemoteOpponent({ channel, name, onEvent: (e) => events.push(e) });
-  session.configure({ ruleset: info.ruleset, humanColor: info.color, opponent: remote });
-  session.start();
-  return { session, remote, events, over };
-}
-
-test("host a public game, quick-match it, then actually play it over the relayed channels", async () => {
-  const w = await settledWorld();
-  const [host, guest, bystander] = [w.nodes[4], w.nodes[19], w.nodes[25]];
-  await host.hostGame({ ruleset: "british", color: "white" });
-  await w.clock.runFor(3000);
-  assert.ok(bystander.mesh.listings().some((l) => l.owner === host.id), "listing visible in the lobby");
-  const game = await Promise.race([
-    guest.quickMatch({ ruleset: "british" }),
+test("quick match tries room listings oldest first, skips refused ones, and joins over the room only", async () => {
+  const w = await settledWorld(20, 71);
+  const [first, second, guest] = [w.nodes[2], w.nodes[12], w.nodes[7]];
+  await first.hostGame({ ruleset: "british", color: "white", room: { id: "roomaaaa", claim: "c".repeat(16) } });
+  await w.clock.runFor(2000);
+  await second.hostGame({ ruleset: "british", color: "black", room: { id: "roombbbb", claim: "d".repeat(16) } });
+  await w.clock.runFor(8000);
+  const tried = [];
+  const joined = await Promise.race([
+    guest.quickMatch({
+      ruleset: "british",
+      joinRoom: async (listing) => {
+        tried.push(listing.room);
+        if (listing.room === "roomaaaa") throw new Error("taken");
+        return { room: listing.room };
+      }
+    }),
     w.clock.runFor(10000).then(() => { throw new Error("quick match did not finish"); })
   ]);
-  await w.clock.runFor(3000);
-  assert.equal(game.color, "black");
-  assert.equal(host.lastGame.color, "white");
-  assert.equal(host.lastGame.peerId, guest.id);
-  assert.equal(guest.lastGame.peerId, host.id);
-  assert.ok(host.lastGame.channels.game && host.lastGame.channels.chat);
-
-  // both are now in "playing" leaf mode and the listing is gone from the lobby
-  assert.equal(host.mesh.leaf, true);
-  assert.equal(guest.mesh.leaf, true);
-  await w.clock.runFor(10000);
-  assert.ok(!bystander.mesh.listings().some((l) => l.owner === host.id), "listing withdrawn once matched");
-
-  // play with the real engine over those channels
-  const a = startGame(host.lastGame, host.lastGame.channels.game, host.name);
-  const b = startGame(guest.lastGame, guest.lastGame.channels.game, guest.name);
-  await w.clock.runFor(500);
-  for (let ply = 0; ply < 40 && a.session.status === "playing"; ply++) {
-    const mover = a.session.isHumanTurn() ? a : b;
-    const all = [...mover.session.getLegalMoves()].flatMap(([from, list]) => list.map((m) => ({ from, to: m.to })));
-    const pick = all[(ply * 7) % all.length];
-    assert.equal(mover.session.tryMove(pick.from, pick.to).valid, true);
-    await w.clock.runFor(400);
-    assert.equal(a.session.state.toNotation(), b.session.state.toNotation());
-  }
-  assert.equal(a.events.concat(b.events).filter((e) => e.type === "problem").length, 0);
-  assert.equal(a.remote.peerName, guest.name);
-  assert.equal(b.remote.peerName, host.name);
+  assert.deepEqual(tried, ["roomaaaa", "roombbbb"]);
+  assert.deepEqual(joined, { room: "roombbbb" });
 });
 
-test("two guests race for one listing: the owner lets exactly one in", async () => {
-  const w = await settledWorld(24, 41);
-  const [host, g1, g2] = [w.nodes[2], w.nodes[10], w.nodes[20]];
-  const { id } = await host.hostGame({ ruleset: "international", color: "black" });
-  await w.clock.runFor(3000);
-  const results = await Promise.allSettled([
-    g1.joinListing({ owner: host.id, id }),
-    g2.joinListing({ owner: host.id, id }),
-    w.clock.runFor(15000)
-  ]);
-  const outcomes = results.slice(0, 2).map((r) => r.status);
-  assert.deepEqual(outcomes.sort(), ["fulfilled", "rejected"]);
-  const loser = results.slice(0, 2).find((r) => r.status === "rejected");
-  assert.match(loser.reason.message, /taken|closed/);
-  assert.equal(host.lastGame.ruleset, "international");
-  assert.equal(host.lastGame.color, "black");
-});
-
-test("private games never appear in the lobby and need the secret", async () => {
-  const w = await settledWorld(24, 51);
-  const [host, friend, stranger] = [w.nodes[3], w.nodes[12], w.nodes[18]];
-  const { invite, id } = await host.hostGame({ ruleset: "british", color: "white", visibility: "private" });
-  await w.clock.runFor(5000);
-  assert.ok(w.nodes.every((n) => n.mesh.listings().length === 0), "invisible in the lobby");
-  // right id, wrong secret
-  const forged = invite.split("~").slice(0, 2).concat("not-the-secret").join("~");
-  await assert.rejects(Promise.all([stranger.joinInvite(forged), w.clock.runFor(16000)]), /forbidden/);
-  assert.equal(host.lastGame, undefined, "the forged attempt did not lock or start anything");
-  const joined = await Promise.all([friend.joinInvite(invite), w.clock.runFor(10000)]);
-  assert.equal(joined[0].peerId, host.id);
-  await w.clock.runFor(3000);
-  assert.equal(host.lastGame.peerId, friend.id);
-  assert.equal(friend.lastGame.color, "black");
-});
-
-test("quick match with nothing open says so, and a vanished owner is skipped", async () => {
+test("quick match with nothing joinable says so, and a vanished owner is skipped", async () => {
   const w = await settledWorld(20, 61);
   const [a, b] = [w.nodes[1], w.nodes[11]];
   await assert.rejects(Promise.all([a.quickMatch({}), w.clock.runFor(2000)]), /none-available/);
-  await b.hostGame({ ruleset: "british", color: "white" });
+  await b.hostGame({ ruleset: "british", color: "white", room: ROOM });
   await w.clock.runFor(3000);
   // b disappears without a trace; its listing is still in a's table until it expires
   w.net.blocked.add(b.label);
-  await assert.rejects(Promise.all([a.quickMatch({ ruleset: "british" }), w.clock.runFor(20000)]), /none-available/);
+  const unreachable = async () => { throw new Error("unreachable"); };
+  await assert.rejects(Promise.all([a.quickMatch({ ruleset: "british", joinRoom: unreachable }), w.clock.runFor(20000)]), /none-available/);
 });

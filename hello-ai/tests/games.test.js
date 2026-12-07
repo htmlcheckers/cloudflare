@@ -144,6 +144,52 @@ test("G5 push verifies MACs, replay, stale revisions, duplicates, and game over"
   assert.equal(afterOver.status, 409);
 });
 
+test("S5 a host can push its own move while the invite is waiting, and a joiner receives it", async () => {
+  const { env } = await makeEnv();
+  const id = "s5prehand1";
+  const inviteSecret = "invite-secret-s5-123456";
+  const hostSecret = "host-seat-secret-s5-123456";
+  const guestSecret = "guest-seat-secret-s5-123456";
+  const inviteHash = toB64u(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(inviteSecret))));
+  const room = await roomFor(env, id);
+
+  const created = await postRoom(room, "create", {
+    id,
+    ruleset: "british",
+    mode: "live",
+    seats: { white: { name: "Host", secret: hostSecret } },
+    inviteSecretHash: inviteHash
+  });
+  assert.equal(created.status, 200);
+
+  const pushed = await postRoom(room, "push", {
+    seat: "white",
+    secret: hostSecret,
+    baseRev: 0,
+    steps: [{ from: 40, to: 33, mac: await mac(hostSecret, id, 1, 40, 33) }]
+  });
+  assert.equal(pushed.status, 200, JSON.stringify(await pushed.clone().json()));
+  assert.equal((await pushed.json()).rev, 1);
+
+  const secondMove = await postRoom(room, "push", {
+    seat: "white",
+    secret: hostSecret,
+    baseRev: 1,
+    steps: [{ from: 18, to: 14, mac: await mac(hostSecret, id, 2, 18, 14) }]
+  });
+  assert.equal(secondMove.status, 422);
+  assert.equal((await secondMove.json()).error, "missing-mover-secret");
+
+  const joined = await postRoom(room, "join", { inviteSecret, seatSecret: guestSecret, name: "Guest" });
+  assert.equal(joined.status, 200);
+
+  const sync = await postRoom(room, "sync", { seat: "black", secret: guestSecret, haveRev: 0, presence: {} });
+  assert.equal(sync.status, 200);
+  const body = await sync.json();
+  assert.equal(body.rev, 1);
+  assert.deepEqual(body.tail.map((step) => step.rev), [1]);
+});
+
 test("G5 sync and signal mailbox route use TTL and sequence limits", async () => {
   const { env } = await makeEnv();
   const id = "g5mailbox001";
@@ -186,6 +232,141 @@ test("G5 sync and signal mailbox route use TTL and sequence limits", async () =>
     enc: ""
   });
   assert.equal(badSignal.status, 400);
+});
+
+test("S6 both seats confirming a finished game deletes the room and its alarm", async () => {
+  const { env, gameStates } = await makeEnv();
+  const id = "s6confirm001";
+  const white = "white-seat-secret-123456";
+  const black = "black-seat-secret-123456";
+  const room = await roomFor(env, id);
+  await postRoom(room, "create", {
+    id,
+    ruleset: "british",
+    mode: "async",
+    seats: { white: { name: "White", secret: white }, black: { name: "Black", secret: black } }
+  });
+  const resign = await postRoom(room, "event", { seat: "white", secret: white, type: "resign", _now: 1000 });
+  assert.equal(resign.status, 200);
+
+  const first = await postRoom(room, "confirm", { seat: "white", secret: white, _now: 2000 });
+  assert.equal(first.status, 200);
+  assert.deepEqual(await first.json(), { deleted: false, peerConfirmed: false });
+
+  const state = gameStates.get(id);
+  assert.equal(await state.storage.getAlarm(), 2000 + 24 * 3600 * 1000);
+  assert.notEqual(await state.storage.get("game"), undefined);
+
+  const second = await postRoom(room, "confirm", { seat: "black", secret: black, _now: 3000 });
+  assert.deepEqual(await second.json(), { deleted: true, peerConfirmed: true });
+  assert.equal(await state.storage.get("game"), undefined);
+  assert.equal(await state.storage.getAlarm(), null);
+
+  const gone = await postRoom(room, "sync", { seat: "white", secret: white, haveRev: 0 });
+  assert.equal(gone.status, 404);
+});
+
+test("S6 confirm needs a seat secret, is refused while waiting, and a playing room keeps its retention", async () => {
+  const { env, gameStates } = await makeEnv();
+  const id = "s6confirm002";
+  const white = "white-seat-secret-123456";
+  const black = "black-seat-secret-123456";
+  const room = await roomFor(env, id);
+  await postRoom(room, "create", {
+    id,
+    ruleset: "british",
+    mode: "async",
+    seats: { white: { name: "White", secret: white }, black: { name: "Black", secret: black } }
+  });
+
+  const denied = await postRoom(room, "confirm", { seat: "white", secret: "wrong-seat-secret", _now: 1000 });
+  assert.equal(denied.status, 403);
+
+  // Confirm before the game ends: the room keeps the 14 d active retention, not 24 h.
+  const early = await postRoom(room, "confirm", { seat: "white", secret: white, _now: 1000 });
+  assert.equal(early.status, 200);
+  const state = gameStates.get(id);
+  const stored = await state.storage.get("game");
+  assert.equal(stored.confirmedAt, undefined);
+  assert.equal(await state.storage.getAlarm(), 1000 + 14 * 24 * 3600 * 1000);
+});
+
+test("S7 a waiting invite with no joiner and no move expires 1 h after the creator's last poll", async () => {
+  const { env, gameStates, gameRooms } = await makeEnv();
+  const id = "s7waiting001";
+  const hostSecret = "host-seat-secret-s7-123456";
+  const inviteSecret = "invite-secret-s7-123456";
+  const hour = 3600 * 1000;
+  const inviteHash = toB64u(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(inviteSecret))));
+  const room = await roomFor(env, id);
+
+  const created = await postRoom(room, "create", {
+    id,
+    ruleset: "british",
+    mode: "live",
+    seats: { white: { name: "Host", secret: hostSecret } },
+    inviteSecretHash: inviteHash,
+    _now: 1000
+  });
+  assert.equal(created.status, 200);
+  const state = gameStates.get(id);
+  assert.equal(await state.storage.getAlarm(), 1000 + hour);
+
+  // Each creator poll moves the expiry forward from that poll.
+  const polled = await postRoom(room, "sync", { seat: "white", secret: hostSecret, haveRev: 0, _now: 600000 });
+  assert.equal(polled.status, 200);
+  assert.equal(await state.storage.getAlarm(), 600000 + hour);
+
+  // Creator gone for over an hour: the alarm deletes the room.
+  const stored = await state.storage.get("game");
+  stored.seats.white.lastSeenAt = 0;
+  stored.updatedAt = 0;
+  await state.storage.put("game", stored);
+  await gameRooms.get(id).alarm();
+  assert.equal(await state.storage.get("game"), undefined);
+});
+
+test("S7 a waiting room with a move, and a joined game, keep the 14-day active retention", async () => {
+  const { env, gameStates } = await makeEnv();
+  const day = 24 * 3600 * 1000;
+  const hostSecret = "host-seat-secret-s7b-123456";
+  const guestSecret = "guest-seat-secret-s7b-123456";
+  const inviteSecret = "invite-secret-s7b-123456";
+  const inviteHash = toB64u(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(inviteSecret))));
+
+  const movedId = "s7moved0001";
+  const movedRoom = await roomFor(env, movedId);
+  await postRoom(movedRoom, "create", {
+    id: movedId,
+    ruleset: "british",
+    mode: "live",
+    seats: { white: { name: "Host", secret: hostSecret } },
+    inviteSecretHash: inviteHash,
+    _now: 1000
+  });
+  const pushed = await postRoom(movedRoom, "push", {
+    seat: "white",
+    secret: hostSecret,
+    baseRev: 0,
+    steps: [{ from: 40, to: 33, mac: await mac(hostSecret, movedId, 1, 40, 33) }],
+    _now: 2000
+  });
+  assert.equal(pushed.status, 200);
+  assert.equal(await gameStates.get(movedId).storage.getAlarm(), 2000 + 14 * day);
+
+  const joinedId = "s7joined001";
+  const joinedRoom = await roomFor(env, joinedId);
+  await postRoom(joinedRoom, "create", {
+    id: joinedId,
+    ruleset: "british",
+    mode: "live",
+    seats: { white: { name: "Host", secret: hostSecret } },
+    inviteSecretHash: inviteHash,
+    _now: 1000
+  });
+  const joined = await postRoom(joinedRoom, "join", { inviteSecret, seatSecret: guestSecret, name: "Guest", _now: 3000 });
+  assert.equal(joined.status, 200);
+  assert.equal(await gameStates.get(joinedId).storage.getAlarm(), 3000 + 14 * day);
 });
 
 test("G5 wrong secrets and missing seats return 403; alarm deletes expired rooms", async () => {

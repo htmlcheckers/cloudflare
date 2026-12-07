@@ -1,4 +1,4 @@
-const ROOM_ID_RE = /^\/api\/games\/([A-Za-z0-9_-]{8,64})\/(join|push|sync|signal|event)$/;
+const ROOM_ID_RE = /^\/api\/games\/([A-Za-z0-9_-]{8,64})\/(join|push|sync|signal|event|confirm)$/;
 
 /**
  * Worker HTTP router for `/api/games*` routes backed by the `GAMES` Durable Object.

@@ -70,7 +70,7 @@ export const realClock = {
 };
 
 /** Fast stand-in for the WebCrypto suite (same interface, no real security). */
-export function fakeSuite({ now }) {
+export function fakeSuite({ now, rng = Math.random }) {
   let counter = 0;
   const ok = (v) => Promise.resolve(v);
   return {
@@ -92,7 +92,7 @@ export function fakeSuite({ now }) {
       if (k !== key || a !== aad) throw new Error("decrypt failed");
       return plain;
     },
-    randomId() { return `r${++counter}x${Math.floor(Math.random() * 1e6)}`; },
+    randomId() { return `r${++counter}x${Math.floor(rng() * 1e6)}`; },
     issue(identity, shard = "eu-0") {
       const id = `p${identity.sp.slice(1)}`;
       return btoa(JSON.stringify({ v: 1, id, sp: identity.sp, ap: identity.ap, shard, iat: now(), exp: now() + 86400000 }));

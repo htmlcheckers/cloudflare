@@ -16,7 +16,7 @@ const local = (log, macs = log.map(() => "m"), extras = {}) => ({
   rev: log.length, log, macs, outbox: [], notation: "same", status: "playing", ...extras
 });
 const server = (log, extras = {}) => ({
-  found: true, rev: log.length, log, macs: log.map(() => "s"), notation: "same", status: "playing", ...extras
+  found: true, rev: log.length, log, macs: log.map(() => "m"), notation: "same", status: "playing", ...extras
 });
 
 async function postGameRoom(env, id, operation, body) {
@@ -33,7 +33,7 @@ test("reconcile: matching revisions and notation continue", () => {
 
 test("reconcile: server-ahead prefix fast-forwards", () => {
   assert.deepEqual(reconcile(local([[1, 2]]), server([[1, 2], [3, 4]])), [{
-    type: "fast-forward", fromRev: 1, tail: [[3, 4]], log: [[1, 2], [3, 4]], macs: ["s", "s"]
+    type: "fast-forward", fromRev: 1, tail: [[3, 4]], log: [[1, 2], [3, 4]], macs: ["m", "m"]
   }]);
 });
 
@@ -50,26 +50,31 @@ test("reconcile: local-ahead steps without MACs stay local as server-behind", ()
   }]);
 });
 
-test("reconcile: divergent logs choose the server and drop the outbox", () => {
-  assert.deepEqual(reconcile(local([[1, 2]]), server([[5, 6]])), [{
-    type: "use-server", reason: "diverged", log: [[5, 6]], macs: ["s"], dropOutbox: true
-  }]);
+test("reconcile: divergent logs are a conflict and overwrite nothing (§7)", () => {
+  assert.deepEqual(reconcile(local([[1, 2]]), server([[5, 6]])), [{ type: "conflict", reason: "diverged" }]);
 });
 
-test("reconcile: a same-log notation mismatch still chooses the server", () => {
+test("reconcile: a new game with no recorded notation yet continues", () => {
+  assert.equal(reconcile(local([], [], { rev: 0, notation: "" }), server([], { rev: 0, notation: "w initial" }))[0].type, "continue");
+});
+
+test("reconcile: a same-log notation mismatch is a conflict", () => {
   assert.equal(reconcile(local([[1, 2]]), server([[1, 2]], { notation: "different" }))[0].reason, "notation-mismatch");
 });
 
-test("reconcile: equal logs with inconsistent revisions choose the server", () => {
-  const action = reconcile(local([[1, 2]], ["m"], { rev: 2 }), server([[1, 2]]))[0];
-  assert.deepEqual(action, {
-    type: "use-server", reason: "revision-mismatch", log: [[1, 2]], macs: ["s"], dropOutbox: true
+test("reconcile: equal logs with inconsistent revisions are a conflict", () => {
+  assert.deepEqual(reconcile(local([[1, 2]], ["m"], { rev: 2 }), server([[1, 2]]))[0], {
+    type: "conflict", reason: "revision-mismatch"
   });
+});
+
+test("reconcile: two different MACs for the same step are a conflict", () => {
+  assert.deepEqual(reconcile(local([[1, 2]], ["x"]), server([[1, 2]])), [{ type: "conflict", reason: "mac-mismatch" }]);
 });
 
 test("reconcile: a server-finished result is terminal", () => {
   assert.deepEqual(reconcile(local([[1, 2]]), server([[1, 2]], { status: "over", result: { winnerColor: "white", reason: "resign" } })), [{
-    type: "server-over", log: [[1, 2]], macs: ["s"], result: { winnerColor: "white", reason: "resign" }
+    type: "server-over", log: [[1, 2]], macs: ["m"], result: { winnerColor: "white", reason: "resign" }
   }]);
 });
 
@@ -79,7 +84,7 @@ test("reconcile: local record with an expired/missing room stays local", () => {
 });
 
 test("reconcile: portable link with server record restores a local record", () => {
-  assert.deepEqual(reconcile(null, server([[1, 2]])), [{ type: "restore-server", log: [[1, 2]], macs: ["s"] }]);
+  assert.deepEqual(reconcile(null, server([[1, 2]])), [{ type: "restore-server", log: [[1, 2]], macs: ["m"] }]);
 });
 
 test("reconcile: no local or server record is not found", () => {
@@ -115,14 +120,14 @@ test("pendingPushSteps: prepends the opponent's latest turn when the server lack
   ]);
 });
 
-test("pendingPushSteps: a gap of more than one turn or a missing MAC is not composed", () => {
+test("pendingPushSteps: a gap of several turns is composed from the log when every MAC is known", () => {
   const gap = {
     serverRev: 0,
     log: [[1, 2], [3, 4], [5, 6]],
     macs: ["a", "b", "c"],
     outbox: [{ rev: 3, from: 5, to: 6, mac: "c" }]
   };
-  assert.deepEqual(pendingPushSteps(gap).map((s) => s.rev), [3]);
+  assert.deepEqual(pendingPushSteps(gap).map((s) => s.rev), [1, 2, 3]);
   const noMac = { ...gap, serverRev: 1, macs: ["a", "", "c"] };
   assert.deepEqual(pendingPushSteps(noMac).map((s) => s.rev), [3]);
   assert.deepEqual(pendingPushSteps(null), []);

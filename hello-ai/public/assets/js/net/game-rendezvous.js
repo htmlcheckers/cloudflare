@@ -1,4 +1,8 @@
-const DEFAULT_DELAYS = [1000, 2000, 4000, 8000, 10000];
+// Polling only happens while alone (no game channel): one sync every 30 s,
+// or every 5 s while the opponent is likely around (see #likelyPeerAround).
+const DEFAULT_POLL_MS = 30000;
+const DEFAULT_ACTIVE_POLL_MS = 5000;
+const ACTIVE_WINDOW_MS = 15 * 60 * 1000;
 const MAX_SDP_LENGTH = 12000;
 const MAX_SEEN_SIGNALS = 512;
 
@@ -32,7 +36,8 @@ export class GameRendezvous {
     seat,
     secret,
     clock = defaultClock,
-    pollDelays = DEFAULT_DELAYS,
+    pollMs = DEFAULT_POLL_MS,
+    activePollMs = DEFAULT_ACTIVE_POLL_MS,
     peerFreshMs = 45000,
     offerRetryMs = 15000,
     getHaveRev = () => 0,
@@ -59,8 +64,8 @@ export class GameRendezvous {
     if (!clock || typeof clock.now !== "function" || typeof clock.after !== "function") {
       throw new TypeError("clock.now and clock.after are required");
     }
-    if (!Array.isArray(pollDelays) || !pollDelays.length || pollDelays.some((delay) => !Number.isFinite(delay) || delay < 0)) {
-      throw new TypeError("pollDelays must contain non-negative delays");
+    if (!Number.isFinite(pollMs) || pollMs <= 0) {
+      throw new TypeError("pollMs must be a positive number");
     }
 
     this.games = games;
@@ -71,7 +76,9 @@ export class GameRendezvous {
     this.seat = seat;
     this.secret = secret;
     this.clock = clock;
-    this.pollDelays = [...pollDelays];
+    this.pollMs = pollMs;
+    this.activePollMs = activePollMs;
+    this.snapshot = null;
     this.peerFreshMs = peerFreshMs;
     this.offerRetryMs = offerRetryMs;
     this.getHaveRev = getHaveRev;
@@ -84,7 +91,6 @@ export class GameRendezvous {
     this.stopped = false;
     this.polling = false;
     this.connected = false;
-    this.pollIndex = 0;
     this.signalSince = 0;
     this.lastOfferAt = -Infinity;
     this.peerCert = "";
@@ -114,8 +120,7 @@ export class GameRendezvous {
   stop() {
     if (this.stopped) return;
     this.stopped = true;
-    if (this.timer) this.timer();
-    this.timer = null;
+    this.#cancelTimer();
     this.#cancelPending();
   }
 
@@ -124,12 +129,15 @@ export class GameRendezvous {
     this.connected = false;
     this.lastOfferAt = -Infinity;
     this.#status("waiting-opponent");
+    // One poll at once to look for the opponent, then every pollMs while alone.
+    this.#schedule(0);
   }
 
   connectionRestored() {
     if (this.stopped) return;
     this.connected = true;
     this.#cancelPending();
+    this.#cancelTimer();
     this.#status("connected");
   }
 
@@ -144,10 +152,15 @@ export class GameRendezvous {
         signalSince: this.signalSince,
         presence: { cert: this.identity.cert }
       });
-      this.pollIndex = Math.min(this.pollIndex + 1, this.pollDelays.length - 1);
       await this.#consume(snapshot);
     } catch (error) {
-      this.pollIndex = Math.min(this.pollIndex + 1, this.pollDelays.length - 1);
+      // 404: the room is gone (an unclaimed invite expired, or it was deleted). Polling cannot recover it.
+      if (error && error.status === 404) {
+        this.#status("expired");
+        this.#error(error);
+        this.stop();
+        return;
+      }
       this.#status("offline");
       this.#error(error);
     } finally {
@@ -158,6 +171,7 @@ export class GameRendezvous {
 
   async #consume(snapshot) {
     if (this.stopped) return;
+    this.snapshot = snapshot;
     await this.onSnapshot(snapshot);
     if (this.stopped) return;
     if (snapshot.status === "over") {
@@ -340,6 +354,7 @@ export class GameRendezvous {
     }
     this.connected = true;
     this.#cancelPending();
+    this.#cancelTimer();
     this.#status("connected");
     try {
       this.onConnected({ channels, peer, cid });
@@ -377,17 +392,36 @@ export class GameRendezvous {
   }
 
   #scheduleNext() {
-    const delay = this.pollDelays[this.pollIndex];
-    this.#schedule(delay);
+    // A connected game has no polling: moves and signals travel over the channel.
+    if (this.connected) return;
+    this.#schedule(this.#likelyPeerAround() ? Math.min(this.pollMs, this.activePollMs) : this.pollMs);
+  }
+
+  // The opponent is probably around when the waiting room was created recently, the game moved
+  // recently, or the peer was seen recently. Those are the moments a join, offer or answer lands.
+  #likelyPeerAround() {
+    const snapshot = this.snapshot;
+    if (!snapshot) return false;
+    const now = this.clock.now();
+    const recent = (at) => Number.isFinite(at) && at > 0 && now - at <= ACTIVE_WINDOW_MS && now - at >= -60000;
+    if (snapshot.status === "waiting" && recent(snapshot.createdAt)) return true;
+    if (recent(snapshot.lastMoveAt)) return true;
+    const peer = snapshot.peer;
+    return Boolean(peer) && Number.isFinite(peer.lastSeenAt) && now - peer.lastSeenAt <= this.peerFreshMs && now - peer.lastSeenAt >= -60000;
   }
 
   #schedule(delay) {
     if (this.stopped) return;
-    if (this.timer) this.timer();
+    this.#cancelTimer();
     this.timer = this.clock.after(delay, () => {
       this.timer = null;
       this.#poll();
     });
+  }
+
+  #cancelTimer() {
+    if (this.timer) this.timer();
+    this.timer = null;
   }
 
   #status(status) {

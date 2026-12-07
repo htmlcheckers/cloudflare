@@ -33,7 +33,8 @@ function fakePanel(root) {
   Object.assign(panel, {
     clear() { this.log.length = 0; }, activate() { this.active = true; }, setPersona(n) { this.persona = n; },
     setPending(p) { this.pending = p; }, onSubmit(fn) { this.submit = fn; },
-    addMessage(text, author) { this.log.push({ text, author }); }, clearInput() {}, focusIfOpen() {}
+    addMessage(text, author) { this.log.push({ text, author }); }, clearInput() {}, focusIfOpen() {},
+    setPresence(state) { this.presence = state; }
   });
   return panel;
 }
@@ -173,10 +174,9 @@ test("waiting card elapsed timer and timeout callback", () => {
   assert.equal(calls.at(-1)[0], "onWaitingTimeout");
 });
 
-test("opponent bar reflects connection events and offers the claim after the grace period", () => {
+test("opponent bar shows the rendezvous link state and keeps the reconnecting state", () => {
   let now = 1000;
-  let tick = null;
-  let claimed = 0;
+  const presence = [];
   const root = doc.createElement("div");
   const boardRow = doc.createElement("div");
   boardRow.id = "board-row";
@@ -184,11 +184,29 @@ test("opponent bar reflects connection events and offers the claim after the gra
   const bar = new OpponentBar({
     container: root,
     i18n,
-    now: () => now,
-    setIntervalTimer: (callback) => { tick = callback; return 1; },
-    clearIntervalTimer: () => {},
-    onClaimWin: () => claimed++
+    onPresence: (state) => presence.push(state)
   });
+  bar.show({ name: "Bob", color: "black", playerName: "Ann", playerColor: "white" });
+  bar.setPresence("disconnected");
+  assert.equal(root.querySelector(".opponent-bar").dataset.connection, "disconnected");
+  bar.setPresence("reconnecting");
+  assert.equal(root.querySelector(".opponent-bar").dataset.connection, "reconnecting");
+
+  bar.handleEvent({ type: "disconnected", kind: "timeout" });
+  bar.setPresence("connected");
+  assert.equal(root.querySelector(".opponent-bar").dataset.connection, "reconnecting", "the game event owns the reconnecting state");
+
+  bar.handleEvent({ type: "reconnected" });
+  assert.equal(root.querySelector(".opponent-bar").dataset.connection, "connected");
+  assert.deepEqual(presence, ["connected", "disconnected", "reconnecting", "connected"]);
+});
+
+test("opponent bar reflects connection events without a claim button", () => {
+  const root = doc.createElement("div");
+  const boardRow = doc.createElement("div");
+  boardRow.id = "board-row";
+  root.appendChild(boardRow);
+  const bar = new OpponentBar({ container: root, i18n });
   bar.show({ name: "Bob", color: "black", playerName: "Ann", playerColor: "white" });
   assert.equal(root.firstElementChild.className, "opponent-bar");
   assert.equal(root.querySelector(".opponent-name").textContent, "Bob");
@@ -210,21 +228,34 @@ test("opponent bar reflects connection events and offers the claim after the gra
 
   bar.handleEvent({ type: "disconnected", kind: "timeout" });
   assert.equal(root.querySelector(".opponent-bar").dataset.connection, "reconnecting");
-  assert.match(root.querySelector(".opponent-countdown").textContent, /1:00/);
-  now += 1000;
-  tick();
-  assert.match(root.querySelector(".opponent-countdown").textContent, /0:59/);
+  assert.equal(root.querySelector(".opponent-claim-win"), null);
 
   bar.handleEvent({ type: "reconnected" });
   assert.equal(root.querySelector(".opponent-bar").dataset.connection, "connected");
-  assert.equal(root.querySelector(".opponent-countdown").textContent, "");
-  bar.handleEvent({ type: "disconnected", kind: "closed" });
-  bar.handleEvent({ type: "abandon-available" });
-  assert.equal(root.querySelector(".opponent-bar").dataset.connection, "disconnected");
-  root.querySelector(".opponent-claim-win").click();
-  assert.equal(claimed, 1);
   bar.dispose();
   assert.equal(root.querySelector(".opponent-bar"), null);
+});
+
+test("chat header shows the opponent link state and hides it for an unknown state", () => {
+  const panel = doc.createElement("section");
+  panel.innerHTML = '<span id="chat-presence" hidden></span>';
+  const presence = panel.querySelector("#chat-presence");
+  const chat = new ChatPanel({
+    center: doc.createElement("div"), toggleButton: doc.createElement("button"), panel, log: doc.createElement("div"),
+    personaLabel: doc.createElement("span"), form: doc.createElement("form"), input: doc.createElement("input"),
+    sendButton: doc.createElement("button"), i18n,
+    matchMedia: () => ({ matches: false, addEventListener() {} })
+  });
+  assert.equal(presence.hidden, true);
+  chat.setPresence("disconnected");
+  assert.equal(presence.hidden, false);
+  assert.equal(presence.dataset.connection, "disconnected");
+  assert.equal(presence.textContent, i18n.t("onlineConnectionDisconnected"));
+  chat.setPresence("connected");
+  assert.equal(presence.dataset.connection, "connected");
+  chat.setPresence("bogus");
+  assert.equal(presence.hidden, true);
+  assert.equal(presence.dataset.connection, "");
 });
 
 test("chat-open layout state follows the chat panel visibility", () => {
@@ -364,7 +395,15 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
   const fast = {
     greeter: { epochMs: 400, tickMs: 80, hotMs: 30, minUptimeMs: 0 },
     config: { maintainMs: 150, isolatedMs: 1500, retryMinMs: 250, retrySpreadMs: 250, anchorMs: 0 },
-    mesh: { digestMs: 400, shuffleMs: 250, repairMs: 120, sweepMs: 400, linkTimeoutMs: 3000, gameTimeoutMs: 5000, resendMs: 1000, refreshMs: 2000, graftMs: 150 }
+    mesh: { digestMs: 400, shuffleMs: 250, repairMs: 120, sweepMs: 400, linkTimeoutMs: 3000, refreshMs: 2000, graftMs: 150 }
+  };
+  // record the game-room events each browser posts, so the test can see the resignation reach the server
+  const serverFetch = workerFetch(env, deps);
+  const posted = [];
+  const recording = async (url, init = {}) => {
+    const res = await serverFetch(url, init);
+    if (/\/event$/.test(String(url))) posted.push({ body: JSON.parse(init.body), status: res.status });
+    return res;
   };
   const make = (suffix, name) => {
     const bus = new EventBus();
@@ -377,12 +416,13 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
     const online = createOnline({
       doc, config: {}, session, bus, i18n, panel, gameEl, center,
       storage: { get: (k, d) => (store.has(k) ? store.get(k) : d), set: (k, v) => store.set(k, v) },
-      fetchImpl: workerFetch(env, deps),
+      fetchImpl: recording,
       RTC: rtc.FakePC,
       locationRef: { origin: "https://game.test", pathname: "/", hash: "" },
       clipboard: { writeText: async () => {} },
       onGameStarted: () => { started++; },
-      nodeOptions: fast
+      nodeOptions: fast,
+      rendezvousOptions: { pollMs: 100 }
     });
     return { bus, session, gameEl, center, panel, online, started: () => started };
   };
@@ -413,8 +453,7 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
     assert.equal(A.session.ruleset, "british");
     assert.equal(A.session.humanColor, "white");
     assert.equal(B.session.humanColor, "black");
-    assert.equal(A.panel.persona, "Bob");
-    assert.equal(B.panel.persona, "Ann");
+    await until(() => A.panel.persona === "Bob" && B.panel.persona === "Ann", 10000, "peer chat names connected");
     assert.equal(A.started(), 1);
     assert.equal(A.gameEl.querySelector("#lobby"), null, "lobby closed when the game starts");
     assert.equal(A.center.querySelector(".opponent-actions #online-controls-menu"), A.center.querySelector("#online-controls-menu"), "game actions menu appears in the right side of the opponent header");
@@ -441,6 +480,10 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
     A.center.querySelector("#online-resign-yes").click();
     await until(() => over.length === 1, 3000, "B told about the resignation");
     assert.deepEqual([over[0].winner, over[0].reason], ["player", "resign"]);
+    // the resignation reaches the server as a room event from A's seat
+    await until(() => posted.some((p) => p.body.type === "resign" && p.status === 200), 3000, "A's resignation posted to the server");
+    const resigned = posted.find((p) => p.body.type === "resign");
+    assert.equal(resigned.body.seat, A.session.humanColor);
     assert.equal(B.center.querySelector("#online-resign"), null, "game buttons removed after the game");
     A.online.rematch();
     await until(() => B.center.querySelector("#online-accept"), 3000, "B sees the rematch offer");
@@ -452,5 +495,71 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
     A.online.stop(); B.online.stop();
     A.session.dispose(); B.session.dispose();
     for (const x of [A, B]) x.gameEl.replaceChildren();
+  }
+});
+
+test("a move made before anyone joins is pushed to the server, and a later joiner sees it", { timeout: 60000 }, async () => {
+  const { env } = await makeEnv({});
+  const serverFetch = workerFetch(env, {});
+  const pushStatuses = [];
+  const fetchImpl = (url, init) => serverFetch(url, init).then((r) => {
+    if (String(url).includes("/push")) pushStatuses.push(r.status);
+    return r;
+  });
+  const rtc = makeFakeRtc();
+  const fast = {
+    greeter: { epochMs: 400, tickMs: 80, hotMs: 30, minUptimeMs: 0 },
+    config: { maintainMs: 150, isolatedMs: 1500, retryMinMs: 250, retrySpreadMs: 250, anchorMs: 0 },
+    mesh: { digestMs: 400, shuffleMs: 250, repairMs: 120, sweepMs: 400, linkTimeoutMs: 3000, refreshMs: 2000, graftMs: 150 }
+  };
+  const make = (suffix, name, locationRef) => {
+    const bus = new EventBus();
+    const session = new GameSession({ bus, scheduler: manualScheduler() });
+    const gameEl = doc.getElementById(`game${suffix}`);
+    const center = doc.getElementById(`center${suffix}`);
+    const panel = fakePanel(center);
+    const store = new Map([["onlineName", name]]);
+    const online = createOnline({
+      doc, config: {}, session, bus, i18n, panel, gameEl, center,
+      storage: { get: (k, d) => (store.has(k) ? store.get(k) : d), set: (k, v) => store.set(k, v) },
+      fetchImpl,
+      RTC: rtc.FakePC,
+      locationRef,
+      clipboard: { writeText: async () => {} },
+      onGameStarted: () => {},
+      nodeOptions: fast,
+      rendezvousOptions: { pollMs: 100 }
+    });
+    return { session, gameEl, online };
+  };
+  const locA = { origin: "https://game.test", pathname: "/", hash: "" };
+  const locB = { origin: "https://game.test", pathname: "/", hash: "" };
+  const A = make("A", "Ann", locA);
+  const B = make("B", "Bob", locB);
+  try {
+    A.online.open();
+    await until(() => /onlineStatusSeed|onlineStatusOnline/.test(A.gameEl.querySelector(".lobby-status")?.textContent || ""), 5000, "A lobby ready");
+    A.gameEl.querySelector("#lobby-visibility").value = "private";
+    A.gameEl.querySelector("#lobby-ruleset").value = "british";
+    A.gameEl.querySelector("#lobby-color").value = "white";
+    A.gameEl.querySelector("#lobby-host").click();
+    await until(() => A.gameEl.querySelector(".lobby-invite-url")?.value.includes("#join="), 5000, "A invite link");
+    const link = A.gameEl.querySelector(".lobby-invite-url").value;
+    await until(() => A.session.status === "playing", 5000, "A game started");
+
+    const [from, moves] = [...A.session.getLegalMoves()][0];
+    assert.equal(A.session.tryMove(from, moves[0].to).valid, true);
+    await until(() => pushStatuses.length === 1, 5000, "A's first move pushed while alone");
+    assert.equal(pushStatuses[0], 200, "the server accepted A's move before anyone joined");
+
+    locB.hash = link.slice(link.indexOf("#"));
+    B.online.open();
+    await until(() => B.session.status === "playing", 10000, "B joined the invite");
+    await until(() => B.session.state.revision === 1, 5000, "B received A's move");
+    assert.equal(B.session.state.revision, 1, "B received A's move");
+    assert.equal(B.session.state.toNotation(), A.session.state.toNotation());
+  } finally {
+    A.online.stop?.(); B.online.stop?.();
+    A.session.dispose(); B.session.dispose();
   }
 });

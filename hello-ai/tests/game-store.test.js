@@ -92,7 +92,8 @@ test("prune enforces 30d active TTL, 7d finished TTL, and 20-entry index cap", (
   assert.equal(backend.getItem(`${RECORD_PREFIX}g-0`), null);
 
   // Finishing the last game promotes the next active game (or clears lastGame if none).
-  store.markOver(`g-${INDEX_LIMIT + 2}`, { winnerColor: "white", reason: "resign" });
+  const saved = store.markOver(`g-${INDEX_LIMIT + 2}`, { winnerColor: "white", reason: "resign" });
+  assert.equal(saved.record.status, "over");
   assert.notEqual(store.getLastGameId(), `g-${INDEX_LIMIT + 2}`);
   for (const entry of store.list()) store.remove(entry.id);
   assert.equal(backend.getItem(LAST_GAME_KEY), null);
@@ -167,7 +168,7 @@ test("after each move a reload restores the exact same position from storage; pa
   const i18n = { language: "en", onChange() {}, t: (k) => k };
   const panel = {
     panel: doc.createElement("section"),
-    clear() {}, activate() {}, setPersona() {}, setPending() {}, onSubmit() {},
+    clear() {}, activate() {}, setPersona() {}, setPending() {}, setPresence() {}, onSubmit() {},
     addMessage() {}, clearInput() {}, focusIfOpen() {}
   };
   panel.panel.appendChild(doc.createElement("div")).className = "chat-header";
@@ -193,15 +194,13 @@ test("after each move a reload restores the exact same position from storage; pa
   // Simulate an online game starting with a pair of channels.
   const [gA, gB] = channelPair();
   const [cA, cB] = channelPair();
-  // Wire via RemoteOpponent directly through online.open? Use startGame path via node or direct channel test:
   const { RemoteOpponent } = await import("../public/assets/js/app/remote-opponent.js");
   const peer = new RemoteOpponent({ channel: gB, name: "Bob" });
   const peerBus = new EventBus();
   const peerSession = new GameSession({ bus: peerBus, storage: createStorage(() => memoryBackend()), scheduler });
   peerSession.configure({ ruleset: "british", humanColor: "black", opponent: peer });
 
-  // Trigger createOnline's game-start wiring using nodeOptions.onGame hook via open() or test directly:
-  // Even simpler: simulate an online game session with gameStore checkpointing + pagehide flush.
+  // Simulate an online game session with gameStore checkpointing + pagehide flush.
   const recordId = "online-test-1";
   gameStore.save({
     id: recordId,

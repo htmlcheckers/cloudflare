@@ -21,7 +21,6 @@ export class OnlineControls {
     onRematchAgreed = () => {},
     onCopyResume = null,
     onLeaveLater = null,
-    isSelfOffline = () => false,
     schedule = defaultSchedule
   }) {
     this.container = container;
@@ -29,7 +28,6 @@ export class OnlineControls {
     this.remote = remote;
     this.onCopyResume = onCopyResume;
     this.onLeaveLater = onLeaveLater;
-    this.isSelfOffline = isSelfOffline;
     this.schedule = schedule;
     this.cancelConfirm = null;
     this.notice = el("div", { class: "online-notice", role: "status", "aria-live": "polite" });
@@ -179,15 +177,6 @@ export class OnlineControls {
         break;
       case "reconnected":
         this.setNotice("onlineReconnected");
-        break;
-      case "abandon-available":
-        if (this.isSelfOffline()) {
-          this.setNotice("onlineYouAreOffline");
-          return;
-        }
-        this.setNotice("onlineOpponentDisconnected");
-        this.#setActions(this.#button("onlineClaimWin", () => this.remote.claimAbandon(), "online-claim"));
-        this.root.open = true;
         break;
       case "problem":
         this.setNotice("onlineProblem");

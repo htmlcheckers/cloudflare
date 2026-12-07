@@ -1,4 +1,10 @@
 /** DOM side of the chat: panel, message log, input form. No bot logic here. */
+const PRESENCE_KEYS = {
+  connected: "onlineConnectionConnected",
+  reconnecting: "onlineConnectionReconnecting",
+  disconnected: "onlineConnectionDisconnected"
+};
+
 export class ChatPanel {
   constructor({ center, toggleButton, panel, log, personaLabel, form, input, sendButton, i18n, matchMedia = globalThis.matchMedia }) {
     this.center = center;
@@ -65,6 +71,12 @@ export class ChatPanel {
   setPending(pending) {
     this.pending = pending;
     this.#updateSend();
+  }
+
+  /** Opponent link state in the header: "connected", "reconnecting", "disconnected", or null to hide. */
+  setPresence(state) {
+    this.presence = PRESENCE_KEYS[state] ? state : null;
+    this.#renderPresence();
   }
 
   toggle() {
@@ -140,6 +152,15 @@ export class ChatPanel {
     this.toggleButton.setAttribute("aria-label", t(this.panel.hidden ? "chatShow" : "chatHide"));
     const thinking = this.thinking;
     if (thinking) thinking.textContent = t("chatThinking");
+    this.#renderPresence();
+  }
+
+  #renderPresence() {
+    const el = this.panel.querySelector("#chat-presence");
+    if (!el) return;
+    el.hidden = !this.presence;
+    el.dataset.connection = this.presence || "";
+    el.textContent = this.presence ? this.i18n.t(PRESENCE_KEYS[this.presence]) : "";
   }
 
   #updateSend() {

@@ -1,11 +1,9 @@
-import { isRuleset } from "../core/rulesets.js";
 import { Directory, PresenceTable, makePresence } from "./gossip.js";
 import { SeenCache, TokenBucket } from "./limits.js";
 import { sanitizeName } from "./protocol.js";
 
 export const MESH_DEFAULTS = Object.freeze({
   degree: 4, // target number of live links
-  leafDegree: 2, // while playing
   maxDegree: 8,
   budgetRate: 1000, // bytes/s sustained, per link, outbound
   budgetBurst: 8000,
@@ -19,9 +17,7 @@ export const MESH_DEFAULTS = Object.freeze({
   repairMs: 5000,
   sweepMs: 10000,
   linkTimeoutMs: 15000,
-  gameTimeoutMs: 12000,
   sigTtl: 8,
-  resendMs: 3500, // a lost routed request is re-sent (the owner ignores duplicates)
   maxPendingLinks: 4,
   maxStrikes: 20,
   joinerSlack: 4
@@ -37,32 +33,25 @@ const short = (v, n = 64) => typeof v === "string" && v.length > 0 && v.length <
  * never touches WebRTC. `connector` opens new links from signaling payloads:
  *   offer(peerId)        -> { sdp, finish(answerSdp) -> Promise<link>, cancel?() }
  *   answer(peerId, sdp)  -> { sdp, link: Promise<link> }
- * `gameConnector` does the same for game connections, resolving to channels.
  */
 export class Mesh {
-  constructor({ suite, identity, clock, connector, gameConnector = null, config = {}, onChange = () => {}, onGameRequest = null, onGame = () => {}, rng = Math.random }) {
+  constructor({ suite, identity, clock, connector, config = {}, onChange = () => {}, rng = Math.random }) {
     this.suite = suite;
     this.identity = identity;
     this.clock = clock;
     this.connector = connector;
-    this.gameConnector = gameConnector;
     this.cfg = { ...MESH_DEFAULTS, ...config };
     this.onChange = onChange;
-    this.onGameRequest = onGameRequest;
-    this.onGame = onGame;
     this.rng = rng;
     this.now = () => clock.now();
 
     this.links = new Map(); // peerId -> link state
     this.unready = new Set();
     this.pendingLinks = new Map();
-    this.pendingGames = new Map();
     this.haves = new Map(); // owner -> { seq, from[], timer }
     this.seenSig = new SeenCache({ now: this.now });
-    this.seenJoins = new SeenCache({ now: this.now, ttlMs: 60000 });
     this.timers = new Set();
     this.local = null; // { seq, listings }
-    this.leaf = false;
     this.stopped = false;
     this.changeTimer = null;
     this.stats = { out: 0, in: 0, sigForwarded: 0 };
@@ -98,11 +87,6 @@ export class Mesh {
     this.timers.clear();
     this.pendingLinks.forEach((p) => p.cancel && p.cancel());
     this.pendingLinks.clear();
-    for (const p of this.pendingGames.values()) {
-      p.cancel && p.cancel();
-      p.reject(new Error("left"));
-    }
-    this.pendingGames.clear();
     if (this.changeTimer) this.changeTimer();
   }
 
@@ -129,16 +113,6 @@ export class Mesh {
 
   listings() {
     return this.table ? this.table.listings() : [];
-  }
-
-  /** Leaf mode (while playing): fewer links, no forwarding, no refreshing. */
-  setLeaf(leaf) {
-    this.leaf = Boolean(leaf);
-    if (this.leaf) {
-      if (this.refreshCancel) this.refreshCancel();
-    } else if (this.local && this.local.alive) {
-      this.publish(this.local.listings, { alive: true });
-    }
   }
 
   // --- links ---------------------------------------------------------------
@@ -380,7 +354,7 @@ export class Mesh {
       have.timer();
       this.haves.delete(rec.owner);
     }
-    if (!this.leaf) this.#spread(rec, ls.id);
+    this.#spread(rec, ls.id);
     this.#changed();
     return undefined;
   }
@@ -462,7 +436,7 @@ export class Mesh {
   }
 
   #repair() {
-    const target = this.leaf ? this.cfg.leafDegree : this.cfg.degree;
+    const target = this.cfg.degree;
     const inflight = this.pendingLinks.size;
     let missing = target - this.links.size - inflight;
     if (missing <= 0 || this.pendingLinks.size >= this.cfg.maxPendingLinks) return;
@@ -483,7 +457,8 @@ export class Mesh {
       id: l.id,
       name: sanitizeName(l.name),
       ruleset: l.ruleset,
-      color: l.color
+      color: l.color,
+      ...(l.room === undefined ? {} : { room: l.room, claim: l.claim })
     }));
     this.local = { seq: (this.local ? this.local.seq : 0) + 1, listings: clean, alive };
     const rec = await makePresence({
@@ -500,7 +475,7 @@ export class Mesh {
     this.#changed();
     if (this.refreshCancel) this.refreshCancel();
     this.refreshCancel = null;
-    if (alive && !this.leaf && !this.stopped) {
+    if (alive && !this.stopped) {
       this.refreshCancel = this.clock.after(this.cfg.refreshMs, () => this.publish(this.local.listings, { alive: this.local.alive }));
       this.timers.add(this.refreshCancel);
     }
@@ -576,7 +551,6 @@ export class Mesh {
   async #onSignal(info, p) {
     if (!p || !short(p.cid, 32)) return undefined;
     if (p.k === "link") return this.#onLinkSignal(info, p);
-    if (p.k === "game") return this.#onGameSignal(info, p);
     return undefined;
   }
 
@@ -607,7 +581,7 @@ export class Mesh {
 
   async #onLinkSignal(info, p) {
     if (p.step === "offer") {
-      const refuse = this.stopped || this.leaf && this.links.size >= this.cfg.leafDegree || this.links.has(info.id) || this.links.size >= this.cfg.maxDegree || !short(p.sdp, 16384);
+      const refuse = this.stopped || this.links.has(info.id) || this.links.size >= this.cfg.maxDegree || !short(p.sdp, 16384);
       if (refuse) return this.sendSignal(info.id, { k: "link", step: "decline", cid: p.cid }).catch(() => {});
       const answer = await this.connector.answer(info.id, p.sdp);
       await this.sendSignal(info.id, { k: "link", step: "answer", cid: p.cid, sdp: answer.sdp });
@@ -624,81 +598,6 @@ export class Mesh {
     }
     if (p.step === "answer" && short(p.sdp, 16384)) {
       pending.finish(p.sdp).then((link) => this.attachLink(link), () => {});
-    }
-    return undefined;
-  }
-
-  // --- games ------------------------------------------------------------------
-
-  /** Ask a listing's owner for a game. Resolves with { peer, channels } or rejects. */
-  async requestGame({ owner, listingId, secret = null, name = "Player" }) {
-    if (!this.gameConnector) throw new Error("games-unavailable");
-    if (!this.directory.info(owner)) throw new Error("unknown-owner");
-    const offer = await this.gameConnector.offer(owner);
-    const cid = this.suite.randomId(6);
-    return new Promise((resolve, reject) => {
-      const pending = { owner, finish: offer.finish, cancel: offer.cancel, resolve, reject, timer: null };
-      pending.timer = this.clock.after(this.cfg.gameTimeoutMs, () => {
-        this.pendingGames.delete(cid);
-        if (offer.cancel) offer.cancel();
-        reject(new Error("timeout"));
-      });
-      this.pendingGames.set(cid, pending);
-      const payload = { k: "game", step: "join", cid, listingId, secret, sdp: offer.sdp, name: sanitizeName(name) };
-      const send = () => this.sendSignal(owner, payload);
-      send().catch((error) => {
-        pending.timer();
-        this.pendingGames.delete(cid);
-        if (offer.cancel) offer.cancel();
-        reject(error);
-      });
-      const resend = () => {
-        if (!this.pendingGames.has(cid) || this.stopped) return;
-        send().catch(() => {});
-        pending.resend = this.clock.after(this.cfg.resendMs, resend);
-      };
-      pending.resend = this.clock.after(this.cfg.resendMs, resend);
-    });
-  }
-
-  async #onGameSignal(info, p) {
-    if (p.step === "join") {
-      if (this.seenJoins.seen(`${info.id}:${p.cid}`)) return undefined; // re-sent request: already handled
-      const reply = (step, extra = {}) => this.sendSignal(info.id, { k: "game", step, cid: p.cid, ...extra }).catch(() => {});
-      if (!this.gameConnector || !this.onGameRequest || !short(p.sdp, 16384)) return reply("reject", { reason: "unavailable" });
-      const name = sanitizeName(p.name);
-      const decision = this.onGameRequest({ from: info.id, listingId: p.listingId, secret: p.secret ?? null, name });
-      if (!decision || !decision.accept) return reply("reject", { reason: (decision && decision.reason) || "rejected" });
-      try {
-        const answer = await this.gameConnector.answer(info.id, p.sdp);
-        await reply("accept", { sdp: answer.sdp, info: decision.info || null });
-        answer.channels.then(
-          (channels) => this.onGame({ peer: info, name, listingId: p.listingId, channels }),
-          () => this.onGame({ peer: info, name, listingId: p.listingId, channels: null, failed: true })
-        );
-      } catch {
-        await reply("reject", { reason: "failed" });
-      }
-      return undefined;
-    }
-    const pending = this.pendingGames.get(p.cid);
-    if (!pending || pending.owner !== info.id) return undefined;
-    pending.timer();
-    if (pending.resend) pending.resend();
-    this.pendingGames.delete(p.cid);
-    if (p.step === "reject") {
-      if (pending.cancel) pending.cancel();
-      pending.reject(new Error(typeof p.reason === "string" ? p.reason.slice(0, 32) : "rejected"));
-    } else if (p.step === "accept" && short(p.sdp, 16384)) {
-      const meta = p.info && isRuleset(p.info.ruleset) && (p.info.color === "white" || p.info.color === "black")
-        ? { ruleset: p.info.ruleset, color: p.info.color, name: sanitizeName(p.info.name) }
-        : null;
-      if (!meta) {
-        if (pending.cancel) pending.cancel();
-        pending.reject(new Error("bad-accept"));
-        return undefined;
-      }
-      pending.finish(p.sdp).then((channels) => pending.resolve({ peer: info, channels, info: meta }), pending.reject);
     }
     return undefined;
   }

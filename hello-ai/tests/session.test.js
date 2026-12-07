@@ -57,6 +57,27 @@ test("human move + computer reply; snapshot exposes chat-ready context", () => {
   assert.match(snapshot.notation, /^w /);
 });
 
+test("a frozen game accepts no moves from either side until reconfigured", () => {
+  const { session, events, scheduler } = setup();
+  const frozen = [];
+  session.bus.on("game:frozen", (detail) => frozen.push(detail));
+  session.configure({ ruleset: "british", humanColor: "white" });
+  session.start();
+  assert.equal(session.freeze("conflict"), true);
+  assert.equal(session.freeze("conflict"), false, "already frozen");
+  assert.deepEqual(frozen, [{ reason: "conflict" }]);
+  assert.equal(session.isHumanTurn(), false);
+  const [from, moves] = [...session.getLegalMoves()][0];
+  assert.equal(session.tryMove(from, moves[0].to).valid, false);
+  assert.equal(session.applyOpponentMove(from, moves[0].to).valid, false);
+  assert.equal(session.state.turn, "white", "no move was applied");
+  session.restore({ ruleset: "british", humanColor: "white", log: [] });
+  assert.equal(session.frozen, null);
+  assert.equal(session.isHumanTurn(), true);
+  assert.equal(scheduler.pending, 0);
+  assert.ok(events.every((e) => e.type !== "game:move"));
+});
+
 test("rulesets and colours cannot change mid-game", () => {
   const { session } = setup();
   session.configure({ ruleset: "british" });

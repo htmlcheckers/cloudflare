@@ -31,9 +31,16 @@ export class PeerChatController {
     channel.onclose = () => {
       if (!this.blocked) this.#notice(this.i18n.t("onlineOpponentLeft"));
       this.panel.setPending(true);
+      this.panel.setPresence("disconnected");
     };
+    this.panel.setPresence("connected");
     this.#notice(this.i18n.t("onlineChatWarning"));
     this.#mountControls();
+  }
+
+  /** Opponent link state from the game connection ("connected", "reconnecting", "disconnected"). */
+  setPresence(state) {
+    this.panel.setPresence(state);
   }
 
   dispose() {
@@ -48,6 +55,7 @@ export class PeerChatController {
       this.controls = null;
     }
     this.panel.setPending(true);
+    this.panel.setPresence(null);
   }
 
   setMuted(muted) {

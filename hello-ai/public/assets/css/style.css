@@ -126,10 +126,41 @@ body {
   font-size: 16px;
 }
 
+.chat-header-side {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
 #chat-persona {
   color: rgba(255, 245, 227, 0.75);
   font-size: 12px;
 }
+
+#chat-presence {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: rgba(255, 245, 227, 0.75);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+#chat-presence[hidden] {
+  display: none;
+}
+
+#chat-presence::before {
+  content: "";
+  width: 0.55em;
+  height: 0.55em;
+  border-radius: 50%;
+  background: #62d879;
+}
+
+#chat-presence[data-connection="reconnecting"]::before { background: #ffc247; }
+#chat-presence[data-connection="disconnected"]::before { background: #f05b56; }
 
 #chat-log {
   display: flex;
