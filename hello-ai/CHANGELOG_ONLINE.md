@@ -200,6 +200,7 @@ Format: **what changed / how to verify / how to roll back**.
 - Roll back: restore the `push-local-tail` branch in `online.js` to a single branch; revert the `ack` lines in `remote-opponent.js`; revert the test file.
 
 ## Room S6 - Cleanup at game end (code)
+- Owner confirmed the S6 step (Q3 option B).
 - Server (`src/game-room.js`): new `confirm` op (`POST /api/games/:id/confirm`, seat proof required, route in `src/games.js`). The first confirm of a finished game sets `confirmedAt`; the room then expires 24 h later (`CONFIRMED_RETENTION_MS`). When both seats have confirmed, the room is deleted at once (`storage.deleteAll()` then `deleteAlarm()`, because `deleteAll()` keeps the alarm unless the compat flag `delete_all_deletes_alarm` is set). `#save` and `alarm()` both use `#expiresAt(room)`. A confirm on a waiting room returns 409 `waiting`. A confirm on a room in play does not shorten its retention.
 - Client: `net/games-client.js` `confirm(id, { seat, secret })`. `online.js` `game:over` handler calls `confirmFinishedGame(record)`: the local record is removed when the response says `peerConfirmed`, or after `FINISHED_CONFIRM_GRACE_MS` (60 s). Records without `seatSecret` or `myColor` are not confirmed and keep the existing behaviour.
 - Rematch is unaffected: it travels over the peer channel (`state.remote`), and a rematch creates a new game id.
@@ -218,6 +219,7 @@ Format: **what changed / how to verify / how to roll back**.
 - Roll back: restore the `waiting` check at the top of `#push` in `src/game-room.js`; the two new tests then fail, as expected.
 
 ## Room S4 - Lobby stops carrying live games (code)
+- Owner confirmed the S4 step (Q5 and the leaf-mode removal).
 - Removed the lobby mesh game path. `net/mesh.js`: no `game` routing, `requestGame`, `#onGameSignal`, `pendingGames`, `seenJoins`, `gameTimeoutMs`/`resendMs`. `net/node.js`: `encodeInvite`/`parseInvite`, the mesh-private hosting branch, legacy `#join`/`#ownerGame`, `gameConnector`, `onGame`. `online.js`: v1 `joinInvite`, `joinListing`, `startGame`, `ensureLegacyGameRoom`, the `onSeatHash` hook. `app/remote-opponent.js` no longer sends `seatHash` in hello, and `net/protocol.js` no longer parses it.
 - Only room listings are joinable: the lobby filters out listings without `room`, and `quickMatch({ruleset, joinRoom})` claims room listings only. A v1 `#join=` link now shows the expired-invite message (`bad-invite` → `onlineInviteExpired`).
 - Leaf mode removed (owner chose to simplify): `setLeaf`, `leaf`, `leafDegree` in `net/mesh.js`; `setPlaying`, `playing` in `net/node.js`. A lobby node keeps its normal link count and keeps greeting and forwarding during a game. Room play never used the lobby links, so it is unaffected. Kept on purpose: `connectors.game` (room games' RTC); `saveInitialRecord`, `randomGameId`, `randomSecret` (rematch).

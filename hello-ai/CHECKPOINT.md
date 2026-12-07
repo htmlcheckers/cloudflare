@@ -6,7 +6,7 @@ Handoff note for a fresh session. Read this first, then `GAME_ROOM_PLAN.md` (pla
 
 - Repo: `g:/projet/cloudflare/hello-ai` (git root is `g:/projet/cloudflare`). Branch `main`.
 - Last user commit: `23baa55 step 1 to 4`. Nothing from this work is committed yet.
-- Uncommitted (intended, not yet committed): `CHANGELOG_ONLINE.md`, `GAME_ROOM_PLAN.md`, `src/game-room.js`, `tests/games.test.js`, `tests/online-ui.test.js`. Plus the earlier G0 and room change sets, which the user has also not committed. Run `git status` before editing. Do not commit unless asked.
+- Last user commit: `cab642e yolo` (contains the S4 code and leaf-mode removal in `net/mesh.js` and `net/node.js`). Uncommitted: S6 (`src/game-room.js`, `src/games.js`, `net/games-client.js`, `online.js`, `tests/games.test.js`, docs) and the `seatHash` cleanup in `net/protocol.js`. Run `git status` before editing. Do not commit unless asked.
 - `npm test`: 241 pass, 0 fail (last run). Known timing flake: `tests/mesh-sim.test.js` "80 peers form a connected, bounded-degree mesh…" can fail in a full parallel run. It passes on rerun and on its own.
 
 ## What is done
@@ -19,13 +19,15 @@ Target design: only the two browsers persist and sync by default (peer-first). T
 - **S1 (code):** polling policy in `net/game-rendezvous.js`. Fixed 30 s while alone (`DEFAULT_POLL_MS`), no polling while connected, immediate poll on `connectionLost()`.
 - **S2+S3 (code, one change set):** public hosting and claim through the room. Listings carry `room` and `claim`. Mesh joins of room games are refused. Claims go through `claimRoomListing` → `joinRoomInvite`.
 - **C (code):** reconnect ordering. A reconnecting player's tail stays in the outbox and goes to the peer over P2P. The server push is only a fallback. Receivers send `ack` (`app/remote-opponent.js`).
+- **S4 (code, owner confirmed):** lobby is discovery only. Legacy mesh game path, v1 invite join, and leaf mode removed. Only room listings are joinable. Changelog: `Room S4` entry.
+- **S6 (code, owner confirmed):** cleanup at game end. `confirm` op; room deleted on both-seat confirm (`deleteAll()` plus `deleteAlarm()`); 24 h fallback after the first confirm; client removes the local record on peer confirm or after 60 s. Changelog: `Room S6` entry. `npm test`: 240 pass.
 - **S5 (code):** moves before the first handshake. `src/game-room.js` `#push` no longer rejects `waiting`. The host can push its own move while the invite is open. `#event` still refuses `waiting`. Tests: `tests/games.test.js` (S5 case) and `tests/online-ui.test.js` (probe, now a real test).
 
 ## Owner decisions (Q1–Q5)
 
 - Q1: push each move to the backend before the handshake.
 - Q2: public listings stay in the lobby until claimed.
-- Q3: delete the room after both seats confirm, with a 24 h alarm fallback. Not yet recorded in `docs/persistence-decisions.md` §4. Do this before S6.
+- Q3: delete the room after both seats confirm, with a 24 h alarm fallback. Recorded in `docs/persistence-decisions.md` (§1 and Q3). Implemented in S6.
 - Q4: waiting rooms expire 1 h after the creator's last poll.
 - Q5: stop creating lobby-only live games (S4).
 
@@ -35,7 +37,7 @@ The owner's last message was "a". I read it as option (a), S5, which was the fir
 
 ## Next steps
 
-1. **S4:** stop creating lobby-only live games. Remove the lobby channel path (`#ownerGame`, `#join` in `net/node.js`), and remove the legacy mesh join path (`joinListing`, `requestGame`, `ensureLegacyGameRoom`). Check `tests/online-game.test.js` and `tests/mesh-sim.test.js` first. Ask before starting if the owner has not confirmed.
+1. **S4:** done (owner confirmed).
 2. **Conflict reconcile (§12 row 10, `RESUMABLE_GAMES_PLAN.md` §7):**
    - `app/resume.js` `reconcile`: replace `use-server` and `dropOutbox: true` with a conflict action.
    - `app/game-session.js`: add `freeze(reason)`.
@@ -43,7 +45,7 @@ The owner's last message was "a". I read it as option (a), S5, which was the fir
    - `online.js` `applyRendezvousSnapshot` (~L960–1000): on a tail gap or an invalid move, freeze and show the conflict instead of only setting `onlineResumeDiverged`.
    - Locales: replace `onlineResumeDiverged` in `locales/en.js`, `locales/fr.js`, and `public/assets/js/locales/`.
    - Tests: `tests/resume.test.js` (~L30–88).
-3. **S6:** cleanup at game end. Read the Cloudflare docs for DO storage deletion and alarms first. Record the Q3 fallback in `docs/persistence-decisions.md` §4 first.
+3. **S6:** done (owner confirmed).
 4. **S8:** docs and manual test (`ONLINE_README.md`, `docs/online-manual-test.md`).
 
 Each step needs: `npm test` before and after, a `CHANGELOG_ONLINE.md` entry (what changed, how to verify, how to roll back), and a status-line update in `GAME_ROOM_PLAN.md`.
