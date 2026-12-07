@@ -161,7 +161,7 @@ export async function handleOnline(request, env, deps = {}) {
       if (!env.CERT_PUBLIC_KEY) return jsonResponse(cors, { error: "unavailable" }, 503);
       try {
         const pub = JSON.parse(env.CERT_PUBLIC_KEY);
-        return jsonResponse(cors, { kid: env.CERT_KEY_ID || "1", pub });
+        return jsonResponse(cors, { kid: env.CERT_KEY_ID || "1", pub, now });
       } catch {
         return jsonResponse(cors, { error: "unavailable" }, 503);
       }
@@ -179,7 +179,7 @@ export async function handleOnline(request, env, deps = {}) {
       const id = await peerIdOf(body.sp, body.ap);
       const cert = await signer.sign({ v: 1, id, sp: body.sp, ap: body.ap, shard, iat: now, exp: now + CERT_LIFETIME_MS });
       const { token, exp } = await issueToken(env, id, shard, now);
-      return jsonResponse(cors, { token, expiresAt: exp, cert, shard });
+      return jsonResponse(cors, { token, expiresAt: exp, cert, shard, now });
     }
 
     // everything below needs a session

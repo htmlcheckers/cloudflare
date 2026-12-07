@@ -28,9 +28,9 @@ const waitUntil = async (condition, timeoutMs = 5000) => {
   throw new Error("timed out waiting for rendezvous");
 };
 
-async function makePeer(env, keys) {
-  const client = new BootstrapClient({ fetchImpl: workerFetch(env) });
-  const suite = createSuite({ serverPublicJwk: keys.publicJwk });
+async function makePeer(env, keys, skewMs = 0) {
+  const client = new BootstrapClient({ fetchImpl: workerFetch(env), now: () => Date.now() + skewMs });
+  const suite = createSuite({ serverPublicJwk: keys.publicJwk, now: () => client.now() });
   const { pub } = await client.keys();
   const identity = await suite.generateIdentity();
   const session = await client.session({ sp: identity.sp, ap: identity.ap });
@@ -78,8 +78,8 @@ function makeRoomSide({ dom, rtc, color, name, storage, fetchImpl, seed }) {
 
 test("room rendezvous connects at different reopen times through encrypted Worker signals", { timeout: 15000 }, async () => {
   const { env, keys } = await makeEnv();
-  const white = await makePeer(env, keys);
-  const black = await makePeer(env, keys);
+  const white = await makePeer(env, keys, 10 * 60 * 1000);
+  const black = await makePeer(env, keys, -10 * 60 * 1000);
   await white.games.create({
     id: ID,
     ruleset: "british",
@@ -97,13 +97,13 @@ test("room rendezvous connects at different reopen times through encrypted Worke
     gatherMs: 200,
     openMs: 2000
   }).game;
-  const realClock = {
-    now: () => Date.now(),
+  const clockFor = (client) => ({
+    now: () => client.now(),
     after(ms, callback) {
       const timer = setTimeout(callback, ms);
       return () => clearTimeout(timer);
     }
-  };
+  });
   const whiteConnections = [];
   const blackConnections = [];
   const whiteClient = new GameRendezvous({
@@ -114,7 +114,7 @@ test("room rendezvous connects at different reopen times through encrypted Worke
     id: ID,
     seat: "white",
     secret: WHITE_SECRET,
-    clock: realClock,
+    clock: clockFor(white.client),
     pollMs: 20,
     onConnected: (connection) => whiteConnections.push(connection)
   });
@@ -134,7 +134,7 @@ test("room rendezvous connects at different reopen times through encrypted Worke
       id: ID,
       seat: "black",
       secret: BLACK_SECRET,
-      clock: realClock,
+      clock: clockFor(black.client),
       pollMs: 20,
       onConnected: (connection) => blackConnections.push(connection)
     });

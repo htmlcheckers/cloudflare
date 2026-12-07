@@ -174,7 +174,7 @@ export function createOnline({
       view.setStatus({ state: "failed" });
       throw error;
     }
-    const suite = createSuite({ serverPublicJwk: pub });
+    const suite = createSuite({ serverPublicJwk: pub, now: () => client.now() });
     const connectors = createRtcConnectors({
       getIceServers: (kind) => client.iceServers(kind),
       getIceTransportPolicy: (kind) => kind === "game" && state.hideIp ? "relay" : "all",
@@ -231,7 +231,7 @@ export function createOnline({
       turnForMesh: config.turnForMesh === true
     });
     const { pub } = await client.keys();
-    const suite = createSuite({ serverPublicJwk: pub });
+    const suite = createSuite({ serverPublicJwk: pub, now: () => client.now() });
     const identity = await suite.generateIdentity();
     const sessionData = await client.session({ sp: identity.sp, ap: identity.ap });
     identity.cert = sessionData.cert;
@@ -941,7 +941,7 @@ export function createOnline({
       id: record.id,
       seat,
       secret: record.seatSecret,
-      clock,
+      clock: { now: () => context.client.now(), after: (ms, fn) => clock.after(ms, fn) },
       getHaveRev: () => session.snapshot().rev,
       onSnapshot: applyRendezvousSnapshot,
       onStatus: (status) => {

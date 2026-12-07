@@ -172,9 +172,11 @@ export class GamesClient {
    * Append steps. 200 -> { rev, notation, status, result }. Failures:
    * conflict (409 conflict/ahead, data: { rev, tail }), terminal 422 (data: { rejectedAt, error }).
    */
-  push(id, { seat, secret, baseRev, steps }) {
+  push(id, { seat, secret, baseRev, steps, replace = false }) {
     gameId(id);
-    return this.#post(`/api/games/${id}/push`, { ...seatProof({ seat, secret }), baseRev: revision(baseRev, "baseRev"), steps: cleanSteps(steps) });
+    const body = { ...seatProof({ seat, secret }), baseRev: revision(baseRev, "baseRev"), steps: cleanSteps(steps) };
+    if (replace === true) body.replace = true;
+    return this.#post(`/api/games/${id}/push`, body);
   }
 
   /** Poll and heartbeat. @returns {Promise<{rev, notation, status, result, tail, peer, signals, ...}>} */

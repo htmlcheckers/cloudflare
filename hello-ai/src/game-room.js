@@ -323,6 +323,20 @@ export class GameRoom {
     }
 
     const { baseRev, steps } = body;
+    if (body.replace === true) {
+      // Rollback "keep my version": the sender's full log (baseRev 0) replaces the stored log.
+      // Checked below like any other push (MACs, rules). Only while the game is still playing.
+      if (baseRev !== 0 || room.status !== "playing") {
+        return Response.json({ error: "replace-refused", rev: room.rev, tail: [] }, { status: 409 });
+      }
+      const fresh = replay(room.ruleset, []).state;
+      room.log = [];
+      room.macs = [];
+      room.rev = fresh.revision;
+      room.notation = fresh.toNotation();
+      room.turn = fresh.turn;
+      room.drawOffer = null;
+    }
     const tailFrom = (rev) =>
       room.log.slice(rev).map(([from, to], idx) => ({
         rev: rev + idx + 1,
@@ -475,7 +489,8 @@ export class GameRoom {
       moveTimeoutMs: room.moveTimeoutMs,
       abandonAfterMs: room.abandonAfterMs,
       peer: publicSeat(room.seats[peerColor]),
-      signals
+      signals,
+      now
     });
   }
 
