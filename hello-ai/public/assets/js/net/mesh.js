@@ -4,7 +4,6 @@ import { sanitizeName } from "./protocol.js";
 
 export const MESH_DEFAULTS = Object.freeze({
   degree: 4, // target number of live links
-  leafDegree: 2, // while playing
   maxDegree: 8,
   budgetRate: 1000, // bytes/s sustained, per link, outbound
   budgetBurst: 8000,
@@ -53,7 +52,6 @@ export class Mesh {
     this.seenSig = new SeenCache({ now: this.now });
     this.timers = new Set();
     this.local = null; // { seq, listings }
-    this.leaf = false;
     this.stopped = false;
     this.changeTimer = null;
     this.stats = { out: 0, in: 0, sigForwarded: 0 };
@@ -115,16 +113,6 @@ export class Mesh {
 
   listings() {
     return this.table ? this.table.listings() : [];
-  }
-
-  /** Leaf mode (while playing): fewer links, no forwarding, no refreshing. */
-  setLeaf(leaf) {
-    this.leaf = Boolean(leaf);
-    if (this.leaf) {
-      if (this.refreshCancel) this.refreshCancel();
-    } else if (this.local && this.local.alive) {
-      this.publish(this.local.listings, { alive: true });
-    }
   }
 
   // --- links ---------------------------------------------------------------
@@ -366,7 +354,7 @@ export class Mesh {
       have.timer();
       this.haves.delete(rec.owner);
     }
-    if (!this.leaf) this.#spread(rec, ls.id);
+    this.#spread(rec, ls.id);
     this.#changed();
     return undefined;
   }
@@ -448,7 +436,7 @@ export class Mesh {
   }
 
   #repair() {
-    const target = this.leaf ? this.cfg.leafDegree : this.cfg.degree;
+    const target = this.cfg.degree;
     const inflight = this.pendingLinks.size;
     let missing = target - this.links.size - inflight;
     if (missing <= 0 || this.pendingLinks.size >= this.cfg.maxPendingLinks) return;
@@ -487,7 +475,7 @@ export class Mesh {
     this.#changed();
     if (this.refreshCancel) this.refreshCancel();
     this.refreshCancel = null;
-    if (alive && !this.leaf && !this.stopped) {
+    if (alive && !this.stopped) {
       this.refreshCancel = this.clock.after(this.cfg.refreshMs, () => this.publish(this.local.listings, { alive: this.local.alive }));
       this.timers.add(this.refreshCancel);
     }
@@ -593,7 +581,7 @@ export class Mesh {
 
   async #onLinkSignal(info, p) {
     if (p.step === "offer") {
-      const refuse = this.stopped || this.leaf && this.links.size >= this.cfg.leafDegree || this.links.has(info.id) || this.links.size >= this.cfg.maxDegree || !short(p.sdp, 16384);
+      const refuse = this.stopped || this.links.has(info.id) || this.links.size >= this.cfg.maxDegree || !short(p.sdp, 16384);
       if (refuse) return this.sendSignal(info.id, { k: "link", step: "decline", cid: p.cid }).catch(() => {});
       const answer = await this.connector.answer(info.id, p.sdp);
       await this.sendSignal(info.id, { k: "link", step: "answer", cid: p.cid, sdp: answer.sdp });

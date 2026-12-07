@@ -37,7 +37,7 @@ new tests use your `tests/helpers.js` exports `manualScheduler`, `memoryBackend`
 |---|---|---|
 | Game | `app/opponent.js`, `app/remote-opponent.js`, `app/game-session.js` | `ComputerOpponent` extracted; `RemoteOpponent` speaks hello/move/resign/draw/rematch/ping; every move is validated by the engine; position check at the end of each turn; `finish()` adds resign/draw/abandon/desync endings |
 | Chat | `chat/peer-chat-controller.js` | human chat on its own data channel: sanitising, 280 chars, rate limit, link/number screening, mute, block, report payload |
-| Mesh | `net/mesh.js`, `net/gossip.js`, `net/greeter.js`, `net/node.js` | partial mesh (4 links), Plumtree-style eager/lazy gossip, anti-entropy digests, per-link byte budget, routed end-to-end encrypted signaling, rotating greeters, leaf mode while playing, island healing |
+| Mesh | `net/mesh.js`, `net/gossip.js`, `net/greeter.js`, `net/node.js` | partial mesh (4 links), Plumtree-style eager/lazy gossip, anti-entropy digests, per-link byte budget, routed end-to-end encrypted signaling, rotating greeters, island healing |
 | Crypto | `net/crypto-suite.js`, `net/canon.js` | WebCrypto: ECDSA P-256 identities and certificates, ECDH+HKDF+AES-GCM for routed signaling |
 | WebRTC | `net/peer-link.js`, `net/sdp.js` | ICE uses public STUN plus optional provider TURN for games, one full offer/answer, candidate validation, selected-pair check and relay diagnostics |
 | Server | `src/online.js`, `src/ice.js`, `src/bootstrap-store.js` | `/api/session`, `/api/keys`, `/api/turn`, `/api/bootstrap/*`; `/api/turn` uses a configurable provider with STUN fallback and a dedicated limiter; `Bootstrap` Durable Object (ephemeral, no listings, no chat) |

@@ -27,7 +27,7 @@ Summary: private games already follow most of the spec. Public games still use t
 
 **Two separate channels, two separate jobs.**
 
-- **Lobby mesh** (`net/mesh.js`, `net/node.js`): discovery only. Publishes listings (room id, ruleset, colour, a claim secret for public rooms). It never carries game moves or game signals. Lobby links are left in leaf mode during a game, as now.
+- **Lobby mesh** (`net/mesh.js`, `net/node.js`): discovery only. Publishes listings (room id, ruleset, colour, a claim secret for public rooms). It never carries game moves or game signals. Lobby links are not changed by playing; a game runs on its own connection.
 - **Game room** (`src/game-room.js`, one Durable Object per room): the only place where a game is created, claimed, signalled and cleaned up. Game WebRTC is set up here, per room, by `GameRendezvous`.
 
 **Lifecycle of a room:**
@@ -92,7 +92,7 @@ Rule for every step: `npm test` before and after; new client modules go in `publ
 - Verify: `online-e2e` public quick match and race.
 - Roll back: restore `joinListing` for public listings.
 
-**S4. Lobby is discovery only (point 9).** Remove the lobby channel path for live games: `#ownerGame` and `#join` no longer hand `channels` to `onGame`; game channels come only from `GameRendezvous`. Lobby `setPlaying` keeps leaf mode.
+**S4. Lobby is discovery only (point 9).** Remove the lobby channel path for live games: `#ownerGame` and `#join` no longer hand `channels` to `onGame`; game channels come only from `GameRendezvous`. Leaf mode (`setPlaying`/`setLeaf`) is removed.
 - Tests: `tests/online-game.test.js` (no lobby channel is used for a live game); `tests/mesh-sim.test.js` (listing still works without game channels).
 - Verify: `online-e2e` four peers, listing, quick match, moves.
 - Roll back: restore `#ownerGame` / `#join` channel handoff.

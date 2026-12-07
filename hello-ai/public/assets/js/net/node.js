@@ -41,7 +41,6 @@ export class OnlineNode {
     this.onStatus = onStatus;
     this.state = "idle"; // idle | connecting | seed | online | stopped | failed
     this.games = new Map(); // listing id -> { id, ruleset, color, visibility, secret, locked }
-    this.playing = false;
     this.timers = new Set();
     this.mesh = null;
     this.greeter = null;
@@ -87,7 +86,7 @@ export class OnlineNode {
         clock: this.clock,
         peerId: me.id,
         shard: me.shard,
-        eligible: () => this.visible() && !this.playing,
+        eligible: () => this.visible(),
         config: this.greeterConfig,
         randomId: () => this.suite.randomId(6)
       });
@@ -147,22 +146,13 @@ export class OnlineNode {
         this.pausedByHidden = false;
         this.start().catch(() => {});
       }
-    } else if (!this.hiddenTimer && !this.playing && this.state !== "stopped" && this.state !== "idle") {
+    } else if (!this.hiddenTimer && this.state !== "stopped" && this.state !== "idle") {
       this.hiddenTimer = this.clock.after(this.cfg.hiddenLeaveMs, () => {
         this.hiddenTimer = null;
         this.pausedByHidden = true;
         this.stop();
       });
     }
-  }
-
-  /** Playing a game: keep a couple of links, stop forwarding and greeting. */
-  setPlaying(playing) {
-    this.playing = Boolean(playing);
-    if (!this.mesh) return;
-    this.mesh.setLeaf(this.playing);
-    if (this.playing && this.greeter) this.greeter.stop();
-    else if (this.greeter && !this.stopped) this.greeter.start();
   }
 
   // --- bootstrap and upkeep ----------------------------------------------------

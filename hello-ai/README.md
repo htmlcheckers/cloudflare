@@ -33,7 +33,7 @@ flowchart LR
 2. **Find the mesh.** The browser uses `POST /api/bootstrap/join` to obtain up to two WebRTC offers from rotating greeter peers. It answers those offers and reports the answers with `POST /api/bootstrap/answer`. It periodically sends `POST /api/bootstrap/greet` while acting as a greeter, and `POST /api/bootstrap/leave` when it stops.
 3. **Build the lobby mesh.** Peers authenticate with membership certificates over direct WebRTC data channels. They exchange signed presence records that list open public games. If records arrive over an eager/lazy gossip link, anti-entropy digests and shuffles repair missing or stale information. Private invite links are also carried by the mesh; they contain the host certificate, game ID, and secret.
 4. **Open a game.** The host publishes a game listing. A guest asks the host through an encrypted, routed WebRTC signal. The signal creates a separate direct game connection with two ordered data channels: `game` for protocol messages and `chat` for peer chat. The host and guest exchange and validate moves locally, while game state is checked for desynchronization.
-5. **Keep and leave.** While waiting, the browser refreshes its presence and re-anchors to the bootstrap service periodically. While playing, it becomes a leaf peer, keeps fewer links, and stops forwarding and greeting traffic. Closing or leaving the game withdraws the listing.
+5. **Keep and leave.** While waiting, the browser refreshes its presence and re-anchors to the bootstrap service periodically. Playing runs on its own connection and does not change the lobby links. Closing or leaving the game withdraws the listing.
 
 #### HTTP APIs
 
