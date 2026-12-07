@@ -1,6 +1,6 @@
 # Game rooms: handshake separated from the lobby
 
-Status: planning record, updated per step. Code steps done: S1 (polling), S2+S3 (public hosting and claim through the room). Written against the repo after the peer-first change sets (G0 alignment 1 and 2, see `CHANGELOG_ONLINE.md`).
+Status: planning record, updated per step. Code steps done: S1 (polling), S2+S3 (public hosting and claim through the room), C (reconnect ordering), S5 (pre-handshake push). Written against the repo after the peer-first change sets (G0 alignment 1 and 2, see `CHANGELOG_ONLINE.md`).
 
 Scope: the ten points of the product spec (room creation, waiting state, claim, signalling, real-time versus backend turns, sync, polling, lobby separation, cleanup). Persistence and reconciliation details stay in `RESUMABLE_GAMES_PLAN.md` and `docs/persistence-decisions.md`. Where this plan changes one of those, the change is listed in section 4.
 
@@ -68,7 +68,7 @@ The original options are kept below for reference.
 
 ## 4. Change sets (one step each, each with a changelog entry)
 
-Status: S0 done (docs). S1 done (code, polling policy). S2+S3 done together (code, one change set; see CHANGELOG_ONLINE.md "Room S2+S3"). Next: S4 (lobby-only live games stop being created; legacy mesh path removed), then C (reconnect ordering).
+Status: S0 done (docs). S1 done (code, polling policy). S2+S3 done together (code, one change set; see CHANGELOG_ONLINE.md "Room S2+S3"). Next: S4 (lobby-only live games stop being created; legacy mesh path removed), then the conflict step (§12 row 10 and RESUMABLE_GAMES_PLAN §7).
 
 Rule for every step: `npm test` before and after; new client modules go in `public/index.html` and `NEW_MODULES`; strings in EN and FR (`locales/en.js`, `locales/fr.js`, and `public/assets/js/locales/`); layering tests green. Any Durable Object, alarm or wrangler change first reads the current Cloudflare docs (`AGENTS.md`).
 

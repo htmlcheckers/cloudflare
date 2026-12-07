@@ -198,3 +198,11 @@ Format: **what changed / how to verify / how to roll back**.
 - `npm test`: 239 pass, 0 fail.
 - Verify: `node --test tests/game-rendezvous.test.js`; `npm test`.
 - Roll back: restore the `push-local-tail` branch in `online.js` to a single branch; revert the `ack` lines in `remote-opponent.js`; revert the test file.
+
+## Room S5 - Moves before the first handshake (code)
+- `src/game-room.js` `#push`: the `waiting` rejection (409) is removed. A host in an invite room can now push its own move before anyone joins. The seat is still authenticated (`#authenticate`), and each step still needs the mover's seat secret, a valid MAC, and a legal move. A lone host can only push the move whose turn it is, because the opponent's seat does not exist yet (`missing-mover-secret`). `#event` (resign, draw) still refuses `waiting`.
+- Client: no change needed. A waiting host's `sendMove` already pushes at once (`createOfflineRemote` throws on `send`, so `pushPending` runs). The joiner receives the move through `sync` (`tail`).
+- Tests: `tests/games.test.js` new test "S5 a host can push its own move while the invite is waiting, and a joiner receives it" (the test failed with `409 waiting` before the change). `tests/online-ui.test.js` new test "a move made before anyone joins is pushed to the server, and a later joiner sees it" (two browsers; the server accepts A's move with 200 before B joins; B reaches revision 1).
+- `npm test`: 241 pass, 0 fail. One earlier run hit the known `mesh-sim` flake ("80 peers form a connected…"); it passed on three reruns.
+- Verify: `node --test tests/games.test.js tests/online-ui.test.js`.
+- Roll back: restore the `waiting` check at the top of `#push` in `src/game-room.js`; the two new tests then fail, as expected.

@@ -296,9 +296,6 @@ export class GameRoom {
   }
 
   async #push(room, body, now) {
-    if (room.status === "waiting") {
-      return Response.json({ error: "waiting" }, { status: 409 });
-    }
     if (!Number.isInteger(body.baseRev) || body.baseRev < 0 || !Array.isArray(body.steps) || body.steps.length > 200) {
       return Response.json({ error: "bad-request" }, { status: 400 });
     }

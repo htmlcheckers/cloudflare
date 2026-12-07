@@ -454,3 +454,69 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
     for (const x of [A, B]) x.gameEl.replaceChildren();
   }
 });
+
+test("a move made before anyone joins is pushed to the server, and a later joiner sees it", { timeout: 60000 }, async () => {
+  const { env } = await makeEnv({});
+  const serverFetch = workerFetch(env, {});
+  const pushStatuses = [];
+  const fetchImpl = (url, init) => serverFetch(url, init).then((r) => {
+    if (String(url).includes("/push")) pushStatuses.push(r.status);
+    return r;
+  });
+  const rtc = makeFakeRtc();
+  const fast = {
+    greeter: { epochMs: 400, tickMs: 80, hotMs: 30, minUptimeMs: 0 },
+    config: { maintainMs: 150, isolatedMs: 1500, retryMinMs: 250, retrySpreadMs: 250, anchorMs: 0 },
+    mesh: { digestMs: 400, shuffleMs: 250, repairMs: 120, sweepMs: 400, linkTimeoutMs: 3000, gameTimeoutMs: 5000, resendMs: 1000, refreshMs: 2000, graftMs: 150 }
+  };
+  const make = (suffix, name, locationRef) => {
+    const bus = new EventBus();
+    const session = new GameSession({ bus, scheduler: manualScheduler() });
+    const gameEl = doc.getElementById(`game${suffix}`);
+    const center = doc.getElementById(`center${suffix}`);
+    const panel = fakePanel(center);
+    const store = new Map([["onlineName", name]]);
+    const online = createOnline({
+      doc, config: {}, session, bus, i18n, panel, gameEl, center,
+      storage: { get: (k, d) => (store.has(k) ? store.get(k) : d), set: (k, v) => store.set(k, v) },
+      fetchImpl,
+      RTC: rtc.FakePC,
+      locationRef,
+      clipboard: { writeText: async () => {} },
+      onGameStarted: () => {},
+      nodeOptions: fast,
+      rendezvousOptions: { pollMs: 100 }
+    });
+    return { session, gameEl, online };
+  };
+  const locA = { origin: "https://game.test", pathname: "/", hash: "" };
+  const locB = { origin: "https://game.test", pathname: "/", hash: "" };
+  const A = make("A", "Ann", locA);
+  const B = make("B", "Bob", locB);
+  try {
+    A.online.open();
+    await until(() => /onlineStatusSeed|onlineStatusOnline/.test(A.gameEl.querySelector(".lobby-status")?.textContent || ""), 5000, "A lobby ready");
+    A.gameEl.querySelector("#lobby-visibility").value = "private";
+    A.gameEl.querySelector("#lobby-ruleset").value = "british";
+    A.gameEl.querySelector("#lobby-color").value = "white";
+    A.gameEl.querySelector("#lobby-host").click();
+    await until(() => A.gameEl.querySelector(".lobby-invite-url")?.value.includes("#join="), 5000, "A invite link");
+    const link = A.gameEl.querySelector(".lobby-invite-url").value;
+    await until(() => A.session.status === "playing", 5000, "A game started");
+
+    const [from, moves] = [...A.session.getLegalMoves()][0];
+    assert.equal(A.session.tryMove(from, moves[0].to).valid, true);
+    await until(() => pushStatuses.length === 1, 5000, "A's first move pushed while alone");
+    assert.equal(pushStatuses[0], 200, "the server accepted A's move before anyone joined");
+
+    locB.hash = link.slice(link.indexOf("#"));
+    B.online.open();
+    await until(() => B.session.status === "playing", 10000, "B joined the invite");
+    await until(() => B.session.state.revision === 1, 5000, "B received A's move");
+    assert.equal(B.session.state.revision, 1, "B received A's move");
+    assert.equal(B.session.state.toNotation(), A.session.state.toNotation());
+  } finally {
+    A.online.stop?.(); B.online.stop?.();
+    A.session.dispose(); B.session.dispose();
+  }
+});

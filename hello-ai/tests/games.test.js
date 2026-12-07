@@ -144,6 +144,52 @@ test("G5 push verifies MACs, replay, stale revisions, duplicates, and game over"
   assert.equal(afterOver.status, 409);
 });
 
+test("S5 a host can push its own move while the invite is waiting, and a joiner receives it", async () => {
+  const { env } = await makeEnv();
+  const id = "s5prehand1";
+  const inviteSecret = "invite-secret-s5-123456";
+  const hostSecret = "host-seat-secret-s5-123456";
+  const guestSecret = "guest-seat-secret-s5-123456";
+  const inviteHash = toB64u(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(inviteSecret))));
+  const room = await roomFor(env, id);
+
+  const created = await postRoom(room, "create", {
+    id,
+    ruleset: "british",
+    mode: "live",
+    seats: { white: { name: "Host", secret: hostSecret } },
+    inviteSecretHash: inviteHash
+  });
+  assert.equal(created.status, 200);
+
+  const pushed = await postRoom(room, "push", {
+    seat: "white",
+    secret: hostSecret,
+    baseRev: 0,
+    steps: [{ from: 40, to: 33, mac: await mac(hostSecret, id, 1, 40, 33) }]
+  });
+  assert.equal(pushed.status, 200, JSON.stringify(await pushed.clone().json()));
+  assert.equal((await pushed.json()).rev, 1);
+
+  const secondMove = await postRoom(room, "push", {
+    seat: "white",
+    secret: hostSecret,
+    baseRev: 1,
+    steps: [{ from: 18, to: 14, mac: await mac(hostSecret, id, 2, 18, 14) }]
+  });
+  assert.equal(secondMove.status, 422);
+  assert.equal((await secondMove.json()).error, "missing-mover-secret");
+
+  const joined = await postRoom(room, "join", { inviteSecret, seatSecret: guestSecret, name: "Guest" });
+  assert.equal(joined.status, 200);
+
+  const sync = await postRoom(room, "sync", { seat: "black", secret: guestSecret, haveRev: 0, presence: {} });
+  assert.equal(sync.status, 200);
+  const body = await sync.json();
+  assert.equal(body.rev, 1);
+  assert.deepEqual(body.tail.map((step) => step.rev), [1]);
+});
+
 test("G5 sync and signal mailbox route use TTL and sequence limits", async () => {
   const { env } = await makeEnv();
   const id = "g5mailbox001";
