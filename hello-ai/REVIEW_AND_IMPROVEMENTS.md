@@ -260,6 +260,8 @@ Do this after 2.2 and 3.2, because those two change the same code.
 
 ### 4.1 🔴 British: a man crowned mid-capture keeps capturing (S)
 
+**Status: done.** `applyStep()` now ends a capture when it crowns a British man, even if the resulting king has a backward capture. Added a core regression case for that position; `GameRoom` uses the same replay function.
+
 `core/replay.js` `applyStep` computes `keepTurn` on a provisional state where `GameState.applyMove` has **already crowned** the man (British: `menCaptureBackward` is false so `!keepTurn || !menCaptureBackward` is true). `getCaptureOptions(provisional, to)` then treats it as a king and may find backward captures. In English draughts the move ends on crowning. The path enumeration in `RulesEngine` already stops at promotion; the session check does not.
 
 ```js

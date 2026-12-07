@@ -22,6 +22,7 @@ export function applyStep(engine, state, step) {
   const { from, to } = move;
   const piece = state.squares[from];
   const color = piece.color;
+  const wasMan = !piece.king;
   const wasKing = Boolean(piece.king);
 
   let keepTurn = false;
@@ -34,7 +35,8 @@ export function applyStep(engine, state, step) {
       keepTurn: true,
       revision: state.revision
     });
-    keepTurn = engine.getCaptureOptions(provisional, to).length > 0;
+    const crowned = wasMan && provisional.squares[to].king;
+    keepTurn = !crowned && engine.getCaptureOptions(provisional, to).length > 0;
   }
 
   const capturedPieces = validation.captures.map((square) => ({
