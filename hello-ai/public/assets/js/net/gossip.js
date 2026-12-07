@@ -95,6 +95,14 @@ export async function makePresence({ suite, identity, seq, listings, alive = lis
 }
 
 const LISTING_ID = /^[A-Za-z0-9]{1,8}$/;
+const ROOM_ID = /^[A-Za-z0-9_-]{8,64}$/;
+const CLAIM = /^[A-Za-z0-9_-]{16,64}$/;
+
+/** A listing has either no room, or a room id with its claim secret (both or neither). */
+function roomFieldsOk(l) {
+  if (l.room === undefined) return l.claim === undefined;
+  return ROOM_ID.test(l.room) && CLAIM.test(l.claim);
+}
 
 function validShape(rec, now) {
   if (!rec || rec.t !== "pres" || typeof rec.owner !== "string" || rec.owner.length > 32) return false;
@@ -108,7 +116,8 @@ function validShape(rec, now) {
       typeof l.name === "string" &&
       sanitizeName(l.name, "") === l.name &&
       isRuleset(l.ruleset) &&
-      (l.color === "white" || l.color === "black")
+      (l.color === "white" || l.color === "black") &&
+      roomFieldsOk(l)
   );
 }
 
@@ -168,7 +177,8 @@ export class PresenceTable {
     for (const [owner, { rec }] of this.entries) {
       if (rec.exp <= now) continue;
       for (const l of rec.listings) {
-        out.push({ key: `${owner}:${l.id}`, owner, id: l.id, name: l.name, ruleset: l.ruleset, color: l.color, exp: rec.exp });
+        const room = l.room === undefined ? {} : { room: l.room, claim: l.claim };
+        out.push({ key: `${owner}:${l.id}`, owner, id: l.id, name: l.name, ruleset: l.ruleset, color: l.color, exp: rec.exp, ...room });
       }
     }
     return out.sort((a, b) => a.key.localeCompare(b.key));

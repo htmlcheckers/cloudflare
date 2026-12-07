@@ -483,7 +483,8 @@ export class Mesh {
       id: l.id,
       name: sanitizeName(l.name),
       ruleset: l.ruleset,
-      color: l.color
+      color: l.color,
+      ...(l.room === undefined ? {} : { room: l.room, claim: l.claim })
     }));
     this.local = { seq: (this.local ? this.local.seq : 0) + 1, listings: clean, alive };
     const rec = await makePresence({

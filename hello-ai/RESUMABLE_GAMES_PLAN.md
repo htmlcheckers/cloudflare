@@ -237,6 +237,7 @@ Rate limits (suggested, via the existing `limited()` helper): `games` 60/min/IP,
 
 1. Mover applies the move: checkpoint, then send over P2P with `ack` tracking. Nothing is written to the server.
 2. `ack` within 3 s: the move is delivered; it leaves `outbox`. No server write.
+0. Before the room's first handshake (no channel has ever opened), each move is pushed at once instead (decision Q1; `GAME_ROOM_PLAN.md` S5). After the first handshake, steps 1 to 5 apply.
 3. No `ack` after 3 s, the channel is not `open`, or `send` throws: resend once over P2P. If there is still no `ack`, the move stays in `outbox` and the mover **pushes only that pending turn** (with the opponent's latest turn if the server lacks it, §5.2). UI notice in the opponent bar: "Bob is not connected. Your move is saved; Bob will see it when they come back." (`onlineOpponentAwayMoveSaved`).
 4. Once the push is accepted (200), the move counts as approved and the game may continue. The opponent may now play even though the mover is gone: when Bob's device reads the server state (poll or resume), it applies the mover's turn as accepted drift (§7) and plays its own turn. Bob's own turn is then delivered the same way (P2P first, else push).
 5. The game runs in **async mode** while a side is away: the board stays interactive on the player's turn, and the room is polled with backoff while the tab is visible (5 s growing to 30 s; 60 s when hidden). Polling reads the server; it does not write to it.

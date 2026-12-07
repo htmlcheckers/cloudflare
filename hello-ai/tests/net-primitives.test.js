@@ -7,6 +7,8 @@ import {
   isSuspiciousText, parseChatMessage, parseGameMessage, sanitizeChat, sanitizeName
 } from "../public/assets/js/net/protocol.js";
 import { makeAuthority } from "./helpers/certs.js";
+import { PresenceTable } from "../public/assets/js/net/gossip.js";
+import { OnlineNode } from "../public/assets/js/net/node.js";
 
 const RELAY = "a=candidate:1 1 udp 41885439 198.51.100.7 50000 typ relay raddr 0.0.0.0 rport 0 generation 0";
 const HOST = "a=candidate:2 1 udp 2122260223 192.168.1.20 54321 typ host generation 0";
@@ -102,4 +104,33 @@ test("expired certificates are rejected", async () => {
   assert.ok(await suite.verifyCert(a.cert));
   t += 2000;
   assert.equal(await suite.verifyCert(a.cert), null);
+});
+
+test("a listing names its room and claim together, or neither", async () => {
+  const now = Date.now();
+  const listing = { id: "abc12345", name: "Ann", ruleset: "british", color: "white" };
+  const presence = (l) => ({ t: "pres", owner: "owner1", seq: 1, exp: now + 60000, listings: [l], sig: "x" });
+  const accepts = async (l) => (await new PresenceTable({ suite: null, directory: null, now: () => now }).accept(presence(l), { trusted: true }));
+  const claim = "c".repeat(16);
+  assert.equal(await accepts({ ...listing, room: "room1234", claim }), "new");
+  assert.equal(await accepts({ ...listing, room: "room1234" }), "invalid", "room without claim");
+  assert.equal(await accepts({ ...listing, claim }), "invalid", "claim without room");
+  assert.equal(await accepts({ ...listing, room: "short", claim }), "invalid", "room id too short");
+  assert.equal(await accepts({ ...listing, room: "room1234", claim: "c".repeat(8) }), "invalid", "claim too short");
+
+  const table = new PresenceTable({ suite: null, directory: null, now: () => now });
+  await table.accept(presence({ ...listing, room: "room1234", claim }), { trusted: true });
+  assert.deepEqual(table.listings()[0], { key: "owner1:abc12345", owner: "owner1", id: "abc12345", name: "Ann", ruleset: "british", color: "white", exp: now + 60000, room: "room1234", claim });
+});
+
+test("quick match takes room listings only through the room join", async () => {
+  const roomListing = { owner: "owner1", id: "abc12345", room: "room1234", claim: "c".repeat(16), ruleset: "british", exp: 2 };
+  const node = Object.create(OnlineNode.prototype);
+  node.identity = { id: "me" };
+  node.mesh = { listings: () => [roomListing] };
+  await assert.rejects(node.quickMatch({ ruleset: "british" }), /none-available/, "no room join supplied: skipped");
+  const joined = [];
+  const game = await node.quickMatch({ ruleset: "british", joinRoom: async (l) => (joined.push(l), { color: "black" }) });
+  assert.deepEqual(game, { color: "black" });
+  assert.equal(joined[0], roomListing);
 });

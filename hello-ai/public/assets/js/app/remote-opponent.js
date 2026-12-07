@@ -250,7 +250,9 @@ export class RemoteOpponent {
         return undefined;
       }
       case "ack":
-        this.moveOutbox.acknowledge(msg.rev);
+        // The peer holds every move up to msg.rev. This also clears moves that were
+        // only in storage, such as a pending tail re-sent after a reload.
+        this.moveOutbox.acknowledgeThrough(msg.rev);
         return undefined;
       case "sync-request":
         return this.#sendSteps(msg.fromRev);
@@ -320,6 +322,7 @@ export class RemoteOpponent {
       if (!result.valid) return this.#problem("illegal-move");
     }
     if (msg.more) this.#send({ t: "sync-request", fromRev: session.state.revision });
+    else if (this.peerCaps.has("ack") && msg.steps.length) this.#send({ t: "ack", rev: session.state.revision });
     return undefined;
   }
 

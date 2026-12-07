@@ -253,13 +253,18 @@ export class OnlineNode {
   // --- hosting -------------------------------------------------------------------
 
   #publicListings() {
-    return [...this.games.values()].filter((g) => g.visibility === "public").map((g) => ({ id: g.id, name: this.name, ruleset: g.ruleset, color: g.color }));
+    return [...this.games.values()]
+      .filter((g) => g.visibility === "public")
+      .map((g) => ({ id: g.id, name: this.name, ruleset: g.ruleset, color: g.color, ...(g.room ? { room: g.room.id, claim: g.room.claim } : {}) }));
   }
 
-  /** Host a game. Private games return an invite link payload instead of appearing in the lobby. */
-  async hostGame({ ruleset, color, visibility = "public" }) {
+  /**
+   * Host a game. Private games return an invite link payload instead of appearing in the lobby.
+   * A `room` ({id, claim}) lists a game whose seat is claimed through the server room, not over the mesh.
+   */
+  async hostGame({ ruleset, color, visibility = "public", room = null }) {
     const id = this.suite.randomId(6).replace(/[-_]/g, "x").slice(0, 8);
-    const game = { id, ruleset, color, visibility, secret: visibility === "private" ? this.suite.randomId(16) : null, locked: false };
+    const game = { id, ruleset, color, visibility, secret: visibility === "private" ? this.suite.randomId(16) : null, locked: false, room };
     this.games.set(id, game);
     await this.mesh.publish(this.#publicListings(), { alive: true });
     return {
@@ -275,7 +280,7 @@ export class OnlineNode {
 
   #decide({ listingId, secret }) {
     const game = this.games.get(listingId);
-    if (!game) return { accept: false, reason: "closed" };
+    if (!game || game.room) return { accept: false, reason: "closed" };
     if (game.locked) return { accept: false, reason: "taken" };
     if (game.visibility === "private" && secret !== game.secret) return { accept: false, reason: "forbidden" };
     game.locked = true;
@@ -335,14 +340,21 @@ export class OnlineNode {
     return this.#join({ owner: info.id, listingId: invite.id, secret: invite.secret });
   }
 
-  /** Try the oldest compatible public games one after another. */
-  async quickMatch({ ruleset = null } = {}) {
+  /**
+   * Try the oldest compatible public games one after another. Room-hosted listings are claimed
+   * through `joinRoom(listing)` (supplied by the caller) and are skipped without it.
+   */
+  async quickMatch({ ruleset = null, joinRoom = null } = {}) {
     const candidates = this.mesh
       .listings()
       .filter((l) => l.owner !== this.identity.id && (!ruleset || l.ruleset === ruleset))
       .sort((a, b) => a.exp - b.exp);
     for (const listing of candidates) {
       try {
+        if (listing.room !== undefined) {
+          if (!joinRoom) continue;
+          return await joinRoom(listing);
+        }
         return await this.#join({ owner: listing.owner, listingId: listing.id });
       } catch {
         /* taken, closed or unreachable: try the next one */

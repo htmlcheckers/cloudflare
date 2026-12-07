@@ -19,7 +19,7 @@ Decisions confirmed by the owner (2026-12-06) for [RESUMABLE_GAMES_PLAN.md](../R
 
 - **Checkpoint first:** every validated move (local or received over P2P) is written synchronously to local storage (`checkers_game_v1_<gameId>`, index `checkers_game_index_v1`, and `checkers_last_game_v1`) **before** emitting bus events or sending on the network. Quota failures (`storage.set()` returning `false`) degrade with a warning rather than throwing.
 - **Pending move (`outbox`):** a local move that the opponent has not acknowledged over P2P. It stays in `outbox` until the peer acknowledges it or the server accepts it.
-- **When a push is allowed:** only when the player to move has a pending move and P2P cannot deliver it (channel closed, send error, or no ack after one P2P resend). The push carries the **opponent's most recent turn** if the server lacks it, followed by the player's own pending turn. Nothing else is pushed.
+- **When a push is allowed:** (a) **before the room's first handshake** (no channel has ever opened), every move is pushed at once, because there is no channel yet (decision Q1, `GAME_ROOM_PLAN.md` step S5); (b) after the first handshake, only when the player to move has a pending move and P2P cannot deliver it (channel closed, send error, or no ack after one P2P resend). The push carries the **opponent's most recent turn** if the server lacks it, followed by the player's own pending turn. Nothing else is pushed.
 - **Drift policy (local record `L` vs server record `S`, or vs the peer's record `P`):**
   - Definitions: the *common prefix* is the longest run of steps present at the start of both logs; the *tail* is what follows it.
   - **Equal:** both tails are empty (same `rev` and notation). Continue seamlessly.
@@ -27,6 +27,16 @@ Decisions confirmed by the owner (2026-12-06) for [RESUMABLE_GAMES_PLAN.md](../R
   - **Pending own move:** the local tail is the player's own pending turn and the other side lacks it. Deliver it (P2P first, else push). It is approved and removed from `outbox` only when the peer acknowledges it or the server returns 200.
   - **Conflict:** any other difference, for example two different turns on the same position (offline play on two devices), two turns missing, or the same `rev` with different notation or MACs. **Show an error on screen and freeze the game on that device.** Neither side overwrites the other. Rejecting the last move(s) is a later fix (open decision, see the plan §12).
   - **Server missing (404 / expired):** keep the local checkpoint and continue in P2P-only mode.
+
+## 4. Room lifecycle decisions (`GAME_ROOM_PLAN.md`)
+
+Decided by the owner for the room work in `GAME_ROOM_PLAN.md`. Each item is implemented in its own step.
+
+- **Q1 Moves before the first handshake:** pushed to the server one by one (see section 2). Can be deferred later if it proves too complex.
+- **Q2 Public listings:** stay in the lobby mesh until the game is claimed. A room pushed to the server while unclaimed is an edge case, to be handled later.
+- **Q3 Cleanup at game end:** each browser deletes its local record, and the server deletes the room, only after both players confirm the result. A server alarm is the fallback if one confirmation never arrives.
+- **Q4 Unclaimed rooms:** a waiting room with no creator poll for **1 hour** is deleted.
+- **Q5 Legacy lobby games:** once the room path is in place, no new lobby-only live games are created. Existing ones expire.
 - **Same-device multi-tab conflict guard:** `checkers_game_lock_<id>` lease / `BroadcastChannel` (Step G14) opens a second tab read-only with a notice so two tabs do not race local storage.
 
 ## 3. URLs, identity, and privacy notice plan

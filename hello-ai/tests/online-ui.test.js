@@ -382,7 +382,8 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
       locationRef: { origin: "https://game.test", pathname: "/", hash: "" },
       clipboard: { writeText: async () => {} },
       onGameStarted: () => { started++; },
-      nodeOptions: fast
+      nodeOptions: fast,
+      rendezvousOptions: { pollMs: 100 }
     });
     return { bus, session, gameEl, center, panel, online, started: () => started };
   };
@@ -413,8 +414,7 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
     assert.equal(A.session.ruleset, "british");
     assert.equal(A.session.humanColor, "white");
     assert.equal(B.session.humanColor, "black");
-    assert.equal(A.panel.persona, "Bob");
-    assert.equal(B.panel.persona, "Ann");
+    await until(() => A.panel.persona === "Bob" && B.panel.persona === "Ann", 10000, "peer chat names connected");
     assert.equal(A.started(), 1);
     assert.equal(A.gameEl.querySelector("#lobby"), null, "lobby closed when the game starts");
     assert.equal(A.center.querySelector(".opponent-actions #online-controls-menu"), A.center.querySelector("#online-controls-menu"), "game actions menu appears in the right side of the opponent header");

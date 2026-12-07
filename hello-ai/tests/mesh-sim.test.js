@@ -257,6 +257,16 @@ test("private games never appear in the lobby and need the secret", async () => 
   assert.equal(friend.lastGame.color, "black");
 });
 
+test("a room-hosted listing is never joined over the mesh, only through its room", async () => {
+  const w = await settledWorld(20, 61);
+  const [host, guest] = [w.nodes[2], w.nodes[12]];
+  const { id } = await host.hostGame({ ruleset: "british", color: "white", room: { id: "room1234", claim: "c".repeat(16) } });
+  await w.clock.runFor(3000);
+  await assert.rejects(Promise.all([guest.joinListing({ owner: host.id, id }), w.clock.runFor(30000)]));
+  assert.equal(host.lastGame, undefined, "no game started on the mesh");
+  assert.equal(host.games.get(id).locked, false, "the seat stays open for the room");
+});
+
 test("quick match with nothing open says so, and a vanished owner is skipped", async () => {
   const w = await settledWorld(20, 61);
   const [a, b] = [w.nodes[1], w.nodes[11]];

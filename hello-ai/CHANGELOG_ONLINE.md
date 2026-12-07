@@ -162,3 +162,39 @@ Format: **what changed / how to verify / how to roll back**.
 - Files: `app/resume.js`, `online.js`, `tests/resume.test.js`.
 - Not yet changed (later steps): the reconnect ordering in `resumeSync`, the resume reconciliation policy (`use-server` / `dropOutbox`), and the server-side push validation. `ensureLegacyGameRoom` still creates a room at revision 0 for a game that already has moves; see the open question in the plan.
 - Verify: `node --test tests/resume.test.js` (three new `pendingPushSteps` tests) and `npm test` (234 pass). Roll back: revert this change set.
+
+## Room S0 - Decisions for the game-room plan (docs only)
+- Recorded the owner's answers to Q1 to Q5 of `GAME_ROOM_PLAN.md` in `docs/persistence-decisions.md` §4: pre-handshake moves are pushed (Q1), public listings stay in the lobby until claimed (Q2), cleanup after both players confirm (Q3), 1 h expiry for unclaimed rooms (Q4), no new lobby-only live games (Q5).
+- `docs/persistence-decisions.md` §2 and `RESUMABLE_GAMES_PLAN.md` §6.2 now allow a push before the room's first handshake.
+- Files: `GAME_ROOM_PLAN.md`, `docs/persistence-decisions.md`, `RESUMABLE_GAMES_PLAN.md`. No code changed.
+- Verify: `grep -n "Room lifecycle" docs/persistence-decisions.md`. Roll back: revert this change set.
+
+## Room S1 - Polling policy for a lone room (code)
+- `net/game-rendezvous.js`: the exponential `DEFAULT_DELAYS` ladder (1 s to 10 s) is replaced by a fixed `pollMs` (30 s). No poll is scheduled while connected, including when the channel opens or `connectionRestored()` runs. `connectionLost()` polls once at once, then every 30 s.
+- `online.js`: `createOnline` accepts `rendezvousOptions` (passed to `GameRendezvous`) so tests can use a short interval.
+- Tests: `tests/game-rendezvous.test.js` (new test for the 30 s / no-poll-when-connected / poll-once-on-loss rules; the two-seat resume test uses `pollMs: 50`). `npm test`: 235 pass, 0 fail.
+- Trade-off: a player who resumes alone sees the opponent's join within 30 s, not about 1 s.
+- Verify: `node --test tests/game-rendezvous.test.js`. Roll back: restore `DEFAULT_DELAYS` and the `pollDelays` option in `game-rendezvous.js`, revert the `rendezvousOptions` line in `online.js`.
+
+## Room S2+S3 - Public hosting and claim through the room (code, one change set)
+- Shipped together on purpose: S2 (lobby listing names its room) and S3 (claim through the room) depend on each other, so they are one step. This breaks the one-step rule in the plan; it is recorded here.
+- Two paths now exist, and each room uses only one:
+  - **Room path** (new): a host created with `room: {id, claim}` in `hostGame`. The listing carries `room` and `claim` (`net/gossip.js` `ROOM_ID`, `CLAIM`, `roomFieldsOk`: both or neither). A joiner claims through `claimRoomListing` → `joinRoomInvite` against the server room. `net/node.js` `#decide` refuses any room game over the mesh (`closed`), and `quickMatch({joinRoom})` routes room listings only through that callback.
+  - **Legacy path** (unchanged until S4): mesh listings without `room` still join over the mesh with `joinListing`, and `requestGame` still works for them.
+- `online.js`: private hosting moved into `createHostedRoom({ruleset, color})`. Public hosting creates the room, then publishes the listing with `room`. `withdrawHosted()` runs on cancel, on waiting timeout, and when a hosted room reaches `playing`; the lobby closes on that start.
+- `ui/lobby-view.js`: unchanged. The waiting state is driven by `setWaiting`.
+- Tests: `tests/net-primitives.test.js` (listing room/claim pairing; quick match takes room listings only through the room join); `tests/mesh-sim.test.js` (a room listing is never joined over the mesh; its seat stays open); `tests/online-ui.test.js` (two-browser flow uses `rendezvousOptions: {pollMs: 100}`; peer names awaited until connected).
+- Known limit: after a claim, the host's listing stays in the lobby until the host's next poll (up to 30 s). A second claimer then gets `taken` from the server (`onlineGameTaken`). Acceptable until S4.
+- Pre-existing flake: `tests/mesh-sim.test.js` "80 peers form a connected, bounded-degree mesh…" can fail under the full parallel `npm test` run; passes alone. Not caused by this step.
+- `npm test`: 238 pass, 0 fail.
+- Verify: `npm test`; manually host a public game in two windows and join from the lobby.
+- Roll back: revert `online.js` onHost/onCancelHost/onWaitingTimeout/onQuickMatch/onJoin and `applyRendezvousSnapshot`, `net/node.js`, `net/gossip.js`, `net/mesh.js` publish cleaning, and the tests listed above.
+
+## Room C/G8 - Reconnect ordering (code)
+- `online.js` `push-local-tail`: when a rendezvous will start (a context exists and the server is not over), the local tail stays in the outbox and is not pushed first. The peer's hello re-sends it over P2P; the server is written only if that delivery fails. The old push branch remains as the fallback (no rendezvous context, or server over).
+- `app/remote-opponent.js`: a receiver that applies `steps` now sends `ack` with its revision. The sender handles `ack` with `acknowledgeThrough`, so a pending tail re-sent after a reload is cleared from storage at once, not on the next hello.
+- Tests: `tests/game-rendezvous.test.js` new test "a reconnecting player's unsent move reaches the peer over P2P before any server push" (server pushes fail first; on reload no push is sent; the peer restores the move and the outbox empties). The two-seat resume test now uses the shared `makeRoomSide` helper.
+- Known gap (unchanged): `reconcile` still has `use-server`, and the divergence rules are not yet changed (step 5).
+- `npm test`: 239 pass, 0 fail.
+- Verify: `node --test tests/game-rendezvous.test.js`; `npm test`.
+- Roll back: restore the `push-local-tail` branch in `online.js` to a single branch; revert the `ack` lines in `remote-opponent.js`; revert the test file.

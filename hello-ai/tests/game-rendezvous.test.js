@@ -39,6 +39,43 @@ async function makePeer(env, keys) {
   return { client, suite, identity, games: new GamesClient({ client }) };
 }
 
+// One browser tab for a seat: its own storage (unless shared to simulate a reload), store, session, and online controller.
+function makeRoomSide({ dom, rtc, color, name, storage, fetchImpl, seed }) {
+  const store = createGameStore({ storage });
+  if (seed) {
+    store.save({
+      id: ID, mode: "live", ruleset: "british", myColor: color,
+      myName: name, opponentName: color === "white" ? "Bob" : "Ann",
+      seatSecret: color === "white" ? WHITE_SECRET : BLACK_SECRET,
+      log: [], macs: [], rev: 0, notation: "", outbox: []
+    });
+  }
+  const bus = new EventBus();
+  const session = new GameSession({ bus, scheduler: manualScheduler() });
+  const panel = {
+    clear() {}, activate() {}, setPersona() {}, setPending() {}, onSubmit() {},
+    addMessage() {}, focusIfOpen() {}
+  };
+  const online = createOnline({
+    doc: dom.window.document,
+    config: {},
+    session,
+    bus,
+    i18n: { language: "en", onChange() {}, t: (key) => key },
+    panel,
+    gameEl: dom.window.document.getElementById(`game-${color}`),
+    center: dom.window.document.getElementById(`center-${color}`),
+    storage,
+    fetchImpl,
+    RTC: rtc.FakePC,
+    locationRef: dom.window.location,
+    historyRef: dom.window.history,
+    gameStore: store,
+    rendezvousOptions: { pollMs: 50 }
+  });
+  return { online, session, store };
+}
+
 test("room rendezvous connects at different reopen times through encrypted Worker signals", { timeout: 15000 }, async () => {
   const { env, keys } = await makeEnv();
   const white = await makePeer(env, keys);
@@ -78,7 +115,7 @@ test("room rendezvous connects at different reopen times through encrypted Worke
     seat: "white",
     secret: WHITE_SECRET,
     clock: realClock,
-    pollDelays: [20, 40, 80],
+    pollMs: 20,
     onConnected: (connection) => whiteConnections.push(connection)
   });
   const whiteSnapshot = await white.games.sync(ID, {
@@ -98,7 +135,7 @@ test("room rendezvous connects at different reopen times through encrypted Worke
       seat: "black",
       secret: BLACK_SECRET,
       clock: realClock,
-      pollDelays: [20, 40, 80],
+      pollMs: 20,
       onConnected: (connection) => blackConnections.push(connection)
     });
     const blackSnapshot = await black.games.sync(ID, {
@@ -228,7 +265,7 @@ test("White retries an unanswered offer with a fresh connection id and stop canc
     seat: "white",
     secret: WHITE_SECRET,
     clock,
-    pollDelays: [100],
+    pollMs: 100,
     offerRetryMs: 1000
   });
   await rendezvous.start({ status: "playing", signals: [], peer });
@@ -243,6 +280,51 @@ test("White retries an unanswered offer with a fresh connection id and stop canc
   assert.equal(cancelledOffers, 1);
   rendezvous.stop();
   assert.equal(cancelledOffers, 2);
+});
+
+test("a lone room polls every 30 seconds, and a connected room schedules no polls", async () => {
+  let now = 0;
+  const scheduled = [];
+  const clock = {
+    now: () => now,
+    after(ms, callback) {
+      const entry = { at: now + ms, ms, callback, cancelled: false };
+      scheduled.push(entry);
+      return () => { entry.cancelled = true; };
+    }
+  };
+  const rendezvous = new GameRendezvous({
+    games: {
+      async sync() { return { status: "playing", signals: [], peer: null }; },
+      async signal() { return { n: 1 }; }
+    },
+    suite: { verifyCert: async () => null, sharedKey: async () => null },
+    identity: { cert: "certificate", id: "local-peer" },
+    connector: { offer: async () => ({}), answer: async () => ({}) },
+    id: ID,
+    seat: "black",
+    secret: BLACK_SECRET,
+    clock
+  });
+  const live = () => scheduled.filter((entry) => !entry.cancelled);
+  await rendezvous.start();
+  assert.equal(live().length, 1);
+  assert.equal(live()[0].ms, 0, "the first poll runs at once");
+  now = live()[0].at;
+  const first = live()[0];
+  first.cancelled = true;
+  first.callback();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(live().length, 1);
+  assert.equal(live()[0].ms, 30000, "a lone room polls every 30 seconds");
+
+  rendezvous.connectionRestored();
+  assert.equal(live().length, 0, "a connected room cancels its scheduled poll");
+  rendezvous.connectionLost();
+  assert.equal(live().length, 1);
+  assert.equal(live()[0].ms, 0, "losing the channel polls once at once");
+  rendezvous.stop();
+  assert.equal(live().length, 0);
 });
 
 test("resuming two saved seats at different times reconnects them without the lobby mesh", { timeout: 15000 }, async () => {
@@ -265,40 +347,10 @@ test("resuming two saved seats at different times reconnects them without the lo
   </body>`, { url: "https://game.test/#game=" + ID, pretendToBeVisual: true });
   const previousDocument = globalThis.document;
   globalThis.document = dom.window.document;
-  const makeSide = (seat, name) => {
-    const color = seat;
-    const storage = createStorage(() => memoryBackend());
-    const store = createGameStore({ storage });
-    store.save({
-      id: ID, mode: "live", ruleset: "british", myColor: color,
-      myName: name, opponentName: color === "white" ? "Bob" : "Ann",
-      seatSecret: color === "white" ? WHITE_SECRET : BLACK_SECRET,
-      log: [], macs: [], rev: 0, notation: "", outbox: []
-    });
-    const bus = new EventBus();
-    const session = new GameSession({ bus, scheduler: manualScheduler() });
-    const panel = {
-      clear() {}, activate() {}, setPersona() {}, setPending() {}, onSubmit() {},
-      addMessage() {}, focusIfOpen() {}
-    };
-    const online = createOnline({
-      doc: dom.window.document,
-      config: {},
-      session,
-      bus,
-      i18n: { language: "en", onChange() {}, t: (key) => key },
-      panel,
-      gameEl: dom.window.document.getElementById(`game-${color}`),
-      center: dom.window.document.getElementById(`center-${color}`),
-      storage,
-      fetchImpl: workerFetch(env),
-      RTC: rtc.FakePC,
-      locationRef: dom.window.location,
-      historyRef: dom.window.history,
-      gameStore: store
-    });
-    return { online, session, store };
-  };
+  const makeSide = (seat, name) => makeRoomSide({
+    dom, rtc, color: seat, name, storage: createStorage(() => memoryBackend()),
+    fetchImpl: workerFetch(env), seed: true
+  });
   const white = makeSide("white", "Ann");
   const black = makeSide("black", "Bob");
   try {
@@ -327,6 +379,78 @@ test("resuming two saved seats at different times reconnects them without the lo
     black.online.stop();
     white.session.dispose();
     black.session.dispose();
+    globalThis.document = previousDocument;
+    dom.window.close();
+  }
+});
+
+test("a reconnecting player's unsent move reaches the peer over P2P before any server push", { timeout: 15000 }, async () => {
+  const { env, keys } = await makeEnv();
+  const owner = await makePeer(env, keys);
+  await owner.games.create({
+    id: ID,
+    ruleset: "british",
+    mode: "live",
+    seats: {
+      white: { name: "Ann", secret: WHITE_SECRET },
+      black: { name: "Bob", secret: BLACK_SECRET }
+    }
+  });
+
+  const rtc = makeFakeRtc();
+  const dom = new JSDOM(`<!doctype html><body>
+    <div id="game-white"></div><div id="center-white"></div>
+    <div id="game-black"></div><div id="center-black"></div>
+  </body>`, { url: "https://game.test/#game=" + ID, pretendToBeVisual: true });
+  const previousDocument = globalThis.document;
+  globalThis.document = dom.window.document;
+  // Pushes fail until the test lifts the gate, so the first move stays in the outbox.
+  const pushes = { count: 0, failing: true };
+  const fetchImpl = (url, init) => {
+    if (String(url).endsWith("/push")) {
+      pushes.count += 1;
+      if (pushes.failing) return Promise.resolve(new Response("{}", { status: 503, headers: { "content-type": "application/json" } }));
+    }
+    return workerFetch(env)(url, init);
+  };
+  const whiteStorage = createStorage(() => memoryBackend());
+  const white = makeRoomSide({ dom, rtc, color: "white", name: "Ann", storage: whiteStorage, fetchImpl, seed: true });
+  let whiteAgain = null;
+  let black = null;
+  try {
+    assert.deepEqual(await white.online.resume(ID), { ok: true, id: ID });
+    const [from, moves] = [...white.session.getLegalMoves()][0];
+    assert.equal(white.session.tryMove(from, moves[0].to).valid, true);
+    await waitUntil(() => pushes.count > 0 && white.store.get(ID).outbox.length === 1);
+    assert.equal(white.store.get(ID).serverRev, 0);
+    white.online.stop();
+    white.session.dispose();
+
+    // Reload White with the server reachable again. The tail must not be pushed here.
+    pushes.failing = false;
+    pushes.count = 0;
+    whiteAgain = makeRoomSide({ dom, rtc, color: "white", name: "Ann", storage: whiteStorage, fetchImpl, seed: false });
+    assert.deepEqual(await whiteAgain.online.resume(ID), { ok: true, id: ID });
+    assert.equal(whiteAgain.session.snapshot().rev, 1, "White restores its own move");
+    assert.equal(pushes.count, 0, "the pending move waits for the peer's hello, not the server");
+
+    black = makeRoomSide({
+      dom, rtc, color: "black", name: "Bob", storage: createStorage(() => memoryBackend()),
+      fetchImpl: workerFetch(env), seed: true
+    });
+    assert.deepEqual(await black.online.resume(ID), { ok: true, id: ID });
+    await waitUntil(() => black.session.snapshot().rev === 1);
+    assert.equal(black.session.snapshot().notation, whiteAgain.session.snapshot().notation);
+    await waitUntil(() => whiteAgain.store.get(ID).outbox.length === 0, 5000);
+    assert.equal(pushes.count, 0, "the move travelled over P2P, so the server was never written");
+    assert.equal(whiteAgain.store.get(ID).serverRev, 0);
+  } finally {
+    white.online.stop();
+    whiteAgain?.online.stop();
+    black?.online.stop();
+    white.session.dispose();
+    whiteAgain?.session.dispose();
+    black?.session.dispose();
     globalThis.document = previousDocument;
     dom.window.close();
   }
