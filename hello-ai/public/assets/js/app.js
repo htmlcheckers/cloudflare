@@ -179,7 +179,13 @@ export function createApp({
       new CompanionBot({
         ...options,
         memory,
-        llm: config && config.llmEndpoint ? { endpoint: config.llmEndpoint } : null
+        llm: config && config.llmEndpoint ? {
+          endpoint: config.llmEndpoint,
+          getAuthHeaders: async () => {
+            const token = await online?.ensureChatSession?.();
+            return token ? { Authorization: `Bearer ${token}` } : {};
+          }
+        } : null
       })
   });
   bus.on("game:started", ({ snapshot, resumed = false }) => {

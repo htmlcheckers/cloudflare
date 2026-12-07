@@ -14,6 +14,13 @@ interface __BaseEnv_Env {
 	SESSION_SECRET: string;
 	ALLOWED_ORIGINS: string;
 	METERED_API_KEY: string;
+	TURNSTILE_SECRET: string;
+	AI_TIMEOUT_MS: string;
+	SESSION_RATE_LIMITER: { limit(options: { key: string }): Promise<{ success: boolean }> };
+	API_RATE_LIMITER: { limit(options: { key: string }): Promise<{ success: boolean }> };
+	CHAT_RATE_LIMITER: { limit(options: { key: string }): Promise<{ success: boolean }> };
+	SYNC_RATE_LIMITER: { limit(options: { key: string }): Promise<{ success: boolean }> };
+	TURN_RATE_LIMITER: { limit(options: { key: string }): Promise<{ success: boolean }> };
 	BOOTSTRAP: DurableObjectNamespace<import("./src/index").Bootstrap>;
 	GAMES: DurableObjectNamespace<import("./src/index").GameRoom>;
 }
@@ -29,7 +36,7 @@ type StringifyValues<EnvType extends Record<string, unknown>> = {
 	[Binding in keyof EnvType]: EnvType[Binding] extends string ? EnvType[Binding] : string;
 };
 declare namespace NodeJS {
-	interface ProcessEnv extends StringifyValues<Pick<Cloudflare.Env, "CERT_KEY_ID" | "SHARD" | "GREETERS" | "ICE_PROVIDER" | "METERED_APP" | "CERT_SIGNING_KEY" | "CERT_PUBLIC_KEY" | "SESSION_SECRET" | "ALLOWED_ORIGINS" | "METERED_API_KEY">> {}
+	interface ProcessEnv extends StringifyValues<Pick<Cloudflare.Env, "CERT_KEY_ID" | "SHARD" | "GREETERS" | "ICE_PROVIDER" | "METERED_APP" | "CERT_SIGNING_KEY" | "CERT_PUBLIC_KEY" | "SESSION_SECRET" | "ALLOWED_ORIGINS" | "METERED_API_KEY" | "TURNSTILE_SECRET" | "AI_TIMEOUT_MS">> {}
 }
 declare module "*.txt" {
 	const value: string;

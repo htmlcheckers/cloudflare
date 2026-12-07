@@ -8,20 +8,23 @@
  *                    previousSummary, context }              → { historic }
  */
 export class LlmClient {
-  constructor({ endpoint, timeoutMs = 9000, maxMessages = 60, fetchImpl }) {
+  constructor({ endpoint, timeoutMs = 9000, maxMessages = 60, fetchImpl, getAuthHeaders = null }) {
     this.endpoint = endpoint;
     this.timeoutMs = timeoutMs;
     this.maxMessages = maxMessages; // sanity cap only; the hot window is already bounded by the store
     this.fetchImpl = fetchImpl || (typeof fetch === "function" ? fetch.bind(globalThis) : null);
+    this.getAuthHeaders = getAuthHeaders;
   }
 
   async #post(body) {
     const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
     const timer = setTimeout(() => controller && controller.abort(), this.timeoutMs);
     try {
+      const authHeaders = this.getAuthHeaders ? await this.getAuthHeaders() : null;
+      const headers = { "Content-Type": "application/json", ...(authHeaders || {}) };
       const response = await this.fetchImpl(this.endpoint, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify(body),
         signal: controller ? controller.signal : undefined
       });

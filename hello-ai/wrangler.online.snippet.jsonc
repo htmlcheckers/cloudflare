@@ -19,7 +19,14 @@
 		"GREETERS": "3",
 		"ICE_PROVIDER": "metered",
 		"METERED_APP": "<your-app-name>"
-	}
+	},
+	"ratelimits": [
+		{ "name": "SESSION_RATE_LIMITER", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } },
+		{ "name": "API_RATE_LIMITER", "namespace_id": "1002", "simple": { "limit": 240, "period": 60 } },
+		{ "name": "CHAT_RATE_LIMITER", "namespace_id": "1003", "simple": { "limit": 60, "period": 60 } },
+		{ "name": "SYNC_RATE_LIMITER", "namespace_id": "1004", "simple": { "limit": 60, "period": 60 } },
+		{ "name": "TURN_RATE_LIMITER", "namespace_id": "1005", "simple": { "limit": 10, "period": 60 } }
+	]
 	// Secrets (wrangler secret put ...): CERT_SIGNING_KEY, SESSION_SECRET, METERED_API_KEY, TURN_KEY_ID, TURN_KEY_API_TOKEN, TURNSTILE_SECRET
 	// Optional: a Workers Rate Limiting binding named RATE_LIMITER (see the Workers docs for its config syntax);
 	// without it the Worker uses a per-isolate counter, which is only a best-effort limit.

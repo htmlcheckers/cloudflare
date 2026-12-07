@@ -3,7 +3,7 @@ const ROOM_ID_RE = /^\/api\/games\/([A-Za-z0-9_-]{8,64})\/(join|push|sync|signal
 /**
  * Worker HTTP router for `/api/games*` routes backed by the `GAMES` Durable Object.
  */
-export async function handleGamesRoutes(request, env, { path, cors, jsonResponse, limited, readJson, now }) {
+export async function handleGamesRoutes(request, env, { path, cors, jsonResponse, limited, readJson, now, session }) {
   if (request.method !== "POST") return null;
 
   if (!env.GAMES) {
@@ -22,14 +22,17 @@ export async function handleGamesRoutes(request, env, { path, cors, jsonResponse
   };
 
   if (path === "/api/games") {
-    if (await limited(request, env, "games", 60, now)) return jsonResponse(cors, { error: "slow-down" }, 429);
+    if (await limited(request, env, "games", 60, now, session && session.id)) return jsonResponse(cors, { error: "slow-down" }, 429);
     const body = await readJson(request);
-    const res = await callRoom(body.id || "invalid", "create", body);
+    if (typeof body.id !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(body.id)) {
+      return jsonResponse(cors, { error: "bad-request" }, 400);
+    }
+    const res = await callRoom(body.id, "create", body);
     return jsonResponse(cors, res.body, res.status);
   }
 
   if (path === "/api/games/summary") {
-    if (await limited(request, env, "games-summary", 10, now)) return jsonResponse(cors, { error: "slow-down" }, 429);
+    if (await limited(request, env, "games-summary", 10, now, session && session.id)) return jsonResponse(cors, { error: "slow-down" }, 429);
     const body = await readJson(request);
     const list = body && body.games;
     if (!Array.isArray(list) || list.length > 10) {
@@ -57,9 +60,9 @@ export async function handleGamesRoutes(request, env, { path, cors, jsonResponse
 
   const [, id, op] = match;
   if (op === "sync") {
-    if (await limited(request, env, "games-sync", 30, now)) return jsonResponse(cors, { error: "slow-down" }, 429);
+    if (await limited(request, env, "games-sync", 60, now, session && session.id)) return jsonResponse(cors, { error: "slow-down" }, 429);
   } else {
-    if (await limited(request, env, "games", 60, now)) return jsonResponse(cors, { error: "slow-down" }, 429);
+    if (await limited(request, env, "games", 60, now, session && session.id)) return jsonResponse(cors, { error: "slow-down" }, 429);
   }
   const body = await readJson(request);
   const res = await callRoom(id, op, body);

@@ -1110,6 +1110,10 @@ export function createOnline({
   }
 
   const api = {
+    async ensureChatSession() {
+      const context = await ensureGameContext();
+      return context?.client?.token || null;
+    },
     open({ onBack = () => {} } = {}) {
       state.onBack = onBack;
       view.show();

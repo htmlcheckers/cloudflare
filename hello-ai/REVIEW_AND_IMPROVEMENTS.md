@@ -314,6 +314,8 @@ A second, optional step: Durable Object WebSocket hibernation for room presence 
 
 ### 6.1 🔴 Rate limits and abuse controls
 
+**Status: done.** `/chat` requires a Bearer session token, uses shared IP/token rate-limit bindings, and aligns the Worker timeout with the client. Session and game APIs use token-aware limits, game IDs are validated, token signatures use `crypto.subtle.verify`, dotted shard names are preserved, and CORS defaults to same-origin only. The Turnstile secret, binding declarations, and per-route rate-limit configuration are included in deployment configuration.
+
 - `src/chat/handler.js` has **no rate limit**, only an origin check, which any non-browser client can spoof. It calls a 70B model with an `action: "historic"` path that works as a general summariser. Require the existing session Bearer token (you already mint one in `/api/session`) and rate-limit per token id and per IP.
 - `wrangler.jsonc` defines no `RATE_LIMITER` binding. `limited()` then falls back to a per-isolate in-memory map, which does not limit across isolates. Add a Rate Limiting binding (check the current syntax first).
 - `TURNSTILE_SECRET` is not in `worker-configuration.d.ts`, so session minting is open to anyone: 10 per minute **per isolate** per IP. The Turnstile widget (E4) is still missing.
