@@ -114,7 +114,10 @@
         <section id="computer-chat" lang="en" aria-label="Conversation with the computer" hidden>
             <header class="chat-header">
                 <h2>Conversation</h2>
-                <span id="chat-persona"></span>
+                <span class="chat-header-side">
+                    <span id="chat-presence" data-connection="" hidden></span>
+                    <span id="chat-persona"></span>
+                </span>
             </header>
             <div id="chat-log" role="log" aria-live="polite" aria-relevant="additions"></div>
             <form id="chat-form">

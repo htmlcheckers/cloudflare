@@ -134,6 +134,26 @@ test("a v1 peer is reported as a protocol configuration mismatch", async () => {
   assert.ok(black.events.some((event) => event.type === "problem" && event.reason === "config-mismatch"));
 });
 
+test("a live opponent move keeps its MAC, so the receiver can later push it to the server", async () => {
+  const [ca, cb] = channelPair();
+  const side = (channel, color, name, extra = {}) => {
+    const session = new GameSession({ bus: new EventBus(), scheduler: manualScheduler() });
+    const remote = new RemoteOpponent({ channel, name, pingMs: 100000, ...extra });
+    session.configure({ ruleset: "british", humanColor: color, opponent: remote });
+    return { session, remote };
+  };
+  const white = side(ca, "white", "Ann", { moveMac: async () => "signed" });
+  const black = side(cb, "black", "Bob");
+  white.session.start(); black.session.start();
+  await settle();
+  const [from, moves] = [...white.session.getLegalMoves()][0];
+  white.session.tryMove(from, moves[0].to);
+  await settle();
+  assert.equal(black.session.state.revision, 1);
+  assert.equal(black.session.macs[0], "signed");
+  white.remote.dispose(); black.remote.dispose();
+});
+
 test("dropping peer acknowledgements resends once, then falls back to one server push", async () => {
   const [ca, cb] = channelPair({ drop: (message) => message.t === "ack" });
   const pending = [];
@@ -226,21 +246,20 @@ test("rematch needs both sides", async () => {
   assert.ok(black.events.some((e) => e.type === "rematch-agreed"));
 });
 
-test("disconnect: grace period, then the win can be claimed", async () => {
-  const { white, black, channels } = makePair("british", { remote: { graceMs: 5000 } });
+test("disconnect: the game stays open, with no automatic win", async () => {
+  const { white, black, channels } = makePair("british");
   white.session.start(); black.session.start();
   await settle();
   channels[1].close();
   await settle();
   assert.ok(white.events.some((e) => e.type === "disconnected"));
-  assert.equal(white.remote.claimAbandon.call(white.remote) , true, "claim only possible once lost");
-  assert.equal(white.over[0].reason, "abandon");
-  assert.equal(white.over[0].winner, "player");
+  assert.equal(white.over.length, 0);
+  assert.equal(white.remote.claimAbandon, undefined);
 });
 
 test("silence is detected with ping timeouts and can recover", async () => {
   let t = 0;
-  const { white, black } = makePair("british", { remote: { now: () => t, pingMs: 1000, deadMs: 2500, graceMs: 4000 } });
+  const { white, black } = makePair("british", { remote: { now: () => t, pingMs: 1000, deadMs: 2500 } });
   white.session.start(); black.session.start();
   await settle();
   // first ping fires, peer answers (ping loop keeps the link alive)
@@ -251,8 +270,6 @@ test("silence is detected with ping timeouts and can recover", async () => {
   white.scheduler.runNext(); // next ping tick sees silence
   assert.equal(white.remote.lost, "timeout");
   assert.ok(white.events.some((e) => e.type === "disconnected" && e.kind === "timeout"));
-  white.scheduler.runNext();
-  assert.ok(white.events.some((e) => e.type === "abandon-available"));
 });
 
 test("ComputerOpponent games are unchanged and finish() works for them", async () => {

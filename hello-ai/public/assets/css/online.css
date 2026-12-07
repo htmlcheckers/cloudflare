@@ -128,8 +128,6 @@
 .lobby-resume, .lobby-remove-game { min-height: 2.2em; }
 .lobby-turn-badge { padding: 0.15em 0.45em; border-radius: 999px; background: rgba(255,255,255,0.12); font-size: 0.78em; }
 .lobby-turn-own { background: rgba(98,216,121,0.25); color: #dcffe3; }
-.opponent-countdown { font-variant-numeric: tabular-nums; }
-.opponent-claim-win { min-height: 2em; padding: 0.2em 0.65em; }
 @media (prefers-reduced-motion: reduce) { .opponent-bar * { scroll-behavior: auto; } }
 @media (min-width: 901px) and (min-height: 721px) { .opponent-bar { font-size: clamp(0.9rem, 1.3vmin, 1.1rem); } }
 @media (max-width: 600px) {
@@ -152,7 +150,6 @@
   .opponent-turn { max-width: 5em; }
   .online-controls-menu > summary { max-width: calc(100vw - 24px); padding: 0.25em 0.4em; font-size: 0.75rem; }
   .online-controls-menu[open] > .online-controls { width: min(200px, calc(100vw - 12px)); }
-  .opponent-claim-win { min-height: 1.8em; padding: 0.15em 0.35em; font-size: 0.78em; white-space: nowrap; }
 }
 @media (max-width: 600px) {
   #center { box-sizing: border-box; padding-top: 56px; }

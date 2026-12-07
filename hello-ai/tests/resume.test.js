@@ -120,14 +120,14 @@ test("pendingPushSteps: prepends the opponent's latest turn when the server lack
   ]);
 });
 
-test("pendingPushSteps: a gap of more than one turn or a missing MAC is not composed", () => {
+test("pendingPushSteps: a gap of several turns is composed from the log when every MAC is known", () => {
   const gap = {
     serverRev: 0,
     log: [[1, 2], [3, 4], [5, 6]],
     macs: ["a", "b", "c"],
     outbox: [{ rev: 3, from: 5, to: 6, mac: "c" }]
   };
-  assert.deepEqual(pendingPushSteps(gap).map((s) => s.rev), [3]);
+  assert.deepEqual(pendingPushSteps(gap).map((s) => s.rev), [1, 2, 3]);
   const noMac = { ...gap, serverRev: 1, macs: ["a", "", "c"] };
   assert.deepEqual(pendingPushSteps(noMac).map((s) => s.rev), [3]);
   assert.deepEqual(pendingPushSteps(null), []);

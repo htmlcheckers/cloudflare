@@ -53,7 +53,7 @@ function makeRoomSide({ dom, rtc, color, name, storage, fetchImpl, seed }) {
   const bus = new EventBus();
   const session = new GameSession({ bus, scheduler: manualScheduler() });
   const panel = {
-    clear() {}, activate() {}, setPersona() {}, setPending() {}, onSubmit() {},
+    clear() {}, activate() {}, setPersona() {}, setPending() {}, setPresence() {}, onSubmit() {},
     addMessage() {}, focusIfOpen() {}
   };
   const online = createOnline({
@@ -360,6 +360,54 @@ test("a lone room polls every 30 seconds, and a connected room schedules no poll
   assert.equal(live()[0].ms, 0, "losing the channel polls once at once");
   rendezvous.stop();
   assert.equal(live().length, 0);
+});
+
+test("a lone room polls every 5 seconds while the opponent is likely around, then backs off to 30", async () => {
+  let now = 10_000_000;
+  const scheduled = [];
+  let snapshot = { status: "waiting", createdAt: now, signals: [], peer: null };
+  const clock = {
+    now: () => now,
+    after(ms, callback) {
+      const entry = { at: now + ms, ms, callback, cancelled: false };
+      scheduled.push(entry);
+      return () => { entry.cancelled = true; };
+    }
+  };
+  const rendezvous = new GameRendezvous({
+    games: {
+      async sync() { return snapshot; },
+      async signal() { return { n: 1 }; }
+    },
+    suite: { verifyCert: async () => null, sharedKey: async () => null },
+    identity: { cert: "certificate", id: "local-peer" },
+    connector: { offer: async () => ({}), answer: async () => ({}) },
+    id: ID,
+    seat: "white",
+    secret: WHITE_SECRET,
+    clock
+  });
+  const live = () => scheduled.filter((entry) => !entry.cancelled);
+  const pollOnce = async () => {
+    const next = live()[0];
+    next.cancelled = true;
+    now = next.at;
+    next.callback();
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  await rendezvous.start();
+  await pollOnce();
+  assert.equal(live()[0].ms, 5000, "a freshly created waiting room polls at the active rate");
+
+  snapshot = { status: "playing", lastMoveAt: now, signals: [], peer: null };
+  await pollOnce();
+  assert.equal(live()[0].ms, 5000, "a recent move keeps the active rate");
+
+  snapshot = { status: "playing", lastMoveAt: now - 16 * 60 * 1000, signals: [], peer: null };
+  await pollOnce();
+  assert.equal(live()[0].ms, 30000, "a quiet room backs off to the idle rate");
+
+  rendezvous.stop();
 });
 
 test("resuming two saved seats at different times reconnects them without the lobby mesh", { timeout: 15000 }, async () => {

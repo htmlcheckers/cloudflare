@@ -9,8 +9,7 @@ import { MoveOutbox } from "./move-outbox.js";
  * rules engine as local moves; a bad move or a position mismatch aborts the game.
  *
  * Events (onEvent): hello, draw-offer, draw-declined, rematch-offer,
- * rematch-declined, rematch-agreed, disconnected, reconnected, abandon-available,
- * problem { reason }.
+ * rematch-declined, rematch-agreed, disconnected, reconnected, problem { reason }.
  */
 export class RemoteOpponent {
   kind = "remote";
@@ -21,7 +20,6 @@ export class RemoteOpponent {
     onEvent = () => {},
     pingMs = 10000,
     deadMs = 25000,
-    graceMs = 60000,
     now = Date.now,
     game = null,
     moveMac = null,
@@ -36,7 +34,6 @@ export class RemoteOpponent {
     this.onEvent = onEvent;
     this.pingMs = pingMs;
     this.deadMs = deadMs;
-    this.graceMs = graceMs;
     this.now = now;
     this.game = game;
     this.moveMac = moveMac;
@@ -47,15 +44,12 @@ export class RemoteOpponent {
     this.peerName = null;
     this.lastSeen = now();
     this.lost = null; // null | "closed" | "timeout"
-    this.lostAt = null;
-    this.abandonRemaining = graceMs;
     this.selfOffline = false;
     this.drawOffered = false;
     this.rematchOffered = false;
     this.rematchPeer = false;
     this.pingCount = 0;
     this.cancelPing = null;
-    this.cancelGrace = null;
     this.moveOutbox = new MoveOutbox({
       send: (message) => this.channel.send(message),
       push: pushMoves,
@@ -98,17 +92,6 @@ export class RemoteOpponent {
 
   setSelfOffline(offline) {
     this.selfOffline = Boolean(offline);
-    if (this.selfOffline) {
-      if (this.cancelGrace) {
-        this.cancelGrace();
-        this.cancelGrace = null;
-      }
-      if (this.lost && this.lostAt != null) {
-        this.abandonRemaining = Math.max(0, this.abandonRemaining - Math.max(0, this.now() - this.lostAt));
-      }
-      return;
-    }
-    if (this.lost && this.session && this.session.status === "playing") this.#scheduleGrace();
   }
 
   setConnectivityOffline(offline) {
@@ -132,8 +115,7 @@ export class RemoteOpponent {
 
   dispose() {
     if (this.cancelPing) this.cancelPing();
-    if (this.cancelGrace) this.cancelGrace();
-    this.cancelPing = this.cancelGrace = null;
+    this.cancelPing = null;
     this.moveOutbox.close();
     this.channel.onmessage = null;
     this.channel.onclose = null;
@@ -175,11 +157,6 @@ export class RemoteOpponent {
     }
   }
 
-  /** The opponent has been silent or gone for a while: claim the win. */
-  claimAbandon() {
-    return this.lost ? this.session.finish("player", "abandon") : false;
-  }
-
   // --- internals -----------------------------------------------------------
 
   #send(message) {
@@ -194,9 +171,6 @@ export class RemoteOpponent {
     this.lastSeen = this.now();
     if (this.lost === "timeout") {
       this.lost = null;
-      this.lostAt = null;
-      this.abandonRemaining = this.graceMs;
-      if (this.cancelGrace) this.cancelGrace();
       this.onEvent({ type: "reconnected" });
     }
     const msg = parseGameMessage(raw);
@@ -241,7 +215,7 @@ export class RemoteOpponent {
           return this.#problem("desync");
         }
         if (msg.rev !== session.state.revision) return this.#problem("desync");
-        const result = session.applyOpponentMove(msg.from, msg.to);
+        const result = session.applyOpponentMove(msg.from, msg.to, msg.m || "");
         if (!result.valid) return this.#problem("illegal-move");
         if (msg.n !== undefined && session.state.toNotation() !== msg.n) return this.#problem("desync");
         if (this.peerCaps.has("ack")) this.#send({ t: "ack", rev: msg.rev + 1 });
@@ -342,20 +316,8 @@ export class RemoteOpponent {
   #lose(kind) {
     if (this.lost) return;
     this.lost = kind;
-    this.lostAt = this.now();
-    this.abandonRemaining = this.graceMs;
     // A closed channel means P2P delivery has failed: only now is the queued tail written to the server.
     if (kind === "closed") this.moveOutbox.pushPending();
     this.onEvent({ type: "disconnected", kind });
-    if (!this.selfOffline && this.session && this.session.status === "playing") this.#scheduleGrace();
-  }
-
-  #scheduleGrace() {
-    if (this.cancelGrace) this.cancelGrace();
-    const delay = this.abandonRemaining;
-    this.lostAt = this.now();
-    this.cancelGrace = this.session.schedule(delay, () =>
-      this.onEvent({ type: "abandon-available" })
-    );
   }
 }

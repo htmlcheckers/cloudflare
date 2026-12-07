@@ -93,7 +93,7 @@ export function createOnline({
   const opponentBar = new OpponentBar({
     container: center,
     i18n,
-    onClaimWin: () => state.remote && state.remote.claimAbandon()
+    onPresence: (presence) => state.chat && state.chat.setPresence(presence)
   });
   state.opponentBar = opponentBar;
   if (presenter) presenter.setOpponentBar(opponentBar);
@@ -379,8 +379,7 @@ export function createOnline({
       i18n,
       remote,
       onCopyResume: copyResumeLink,
-      onLeaveLater: () => leaveAndContinueLater(remote),
-      isSelfOffline: () => state.connectivity?.isOffline === true
+      onLeaveLater: () => leaveAndContinueLater(remote)
     });
     opponentBar.show({
       name: record.opponentName,
@@ -701,8 +700,7 @@ export function createOnline({
       i18n,
       remote,
       onCopyResume: copyResumeLink,
-      onLeaveLater: () => leaveAndContinueLater(remote),
-      isSelfOffline: () => state.connectivity?.isOffline === true
+      onLeaveLater: () => leaveAndContinueLater(remote)
     });
     opponentBar.show({
       name: peerName,
@@ -717,6 +715,7 @@ export function createOnline({
     if (state.chat) state.chat.dispose();
     state.chat = new PeerChatController({ panel, i18n, doc });
     state.chat.start({ channel: channels.chat, peerName });
+    state.chat.setPresence(opponentBar.connectionState);
   }
 
   function createOfflineRemote(record) {
@@ -763,8 +762,7 @@ export function createOnline({
       offerDraw() {},
       answerDraw() {},
       offerRematch() {},
-      answerRematch() {},
-      claimAbandon() {}
+      answerRematch() {}
     };
   }
 
@@ -850,8 +848,7 @@ export function createOnline({
       i18n,
       remote,
       onCopyResume: copyResumeLink,
-      onLeaveLater: () => leaveAndContinueLater(remote),
-      isSelfOffline: () => state.connectivity?.isOffline === true
+      onLeaveLater: () => leaveAndContinueLater(remote)
     });
     opponentBar.show({
       name: "Opponent",
@@ -950,6 +947,13 @@ export function createOnline({
       onStatus: (status) => {
         // The room is gone: take a still-listed public invite off the lobby so nobody claims it.
         if (status === "expired" && state.hostId) withdrawHosted().catch((error) => console.warn("Withdraw failed:", error));
+        const presence = {
+          "waiting-opponent": "disconnected",
+          "connecting-peer": "reconnecting",
+          connected: "connected",
+          expired: "disconnected"
+        }[status];
+        if (presence) opponentBar.setPresence(presence);
         if (!state.controls) return;
         if (status === "waiting-opponent" && initialNotice) return;
         const notice = {
@@ -1120,8 +1124,7 @@ export function createOnline({
           i18n,
           remote,
           onCopyResume: copyResumeLink,
-          onLeaveLater: () => leaveAndContinueLater(remote),
-          isSelfOffline: () => state.connectivity?.isOffline === true
+          onLeaveLater: () => leaveAndContinueLater(remote)
         });
         opponentBar.show({
           name: saved.opponentName,

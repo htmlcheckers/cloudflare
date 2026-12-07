@@ -44,6 +44,4 @@ test("offline opponent bar pauses countdown and shows the offline state", () => 
   bar.setSelfOffline(true);
   bar.handleEvent({ type: "disconnected", kind: "timeout" });
   assert.equal(bar.root.dataset.connection, "offline");
-  assert.equal(bar.countdownEl.textContent, "");
-  assert.equal(bar.claimButton.hidden, true);
 });

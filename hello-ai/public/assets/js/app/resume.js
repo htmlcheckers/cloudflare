@@ -74,9 +74,10 @@ export function reconcile(local, server) {
 
 /**
  * The moves a push must carry: the local player's undelivered moves (outbox entries with a MAC
- * above the server revision). When the server also lacks the opponent's latest turn, that turn
- * is prepended so the push starts at the server's revision (§5.3, §6.2). A gap of more than one
- * turn is not composable and is returned unchanged; the server then refuses the push with 409.
+ * above the server revision). Every turn the server lacks before them, including the opponent's,
+ * is prepended from the local log with its MAC, so the push starts at the server's revision
+ * (§5.3, §6.2). If any of those turns has no MAC, the gap cannot be composed: only the outbox
+ * moves are returned and the server refuses the push with 409.
  */
 export function pendingPushSteps(record) {
   if (!record) return [];
@@ -85,10 +86,13 @@ export function pendingPushSteps(record) {
     .sort((a, b) => a.rev - b.rev)
     .map((step) => ({ ...step }));
   if (!own.length) return own;
-  const prevRev = own[0].rev - 1;
-  if (prevRev <= record.serverRev || prevRev - 1 !== record.serverRev) return own;
-  const [from, to] = stepsOf(record.log)[prevRev - 1] || [];
-  const mac = Array.isArray(record.macs) ? record.macs[prevRev - 1] : "";
-  if (from == null || !mac) return own;
-  return [{ rev: prevRev, from, to, mac }, ...own];
+  const log = stepsOf(record.log);
+  const prefix = [];
+  for (let rev = record.serverRev + 1; rev < own[0].rev; rev++) {
+    const [from, to] = log[rev - 1] || [];
+    const mac = Array.isArray(record.macs) ? record.macs[rev - 1] : "";
+    if (from == null || !mac) return own;
+    prefix.push({ rev, from, to, mac });
+  }
+  return [...prefix, ...own];
 }

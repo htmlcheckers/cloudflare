@@ -471,6 +471,7 @@ export class GameRoom {
       drawOffer: room.drawOffer || null,
       tail,
       lastMoveAt: room.lastMoveAt,
+      createdAt: room.createdAt,
       moveTimeoutMs: room.moveTimeoutMs,
       abandonAfterMs: room.abandonAfterMs,
       peer: publicSeat(room.seats[peerColor]),

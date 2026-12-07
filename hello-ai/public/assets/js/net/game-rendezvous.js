@@ -1,5 +1,8 @@
-// Polling only happens while alone (no game channel): one sync every 30 s.
+// Polling only happens while alone (no game channel): one sync every 30 s,
+// or every 5 s while the opponent is likely around (see #likelyPeerAround).
 const DEFAULT_POLL_MS = 30000;
+const DEFAULT_ACTIVE_POLL_MS = 5000;
+const ACTIVE_WINDOW_MS = 15 * 60 * 1000;
 const MAX_SDP_LENGTH = 12000;
 const MAX_SEEN_SIGNALS = 512;
 
@@ -34,6 +37,7 @@ export class GameRendezvous {
     secret,
     clock = defaultClock,
     pollMs = DEFAULT_POLL_MS,
+    activePollMs = DEFAULT_ACTIVE_POLL_MS,
     peerFreshMs = 45000,
     offerRetryMs = 15000,
     getHaveRev = () => 0,
@@ -73,6 +77,8 @@ export class GameRendezvous {
     this.secret = secret;
     this.clock = clock;
     this.pollMs = pollMs;
+    this.activePollMs = activePollMs;
+    this.snapshot = null;
     this.peerFreshMs = peerFreshMs;
     this.offerRetryMs = offerRetryMs;
     this.getHaveRev = getHaveRev;
@@ -165,6 +171,7 @@ export class GameRendezvous {
 
   async #consume(snapshot) {
     if (this.stopped) return;
+    this.snapshot = snapshot;
     await this.onSnapshot(snapshot);
     if (this.stopped) return;
     if (snapshot.status === "over") {
@@ -387,7 +394,20 @@ export class GameRendezvous {
   #scheduleNext() {
     // A connected game has no polling: moves and signals travel over the channel.
     if (this.connected) return;
-    this.#schedule(this.pollMs);
+    this.#schedule(this.#likelyPeerAround() ? Math.min(this.pollMs, this.activePollMs) : this.pollMs);
+  }
+
+  // The opponent is probably around when the waiting room was created recently, the game moved
+  // recently, or the peer was seen recently. Those are the moments a join, offer or answer lands.
+  #likelyPeerAround() {
+    const snapshot = this.snapshot;
+    if (!snapshot) return false;
+    const now = this.clock.now();
+    const recent = (at) => Number.isFinite(at) && at > 0 && now - at <= ACTIVE_WINDOW_MS && now - at >= -60000;
+    if (snapshot.status === "waiting" && recent(snapshot.createdAt)) return true;
+    if (recent(snapshot.lastMoveAt)) return true;
+    const peer = snapshot.peer;
+    return Boolean(peer) && Number.isFinite(peer.lastSeenAt) && now - peer.lastSeenAt <= this.peerFreshMs && now - peer.lastSeenAt >= -60000;
   }
 
   #schedule(delay) {

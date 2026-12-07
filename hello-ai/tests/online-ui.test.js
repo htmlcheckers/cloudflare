@@ -33,7 +33,8 @@ function fakePanel(root) {
   Object.assign(panel, {
     clear() { this.log.length = 0; }, activate() { this.active = true; }, setPersona(n) { this.persona = n; },
     setPending(p) { this.pending = p; }, onSubmit(fn) { this.submit = fn; },
-    addMessage(text, author) { this.log.push({ text, author }); }, clearInput() {}, focusIfOpen() {}
+    addMessage(text, author) { this.log.push({ text, author }); }, clearInput() {}, focusIfOpen() {},
+    setPresence(state) { this.presence = state; }
   });
   return panel;
 }
@@ -173,10 +174,9 @@ test("waiting card elapsed timer and timeout callback", () => {
   assert.equal(calls.at(-1)[0], "onWaitingTimeout");
 });
 
-test("opponent bar reflects connection events and offers the claim after the grace period", () => {
+test("opponent bar shows the rendezvous link state and keeps the reconnecting state", () => {
   let now = 1000;
-  let tick = null;
-  let claimed = 0;
+  const presence = [];
   const root = doc.createElement("div");
   const boardRow = doc.createElement("div");
   boardRow.id = "board-row";
@@ -184,11 +184,29 @@ test("opponent bar reflects connection events and offers the claim after the gra
   const bar = new OpponentBar({
     container: root,
     i18n,
-    now: () => now,
-    setIntervalTimer: (callback) => { tick = callback; return 1; },
-    clearIntervalTimer: () => {},
-    onClaimWin: () => claimed++
+    onPresence: (state) => presence.push(state)
   });
+  bar.show({ name: "Bob", color: "black", playerName: "Ann", playerColor: "white" });
+  bar.setPresence("disconnected");
+  assert.equal(root.querySelector(".opponent-bar").dataset.connection, "disconnected");
+  bar.setPresence("reconnecting");
+  assert.equal(root.querySelector(".opponent-bar").dataset.connection, "reconnecting");
+
+  bar.handleEvent({ type: "disconnected", kind: "timeout" });
+  bar.setPresence("connected");
+  assert.equal(root.querySelector(".opponent-bar").dataset.connection, "reconnecting", "the game event owns the reconnecting state");
+
+  bar.handleEvent({ type: "reconnected" });
+  assert.equal(root.querySelector(".opponent-bar").dataset.connection, "connected");
+  assert.deepEqual(presence, ["connected", "disconnected", "reconnecting", "connected"]);
+});
+
+test("opponent bar reflects connection events without a claim button", () => {
+  const root = doc.createElement("div");
+  const boardRow = doc.createElement("div");
+  boardRow.id = "board-row";
+  root.appendChild(boardRow);
+  const bar = new OpponentBar({ container: root, i18n });
   bar.show({ name: "Bob", color: "black", playerName: "Ann", playerColor: "white" });
   assert.equal(root.firstElementChild.className, "opponent-bar");
   assert.equal(root.querySelector(".opponent-name").textContent, "Bob");
@@ -210,21 +228,34 @@ test("opponent bar reflects connection events and offers the claim after the gra
 
   bar.handleEvent({ type: "disconnected", kind: "timeout" });
   assert.equal(root.querySelector(".opponent-bar").dataset.connection, "reconnecting");
-  assert.match(root.querySelector(".opponent-countdown").textContent, /1:00/);
-  now += 1000;
-  tick();
-  assert.match(root.querySelector(".opponent-countdown").textContent, /0:59/);
+  assert.equal(root.querySelector(".opponent-claim-win"), null);
 
   bar.handleEvent({ type: "reconnected" });
   assert.equal(root.querySelector(".opponent-bar").dataset.connection, "connected");
-  assert.equal(root.querySelector(".opponent-countdown").textContent, "");
-  bar.handleEvent({ type: "disconnected", kind: "closed" });
-  bar.handleEvent({ type: "abandon-available" });
-  assert.equal(root.querySelector(".opponent-bar").dataset.connection, "disconnected");
-  root.querySelector(".opponent-claim-win").click();
-  assert.equal(claimed, 1);
   bar.dispose();
   assert.equal(root.querySelector(".opponent-bar"), null);
+});
+
+test("chat header shows the opponent link state and hides it for an unknown state", () => {
+  const panel = doc.createElement("section");
+  panel.innerHTML = '<span id="chat-presence" hidden></span>';
+  const presence = panel.querySelector("#chat-presence");
+  const chat = new ChatPanel({
+    center: doc.createElement("div"), toggleButton: doc.createElement("button"), panel, log: doc.createElement("div"),
+    personaLabel: doc.createElement("span"), form: doc.createElement("form"), input: doc.createElement("input"),
+    sendButton: doc.createElement("button"), i18n,
+    matchMedia: () => ({ matches: false, addEventListener() {} })
+  });
+  assert.equal(presence.hidden, true);
+  chat.setPresence("disconnected");
+  assert.equal(presence.hidden, false);
+  assert.equal(presence.dataset.connection, "disconnected");
+  assert.equal(presence.textContent, i18n.t("onlineConnectionDisconnected"));
+  chat.setPresence("connected");
+  assert.equal(presence.dataset.connection, "connected");
+  chat.setPresence("bogus");
+  assert.equal(presence.hidden, true);
+  assert.equal(presence.dataset.connection, "");
 });
 
 test("chat-open layout state follows the chat panel visibility", () => {
