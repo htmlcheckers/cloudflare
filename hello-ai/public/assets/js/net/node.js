@@ -88,7 +88,8 @@ export class OnlineNode {
         shard: me.shard,
         eligible: () => this.visible(),
         config: this.greeterConfig,
-        randomId: () => this.suite.randomId(6)
+        randomId: () => this.suite.randomId(6),
+        rng: this.rng
       });
       this.stopped = false;
       await this.#bootstrap();

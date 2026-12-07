@@ -18,6 +18,7 @@ import { ComputerOpponent } from "./opponent.js";
  *                    pendingCaptures, promoted, turnCompleted, totals,
  *                    capturedByColor, revision }
  *  game:turn       { turn, color, continuing, revision }
+ *  game:frozen     { reason }  a sync conflict stopped move intake (see freeze)
  *  game:over       { winner, winnerColor, reason }
  *                    winner is null for a draw or an aborted game;
  *                    reason: pieces | no-moves | resign | abandon | draw | desync | illegal-move
@@ -75,6 +76,7 @@ export class GameSession {
     this.log = [];
     this.macs = [];
     this.turnsPlayed = 0;
+    this.frozen = null; // reason string once a sync conflict froze the game
     this.#legalCache = null;
   }
 
@@ -92,7 +94,7 @@ export class GameSession {
   }
 
   isHumanTurn() {
-    return this.status === "playing" && this.state.turn === this.humanColor;
+    return this.status === "playing" && !this.frozen && this.state.turn === this.humanColor;
   }
 
   configure({ ruleset, difficulty, humanColor, opponent } = {}) {
@@ -192,6 +194,7 @@ export class GameSession {
 
     const replayed = replay(ruleset, log);
     this.#cancelTimers();
+    this.frozen = null;
     if (difficulty !== undefined) this.difficulty = difficulty;
     if (opponent !== undefined && opponent !== this.opponent) {
       this.opponent.dispose();
@@ -268,10 +271,23 @@ export class GameSession {
 
   /** Move chosen by the opponent (computer or remote). Returns { valid, error? }. */
   applyOpponentMove(from, to, mac = "") {
+    if (this.frozen) return { valid: false, error: "The game is frozen" };
     if (this.status !== "playing" || this.state.turn === this.humanColor) {
       return { valid: false, error: "It is not the opponent's turn" };
     }
     return this.#applyMove(from, to, "computer", mac);
+  }
+
+  /**
+   * Stop accepting moves after a sync conflict (RESUMABLE_GAMES_PLAN §7). Nothing is
+   * overwritten or sent; the player can still resign. Returns false if not applied.
+   */
+  freeze(reason) {
+    if (this.status !== "playing" || this.frozen) return false;
+    this.frozen = reason;
+    this.#cancelTimers();
+    this.bus.emit("game:frozen", { reason });
+    return true;
   }
 
   /** Tracked timer for opponents; cancelled when the game ends or restarts. */

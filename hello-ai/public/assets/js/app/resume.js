@@ -4,6 +4,11 @@ const stepsOf = (log) => Array.isArray(log)
 
 const sameStep = (a, b) => a[0] === b[0] && a[1] === b[1];
 const isPrefix = (prefix, whole) => prefix.length <= whole.length && prefix.every((step, i) => sameStep(step, whole[i]));
+// Two MACs for the same step must agree. A missing MAC (older steps) proves nothing either way.
+const macsDiffer = (a, b, count) => {
+  for (let i = 0; i < count; i++) if (a[i] && b[i] && a[i] !== b[i]) return true;
+  return false;
+};
 
 function normalized(local, server) {
   return {
@@ -17,7 +22,8 @@ function normalized(local, server) {
 /**
  * Decide how a local checkpoint and a server snapshot should be reconciled.
  * The return value is an ordered action list so callers can apply the policy
- * without duplicating prefix or MAC checks.
+ * without duplicating prefix or MAC checks. RESUMABLE_GAMES_PLAN §7 table.
+ * A `conflict` action never overwrites either copy: the caller freezes the game.
  */
 export function reconcile(local, server) {
   if (!local && !server) return [{ type: "not-found" }];
@@ -34,12 +40,14 @@ export function reconcile(local, server) {
   }
 
   const { localLog, serverLog, localMacs, serverMacs } = normalized(local, server);
+  if (macsDiffer(localMacs, serverMacs, Math.min(localLog.length, serverLog.length))) {
+    return [{ type: "conflict", reason: "mac-mismatch" }];
+  }
   if (localLog.length === serverLog.length && isPrefix(localLog, serverLog)) {
-    if (local.rev !== server.rev) {
-      return [{ type: "use-server", reason: "revision-mismatch", log: serverLog, macs: serverMacs, dropOutbox: true }];
-    }
-    if (local.notation !== server.notation) {
-      return [{ type: "use-server", reason: "notation-mismatch", log: serverLog, macs: serverMacs, dropOutbox: true }];
+    if (local.rev !== server.rev) return [{ type: "conflict", reason: "revision-mismatch" }];
+    // An empty notation is "not recorded yet" (a new live game stores none at rev 0), not a mismatch.
+    if (local.notation && server.notation && local.notation !== server.notation) {
+      return [{ type: "conflict", reason: "notation-mismatch" }];
     }
     return [{ type: "continue" }];
   }
@@ -61,7 +69,7 @@ export function reconcile(local, server) {
       log: localLog, macs: localMacs
     }];
   }
-  return [{ type: "use-server", reason: "diverged", log: serverLog, macs: serverMacs, dropOutbox: true }];
+  return [{ type: "conflict", reason: "diverged" }];
 }
 
 /**

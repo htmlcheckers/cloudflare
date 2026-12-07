@@ -31,14 +31,16 @@ Target design: only the two browsers persist and sync by default (peer-first). T
 - Q4: waiting rooms expire 1 h after the creator's last poll.
 - Q5: stop creating lobby-only live games (S4).
 
-## Open question
+## Open questions
 
-The owner's last message was "a". I read it as option (a), S5, which was the first option offered. The other option was (b) conflict reconcile. Confirm with the owner before starting the next step.
+- Conflict reconcile (§7): code is done; owner confirmation and the manual two-window check are pending. The changelog entry is in `CHANGELOG_ONLINE.md`.
+- Lobby heal time: accepted for now by the owner. After a join, the lobby mesh can stay split for minutes (see the flake-fix entry in `CHANGELOG_ONLINE.md`). Future option: a relay mesh so peers in different groups can reach each other.
+- Commit: commit `d2e2be3 refactor game room` includes the conflict step and the flake fix, although its message does not say so.
 
 ## Next steps
 
 1. **S4:** done (owner confirmed).
-2. **Conflict reconcile (§12 row 10, `RESUMABLE_GAMES_PLAN.md` §7):**
+2. **Conflict reconcile (`RESUMABLE_GAMES_PLAN.md` §7): done (code; see CHANGELOG_ONLINE.md). Manual check pending.**
    - `app/resume.js` `reconcile`: replace `use-server` and `dropOutbox: true` with a conflict action.
    - `app/game-session.js`: add `freeze(reason)`.
    - `ui/game-presenter.js`: add `game:frozen`.

@@ -213,6 +213,8 @@ export class RemoteOpponent {
 
   #handle(msg) {
     const session = this.session;
+    // A frozen game (sync conflict, RESUMABLE_GAMES_PLAN §7) takes no more moves from either path.
+    if (session.frozen && (msg.t === "move" || msg.t === "steps")) return undefined;
     switch (msg.t) {
       case "hello":
         if (msg.v !== PROTOCOL_VERSION || msg.ruleset !== session.ruleset || msg.color === session.humanColor || (this.game && this.game.gameId && msg.gameId && msg.gameId !== this.game.gameId)) {

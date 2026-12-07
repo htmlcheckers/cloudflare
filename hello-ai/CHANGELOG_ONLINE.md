@@ -227,3 +227,24 @@ Format: **what changed / how to verify / how to roll back**.
 - `npm test`: 238 pass, 0 fail (was 241; the 3 fewer are the removed legacy mesh-game tests).
 - Verify: `node --test tests/mesh-sim.test.js tests/online-e2e.test.js tests/online-ui.test.js`; `npm test`. Manually: host a public game in one window and join from the lobby in a second; open an old `#join=<gameId>.<secret>` link and expect the expired message.
 - Roll back: revert the S4 files (`net/mesh.js`, `net/node.js`, `online.js`, `app/remote-opponent.js`) and the tests listed above; the mesh game path returns with them. Leaf mode alone: restore `setLeaf`/`leafDegree` in `net/mesh.js` and `setPlaying` in `net/node.js`.
+
+## Room conflict reconcile (code, RESUMABLE_GAMES_PLAN §7)
+- `app/resume.js` `reconcile`: a divergent history, a revision or notation mismatch on the same log, and a MAC mismatch on a shared step now return `conflict` (`diverged`, `revision-mismatch`, `notation-mismatch`, `mac-mismatch`). `use-server` is removed. A conflict never overwrites either copy and never pushes. An empty notation means "not recorded yet" (a new live game stores none at rev 0), so it is not a mismatch.
+- `app/game-session.js`: `freeze(reason)` stops move intake (`isHumanTurn`, `applyOpponentMove`), cancels timers, and emits `game:frozen`. `configure()` and `restore()` clear the freeze (`restore()` is the reload path).
+- `app/remote-opponent.js`: incoming `move` and `steps` are ignored while frozen; `resign` and `draw` still work.
+- `ui/game-presenter.js`: shows `gameFrozen` on `game:frozen`.
+- `online.js`: `freezeOnConflict()` stops the rendezvous and freezes the game with notice `onlineResumeConflict`. `applyRendezvousSnapshot` freezes on a tail gap, an invalid move, a different move at a step already held, or a notation mismatch at the same revision. Resume: `use-server` and `dropOutbox` are gone. `fast-forward` keeps outbox entries above the server revision. A `conflict` skips the rendezvous.
+- Locales (EN, FR): `onlineResumeDiverged` is replaced by `onlineResumeConflict` (§7 wording); `gameFrozen` is added.
+- Not in this step: resolving a conflict in play (rejecting the last moves) is a later change. A frozen game stays frozen until a resume with the server's state (`fast-forward` or `continue`) or a new game.
+- Tests: `tests/resume.test.js` (divergence, notation, revision, and MAC cases now expect `conflict`; new "a new game with no recorded notation yet continues"); `tests/session.test.js` new "a frozen game accepts no moves from either side until reconfigured".
+- `npm test`: 243 pass, 0 fail (the `mesh-sim` flake appeared once in a parallel run and passed alone and on rerun).
+- Verify: `node --test tests/resume.test.js tests/session.test.js tests/game-rendezvous.test.js`; `npm test`. Manually (not yet run): two windows on one live game; take a snapshot where the server has a different move at the same revision and expect the frozen notice, no move accepted, and no push.
+- Roll back: restore `use-server` and `dropOutbox` in `app/resume.js` and the `online.js` resume switch; remove `freeze` from `app/game-session.js`, the `onlineResumeConflict` branch and `freezeOnConflict` in `online.js`, the `game:frozen` handler in `ui/game-presenter.js`, and the frozen check in `app/remote-opponent.js`; restore the two locale keys; revert the tests.
+
+## Mesh-sim flake fix (test only)
+
+- What changed: `tests/mesh-sim.test.js` no longer checks convergence at a fixed 240 s. `settle()` steps virtual time until the lobby mesh is one component (up to 10 min). The greet-rate check measures a steady 240 s window after convergence. `net/greeter.js`, `net/node.js`, and `tests/helpers/sim.js` accept a seeded `rng` (production default is still `Math.random`). No product policy changed.
+- Accepted limit: in the 80-peer simulation, some joins leave the lobby split into two groups for 10 to 90 s past the 240 s mark (30 seeds, slowest about 5.5 min in total). Cause: greeters at full degree (12) stop accepting joiner links, so a small group can only rejoin through a greeter with room. Listings from the other group are not visible until it heals. Game play is not affected (it runs on the server room). The simulation uses a 90 s re-anchor interval; the production default is longer, so production heal times are not measured.
+- Future, not planned: a relay mesh so that peers in different groups can reach each other.
+- Verify: `node --test tests/mesh-sim.test.js` passes on each of 30 seeds (8/8 each); `npm test`: 243 pass.
+- Roll back: restore the fixed 240 s check and the `Math.random` default in the test. The injected `rng` can stay.

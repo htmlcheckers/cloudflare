@@ -884,6 +884,16 @@ export function createOnline({
     return joinRoomInvite({ id: listing.room, secret: listing.claim });
   }
 
+  /**
+   * RESUMABLE_GAMES_PLAN §7 Conflict: stop the live link and move intake, overwrite nothing,
+   * push nothing. The player sees the notice; the game stays on screen.
+   */
+  function freezeOnConflict() {
+    if (state.rendezvous) state.rendezvous.stop();
+    session.freeze("conflict");
+    if (state.controls) state.controls.setNotice("onlineResumeConflict");
+  }
+
   function applyRendezvousSnapshot(snapshot) {
     if (snapshot.status === "playing" && state.hostRoom) {
       // The opponent has taken the seat: close the lobby, as a mesh game start does.
@@ -900,20 +910,23 @@ export function createOnline({
 
     for (const step of snapshot.tail || []) {
       const currentRev = session.snapshot().rev;
-      if (step.rev <= currentRev) continue;
-      if (step.rev !== currentRev + 1) {
-        if (state.controls) state.controls.setNotice("onlineResumeDiverged");
-        return;
+      if (step.rev <= currentRev) {
+        // A step already held must be the same move; a different one is a conflict (§7).
+        const held = session.log[step.rev - 1];
+        if (!held || held[0] !== step.from || held[1] !== step.to) return freezeOnConflict();
+        continue;
       }
+      // A gap of more than one turn is not composable (§7 "more than one turn missing").
+      if (step.rev !== currentRev + 1) return freezeOnConflict();
       const applied = session.applyOpponentMove(step.from, step.to, step.mac || "");
-      if (!applied.valid) {
-        if (state.controls) state.controls.setNotice("onlineResumeDiverged");
-        return;
-      }
+      if (!applied.valid) return freezeOnConflict();
     }
 
     const currentRev = session.snapshot().rev;
     if (snapshot.rev > currentRev) return;
+    if (snapshot.rev === currentRev && snapshot.notation && snapshot.notation !== session.state.toNotation()) {
+      return freezeOnConflict();
+    }
     const record = state.gameId && store.get(state.gameId);
     if (record && snapshot.rev > record.serverRev) {
       store.save({ ...record, serverRev: snapshot.rev });
@@ -1180,13 +1193,17 @@ export function createOnline({
           ...local, serverRev: server.rev,
           outbox: local.outbox.filter((step) => step.rev > server.rev)
         }).record;
-      } else if (action.type === "fast-forward" || action.type === "use-server") {
+      } else if (action.type === "fast-forward") {
         nextRecord = store.save({
           ...local, log: action.log, macs: action.macs, rev: action.log.length,
-          notation: server.notation, outbox: action.dropOutbox ? [] : local.outbox.filter((step) => step.rev > server.rev),
+          notation: server.notation, outbox: local.outbox.filter((step) => step.rev > server.rev),
           serverRev: server.rev, status: server.status === "over" ? "over" : "playing", result: server.result
         }).record;
-        notice = action.type === "fast-forward" ? "onlineResumeFastForward" : "onlineResumeDiverged";
+        notice = "onlineResumeFastForward";
+      } else if (action.type === "conflict") {
+        // §7 Conflict: keep both copies. Nothing is overwritten or pushed; freeze below.
+        nextRecord = local;
+        notice = "onlineResumeConflict";
       } else if (action.type === "push-local-tail" && context && server.status !== "over") {
         // Reconnect order (RESUMABLE_GAMES_PLAN §6.3): the tail stays in the outbox.
         // The rendezvous starts below, and the peer's hello re-sends it over P2P.
@@ -1222,7 +1239,7 @@ export function createOnline({
       if (nextRecord !== local || !session.status || session.snapshot().rev !== nextRecord.rev) {
         // Existing local games were already painted above; restore only when the
         // authoritative log changed, or when creating a portable-link record.
-        if (!record || nextRecord.rev !== (record && record.rev) || action.type === "server-over" || action.type === "use-server") {
+        if (!record || nextRecord.rev !== (record && record.rev) || action.type === "server-over") {
           renderRecord(nextRecord);
         }
       }
@@ -1230,8 +1247,9 @@ export function createOnline({
         const result = action.result || {};
         session.finish(result.winnerColor == null ? null : result.winnerColor === nextRecord.myColor ? "player" : "computer", result.reason || "over");
       }
+      if (action.type === "conflict") freezeOnConflict();
       if (state.controls) state.controls.setNotice(notice);
-      if (context && server.status !== "over" && nextRecord.status !== "over") {
+      if (context && server.status !== "over" && nextRecord.status !== "over" && action.type !== "conflict") {
         startRendezvous(nextRecord, serverSeat, context, server, notice);
       }
       return { ok: true, id };

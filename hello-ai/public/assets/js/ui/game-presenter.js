@@ -26,6 +26,7 @@ export class GamePresenter {
     bus.on("game:started", (e) => this.#onStarted(e));
     bus.on("game:move", (e) => this.#onMove(e));
     bus.on("game:turn", () => this.refreshTurn());
+    bus.on("game:frozen", () => this.refreshTurn());
     bus.on("game:over", (e) => this.#onOver(e));
     i18n.onChange(() => this.refreshTurn());
   }
@@ -126,7 +127,9 @@ export class GamePresenter {
       );
     } else {
       this.boardView.setInteractive({ movable: [], forced: [] });
-      if (session.opponentKind === "remote") {
+      if (session.frozen) {
+        message = this.i18n.t("gameFrozen");
+      } else if (session.opponentKind === "remote") {
         message = this.i18n.t("waitingFor", {
           name: session.opponent.peerName || this.i18n.t("onlineOpponent")
         });
