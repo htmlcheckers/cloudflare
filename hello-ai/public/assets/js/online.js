@@ -948,13 +948,16 @@ export function createOnline({
       getHaveRev: () => session.snapshot().rev,
       onSnapshot: applyRendezvousSnapshot,
       onStatus: (status) => {
+        // The room is gone: take a still-listed public invite off the lobby so nobody claims it.
+        if (status === "expired" && state.hostId) withdrawHosted().catch((error) => console.warn("Withdraw failed:", error));
         if (!state.controls) return;
         if (status === "waiting-opponent" && initialNotice) return;
         const notice = {
           "waiting-opponent": "onlineResumeWaiting",
           "connecting-peer": "onlineResumeConnecting",
           connected: "",
-          offline: "onlineResumeOffline"
+          offline: "onlineResumeOffline",
+          expired: "onlineInviteExpired"
         }[status];
         if (notice !== undefined) state.controls.setNotice(notice);
       },

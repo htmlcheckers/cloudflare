@@ -55,7 +55,7 @@ All five were answered as recommended, with these notes. Recorded in `docs/persi
 - **Q1: push each move to the server** while the room has no handshake yet (interpreted as the pre-handshake period, per point 6). Can be deferred later if too complex.
 - **Q2: listing in the lobby mesh** until the game is claimed. A room pushed to the server while unclaimed is an edge case for later.
 - **Q3: delete after both players confirm the result.** The 24 h alarm fallback is a default I chose; tell me if you want it different.
-- **Q4: 1 hour** after the creator's last poll.
+- **Q4: 1 hour** after the creator's last poll, for a waiting invite with no joiner and no move only. Any other room keeps the existing retention (14 days active, 7 days over, 24 h after both confirm).
 - **Q5: yes**, no new lobby-only live games once the room path is in place.
 
 The original options are kept below for reference.
@@ -68,7 +68,7 @@ The original options are kept below for reference.
 
 ## 4. Change sets (one step each, each with a changelog entry)
 
-Status: S0 done (docs). S1 done (code, polling policy). S2+S3 done together (code, one change set; see CHANGELOG_ONLINE.md "Room S2+S3"). S4, S5 and S6 done (code; see CHANGELOG_ONLINE.md). Conflict reconcile done (code; RESUMABLE_GAMES_PLAN §7; see CHANGELOG_ONLINE.md). Next: S8 docs and manual test.
+Status: S0 done (docs). S1 done (code, polling policy). S2+S3 done together (code, one change set; see CHANGELOG_ONLINE.md "Room S2+S3"). S4, S5 and S6 done (code; see CHANGELOG_ONLINE.md). S7 done (code). Conflict reconcile done (code; RESUMABLE_GAMES_PLAN §7; see CHANGELOG_ONLINE.md). Next: S8 docs and manual test.
 
 Rule for every step: `npm test` before and after; new client modules go in `public/index.html` and `NEW_MODULES`; strings in EN and FR (`locales/en.js`, `locales/fr.js`, and `public/assets/js/locales/`); layering tests green. Any Durable Object, alarm or wrangler change first reads the current Cloudflare docs (`AGENTS.md`).
 
@@ -107,9 +107,9 @@ Rule for every step: `npm test` before and after; new client modules go in `publ
 - Verify: manual row: game ends, both browsers have no `checkers_game_v1_*` key; server returns 404 for the room afterwards.
 - Roll back: restore `markOver` and the 7-day alarm.
 
-**S7. Waiting-room expiry (Q4).** Server: a waiting room with no creator poll for the set time is deleted. Read the Cloudflare docs on alarms first.
-- Tests: `tests/games.test.js` (expiry, and no expiry while the creator polls).
-- Roll back: restore the 14-day retention for waiting rooms.
+**S7. Waiting-room expiry (Q4).** Server: a waiting invite with no joiner and no move expires 1 h after the creator's last poll (`WAITING_IDLE_MS` in `src/game-room.js`). Any move or a joiner returns the room to the normal retention. Read the Cloudflare docs on alarms first.
+- Tests: `tests/games.test.js` (expiry moves with each creator poll; a moved or joined room keeps 14 days).
+- Roll back: remove the waiting branch in `#expiresAt`, so waiting rooms use the 14-day retention again.
 
 **S8. Docs and manual test.** `ONLINE_README.md`, `docs/online-manual-test.md` (rows for public claim, waiting view, pre-handshake move, game-end cleanup), `CHANGELOG_ONLINE.md`.
 

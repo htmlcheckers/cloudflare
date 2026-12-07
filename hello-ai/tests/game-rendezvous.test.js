@@ -185,6 +185,41 @@ test("stopping rendezvous cancels its scheduled poll", async () => {
   assert.equal(scheduled[0].cancelled, true);
 });
 
+test("a room that answers 404 (expired invite or deleted room) stops polling and reports expired", async () => {
+  const scheduled = [];
+  const statuses = [];
+  const errors = [];
+  const clock = {
+    now: () => 1000,
+    after(ms, callback) {
+      const entry = { ms, callback, cancelled: false };
+      scheduled.push(entry);
+      return () => { entry.cancelled = true; };
+    }
+  };
+  const rendezvous = new GameRendezvous({
+    games: {
+      sync: async () => { throw Object.assign(new Error("not-found"), { status: 404 }); },
+      signal: async () => ({ n: 1 })
+    },
+    suite: { verifyCert: async () => null, sharedKey: async () => null },
+    identity: { cert: "certificate", id: "local-peer" },
+    connector: { offer: async () => ({ sdp: "", cancel() {} }), answer: async () => ({ sdp: "", channels: Promise.resolve({}) }) },
+    id: ID,
+    seat: "white",
+    secret: WHITE_SECRET,
+    clock,
+    onStatus: (status) => statuses.push(status),
+    onError: (error) => errors.push(error)
+  });
+  await rendezvous.start();
+  scheduled[0].callback();
+  await waitUntil(() => statuses.includes("expired"));
+  assert.equal(statuses.includes("offline"), false);
+  assert.equal(errors.length, 1);
+  assert.equal(scheduled.length, 1, "no poll is scheduled after the room is gone");
+});
+
 test("default room polling stays below the sync route limit", async () => {
   let now = 0;
   const scheduled = [];

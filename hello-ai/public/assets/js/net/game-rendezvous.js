@@ -148,6 +148,13 @@ export class GameRendezvous {
       });
       await this.#consume(snapshot);
     } catch (error) {
+      // 404: the room is gone (an unclaimed invite expired, or it was deleted). Polling cannot recover it.
+      if (error && error.status === 404) {
+        this.#status("expired");
+        this.#error(error);
+        this.stop();
+        return;
+      }
       this.#status("offline");
       this.#error(error);
     } finally {

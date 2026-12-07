@@ -37,7 +37,8 @@ Decided by the owner for the room work in `GAME_ROOM_PLAN.md`. Each item is impl
 - **Q3 Cleanup at game end:** each browser deletes its local record, and the server deletes the room, only after both players confirm the result. A server alarm is the fallback if one confirmation never arrives.
   - **Implementation (S6):** when the game ends, each browser calls `POST /api/games/:id/confirm` with its seat proof. The server deletes the room (`deleteAll()` plus `deleteAlarm()`) when both seats have confirmed. A browser deletes its local record when the response says the peer confirmed, or after **60 s** if the peer never does.
   - **Fallback:** if only one seat confirms on a finished room, the room expires **24 h** after that first confirmation (the alarm is set to that time). A confirm on a room still in play does not shorten its retention.
-- **Q4 Unclaimed rooms:** a waiting room with no creator poll for **1 hour** is deleted.
+- **Q4 Unclaimed rooms:** a waiting invite with no joiner and no move is deleted after **1 hour** without a creator poll. A room that has a move or a joiner keeps the normal retention (14 days active).
+  - **Implementation (S7):** `src/game-room.js` `#expiresAt` (`WAITING_IDLE_MS`). Each creator poll (`sync`) moves the deadline forward.
 - **Q5 Legacy lobby games:** once the room path is in place, no new lobby-only live games are created. Existing ones expire.
 - **Same-device multi-tab conflict guard:** `checkers_game_lock_<id>` lease / `BroadcastChannel` (Step G14) opens a second tab read-only with a notice so two tabs do not race local storage.
 

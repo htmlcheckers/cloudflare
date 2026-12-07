@@ -252,3 +252,11 @@ Format: **what changed / how to verify / how to roll back**.
 - Future, not planned: a relay mesh so that peers in different groups can reach each other.
 - Verify: `node --test tests/mesh-sim.test.js` passes on each of 30 seeds (8/8 each); `npm test`: 243 pass.
 - Roll back: restore the fixed 240 s check and the `Math.random` default in the test. The injected `rng` can stay.
+
+## Room S7 - Waiting-room expiry (code)
+- What changed: `src/game-room.js` `#expiresAt`. A waiting invite with no joiner and no move (empty log) now expires `WAITING_IDLE_MS` (1 h) after the creator was last seen. Each creator poll (`sync`) moves the deadline forward. The creator's client polls every 30 s while alone, so a live creator never expires. Any move or a joiner returns the room to the normal retention (14 days active, 7 days over, 24 h after both confirm).
+- Client follow-up (done): a `sync` that returns 404 now stops the rendezvous with status `expired` (`net/game-rendezvous.js`, no further polls). `online.js` shows the existing "That invite is closed or has expired." notice and withdraws any public listing still naming the room.
+- Tests: `tests/games.test.js` new "S7 a waiting invite with no joiner and no move expires 1 h after the creator's last poll" and "S7 a waiting room with a move, and a joined game, keep the 14-day active retention".
+- `npm test`: 246 pass, 0 fail.
+- Verify: `node --test tests/games.test.js tests/game-rendezvous.test.js`; `npm test`. Manually (not yet run): create a public invite, close the creator tab, and check that the room is gone about 1 h later (a `sync` POST with the creator's seat and secret should return 404).
+- Roll back: remove the waiting branch in `#expiresAt` and the `WAITING_IDLE_MS` constant; remove the two S7 tests. Waiting rooms then use the 14-day retention again.

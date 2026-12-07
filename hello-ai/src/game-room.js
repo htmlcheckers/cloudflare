@@ -16,6 +16,7 @@ export const OVER_RETENTION_MS = 7 * 24 * 3600 * 1000;
 export const CONFIRMED_RETENTION_MS = 24 * 3600 * 1000;
 export const DEFAULT_ASYNC_MOVE_TIMEOUT_MS = 3 * 24 * 3600 * 1000;
 export const DEFAULT_LIVE_ABANDON_MS = 24 * 3600 * 1000;
+export const WAITING_IDLE_MS = 60 * 60 * 1000;
 
 const opposite = (color) => (color === "white" ? "black" : "white");
 const isSafeId = (v) => typeof v === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(v);
@@ -108,6 +109,11 @@ export class GameRoom {
   /** When the room expires. Once a seat confirmed a finished game, the 24 h fallback applies. */
   #expiresAt(room) {
     if (room.status === "over" && room.confirmedAt) return room.confirmedAt + CONFIRMED_RETENTION_MS;
+    if (room.status === "waiting" && room.log.length === 0) {
+      // Q4 (S7): an invite with no joiner and no move expires 1 h after the creator was last seen.
+      const creator = room.seats.white || room.seats.black;
+      return (creator?.lastSeenAt || room.createdAt) + WAITING_IDLE_MS;
+    }
     const ttl = room.status === "over" ? this.overRetentionMs : this.activeRetentionMs;
     return room.updatedAt + ttl;
   }

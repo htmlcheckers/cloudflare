@@ -28,7 +28,7 @@ Target design: only the two browsers persist and sync by default (peer-first). T
 - Q1: push each move to the backend before the handshake.
 - Q2: public listings stay in the lobby until claimed.
 - Q3: delete the room after both seats confirm, with a 24 h alarm fallback. Recorded in `docs/persistence-decisions.md` (§1 and Q3). Implemented in S6.
-- Q4: waiting rooms expire 1 h after the creator's last poll.
+- Q4: a waiting invite with no joiner and no move expires 1 h after the creator's last poll. Other rooms keep their retention. Implemented in S7 (code).
 - Q5: stop creating lobby-only live games (S4).
 
 ## Open questions

@@ -291,6 +291,84 @@ test("S6 confirm needs a seat secret, is refused while waiting, and a playing ro
   assert.equal(await state.storage.getAlarm(), 1000 + 14 * 24 * 3600 * 1000);
 });
 
+test("S7 a waiting invite with no joiner and no move expires 1 h after the creator's last poll", async () => {
+  const { env, gameStates, gameRooms } = await makeEnv();
+  const id = "s7waiting001";
+  const hostSecret = "host-seat-secret-s7-123456";
+  const inviteSecret = "invite-secret-s7-123456";
+  const hour = 3600 * 1000;
+  const inviteHash = toB64u(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(inviteSecret))));
+  const room = await roomFor(env, id);
+
+  const created = await postRoom(room, "create", {
+    id,
+    ruleset: "british",
+    mode: "live",
+    seats: { white: { name: "Host", secret: hostSecret } },
+    inviteSecretHash: inviteHash,
+    _now: 1000
+  });
+  assert.equal(created.status, 200);
+  const state = gameStates.get(id);
+  assert.equal(await state.storage.getAlarm(), 1000 + hour);
+
+  // Each creator poll moves the expiry forward from that poll.
+  const polled = await postRoom(room, "sync", { seat: "white", secret: hostSecret, haveRev: 0, _now: 600000 });
+  assert.equal(polled.status, 200);
+  assert.equal(await state.storage.getAlarm(), 600000 + hour);
+
+  // Creator gone for over an hour: the alarm deletes the room.
+  const stored = await state.storage.get("game");
+  stored.seats.white.lastSeenAt = 0;
+  stored.updatedAt = 0;
+  await state.storage.put("game", stored);
+  await gameRooms.get(id).alarm();
+  assert.equal(await state.storage.get("game"), undefined);
+});
+
+test("S7 a waiting room with a move, and a joined game, keep the 14-day active retention", async () => {
+  const { env, gameStates } = await makeEnv();
+  const day = 24 * 3600 * 1000;
+  const hostSecret = "host-seat-secret-s7b-123456";
+  const guestSecret = "guest-seat-secret-s7b-123456";
+  const inviteSecret = "invite-secret-s7b-123456";
+  const inviteHash = toB64u(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(inviteSecret))));
+
+  const movedId = "s7moved0001";
+  const movedRoom = await roomFor(env, movedId);
+  await postRoom(movedRoom, "create", {
+    id: movedId,
+    ruleset: "british",
+    mode: "live",
+    seats: { white: { name: "Host", secret: hostSecret } },
+    inviteSecretHash: inviteHash,
+    _now: 1000
+  });
+  const pushed = await postRoom(movedRoom, "push", {
+    seat: "white",
+    secret: hostSecret,
+    baseRev: 0,
+    steps: [{ from: 40, to: 33, mac: await mac(hostSecret, movedId, 1, 40, 33) }],
+    _now: 2000
+  });
+  assert.equal(pushed.status, 200);
+  assert.equal(await gameStates.get(movedId).storage.getAlarm(), 2000 + 14 * day);
+
+  const joinedId = "s7joined001";
+  const joinedRoom = await roomFor(env, joinedId);
+  await postRoom(joinedRoom, "create", {
+    id: joinedId,
+    ruleset: "british",
+    mode: "live",
+    seats: { white: { name: "Host", secret: hostSecret } },
+    inviteSecretHash: inviteHash,
+    _now: 1000
+  });
+  const joined = await postRoom(joinedRoom, "join", { inviteSecret, seatSecret: guestSecret, name: "Guest", _now: 3000 });
+  assert.equal(joined.status, 200);
+  assert.equal(await gameStates.get(joinedId).storage.getAlarm(), 3000 + 14 * day);
+});
+
 test("G5 wrong secrets and missing seats return 403; alarm deletes expired rooms", async () => {
   const { env, gameStates, gameRooms } = await makeEnv();
   const id = "g5auth00001";
