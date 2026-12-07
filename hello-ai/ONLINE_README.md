@@ -4,23 +4,11 @@ This implements `MULTIPLAYER_PLAN.md` (revision 3: bootstrap once, gossip mesh, 
 The code was written and tested against a rebuilt copy of the engine/session files from the repository contents
 shared in the conversation; the real repository was not available, so **apply it and run `npm test` in your checkout.**
 
-## 1. Apply
+## 1. Status of the integration
 
-```bash
-# from the zip root, copy the new files over your repo (nothing existing is overwritten except game-session.js, see below)
-cp -r public src scripts tests wrangler.online.snippet.jsonc ONLINE_README.md /path/to/hello-ai/
-cd /path/to/hello-ai
-node scripts/apply-online-patch.mjs . --check   # dry run: verifies every anchor first
-node scripts/apply-online-patch.mjs .           # edits app.js, config.js, menu.js, game-presenter.js, chat-controller.js,
-                                                # locales/en+fr.js, index.html (import map + css), src/index.js
-```
-
-`game-session.js` is included in full and as `scripts/game-session.patch` (`patch -p1 < scripts/game-session.patch`).
-Use the patch if your copy differs from the one in the conversation. The patch script touches only the lines listed in it,
-refuses to write anything if one anchor is missing or ambiguous, and is safe to run twice.
-
-Do not overwrite your own `tests/helpers.js` and `tests/session.test.js` (they were only rebuilt for testing here; the
-new tests use your `tests/helpers.js` exports `manualScheduler`, `memoryBackend`, `stateFrom`). The new test helpers live in `tests/helpers/`.
+The online code is already integrated in this repository; each step is listed in `CHANGELOG_ONLINE.md`.
+Do not copy the files in again. New client modules go in `public/index.html` and in `NEW_MODULES`
+(`scripts/apply-online-patch.mjs`). Run `npm test` after every change.
 
 ## 2. Configure Cloudflare
 
@@ -40,10 +28,11 @@ new tests use your `tests/helpers.js` exports `manualScheduler`, `memoryBackend`
 | Mesh | `net/mesh.js`, `net/gossip.js`, `net/greeter.js`, `net/node.js` | partial mesh (4 links), Plumtree-style eager/lazy gossip, anti-entropy digests, per-link byte budget, routed end-to-end encrypted signaling, rotating greeters, island healing |
 | Crypto | `net/crypto-suite.js`, `net/canon.js` | WebCrypto: ECDSA P-256 identities and certificates, ECDH+HKDF+AES-GCM for routed signaling |
 | WebRTC | `net/peer-link.js`, `net/sdp.js` | ICE uses public STUN plus optional provider TURN for games, one full offer/answer, candidate validation, selected-pair check and relay diagnostics |
+| Rooms | `src/game-room.js`, `src/games.js`, `net/games-client.js`, `net/game-rendezvous.js` | `GameRoom` Durable Object per live game (`/api/games/*`): create, join, push, sync, signal, event, confirm; client polling, heartbeat and resume |
 | Server | `src/online.js`, `src/ice.js`, `src/bootstrap-store.js` | `/api/session`, `/api/keys`, `/api/turn`, `/api/bootstrap/*`; `/api/turn` uses a configurable provider with STUN fallback and a dedicated limiter; `Bootstrap` Durable Object (ephemeral, no listings, no chat) |
-| UI | `online.js`, `ui/lobby-view.js`, `ui/online-controls.js`, `assets/css/online.css` | lobby, private invite links, quick match, resign, draw, rematch (colours swap), disconnect notices; en + fr strings |
+| UI | `online.js`, `ui/lobby-view.js`, `ui/online-controls.js`, `assets/css/online.css` | lobby (public listings only), private invite links, quick match, resign, draw, rematch (colours swap), disconnect notices; en + fr strings |
 
-## 4. Test results (68 tests, all passing in the rebuilt tree)
+## 4. Test results (first build: 68 tests in the rebuilt tree; current count is in `CHANGELOG_ONLINE.md`)
 
 | File | Tests | What it proves |
 |---|---|---|
@@ -80,7 +69,7 @@ Simulation figures (80 peers, fake crypto, 30 to 100 ms link latency; not a pred
 - **Styling was not checked against your `style.css`**; `online.css` only adds what the existing menu look lacks.
   Run the app in a browser, including iOS Safari (background timers, WebRTC permissions).
 - Your existing `ui.smoke.test.js`, `bot.test.js` and e2e specs were not available. Run the whole `npm test` after applying.
-- **Resume and room rendezvous are implemented for games with an existing GameRoom.** A local checkpoint is rendered first; authenticated Worker sync reconciles it, then end-to-end encrypted room signals reconnect the WebRTC game/chat channels without starting the lobby mesh. Verification uses real Worker routes and fake RTC; real-browser/provider network behavior and ICE restart remain unverified. Games created only through the legacy lobby mesh still need the planned room-creation/join path.
+- **Resume and room rendezvous** are implemented for every live game. A local checkpoint is rendered first; authenticated Worker sync reconciles it, then end-to-end encrypted room signals reconnect the WebRTC game/chat channels without starting the lobby mesh. Verification uses real Worker routes and fake RTC; real-browser/provider network behavior and ICE restart remain unverified. Two-browser checks on one machine pass; a real phone on mobile data has not been tried.
 - No report button (the controller's `reportPayload()` exists; the destination and retention are a product decision). Mute and block exist.
 - No certificate revocation list; certificates last at most 24 h. The greeter lottery could be ground by an attacker, but the server caps greeters at 3
   and joiners take offers from two different greeters.
@@ -99,3 +88,16 @@ Simulation figures (80 peers, fake crypto, 30 to 100 ms link latency; not a pred
 | Greeters drop joiner links | the **joiner** drops its entry link once it has 2 other links | greeters cut joiners off too early otherwise |
 | Private games by code | invite link containing the host's certificate, game id and a 128-bit secret; the host publishes an empty presence so routes exist | a short code would be guessable from gossip |
 | Peer ping on mesh links | none; link loss is detected by channel close | the transport already runs consent checks |
+
+## 7. Current game flow (rooms, S0–S8)
+
+- The lobby is discovery only. Public games appear as listings; game moves never go through the lobby mesh.
+- Each live game has a server room (`GameRoom`). Private hosting and quick match both create one. A public listing carries the room id and a claim secret; claiming goes over HTTP.
+- Moves go peer-to-peer first and are pushed to the room before the handshake (decision Q1). The room is a fallback relay and recovery log, not the authority.
+- If the two copies of a game disagree, the game freezes as a conflict: nothing is overwritten and nothing is pushed (`RESUMABLE_GAMES_PLAN.md` §7).
+- Resign is reported to the room by the browser that resigned, with its own seat and secret.
+- Ending (Q3): each browser deletes its local record after the result is shown and the other seat confirms, or after 60 s. The room is deleted when both seats confirm; otherwise it expires 24 h after the first confirmation, for finished games only.
+- Retention: active rooms 14 days, finished rooms 7 days. A waiting invite with no joiner and no move expires 1 hour after the creator's last poll (Q4). Any move or joiner returns it to normal retention.
+- A closed or expired room answers 404; the client shows "That invite is closed or has expired."
+- A public host that is still waiting after 10 minutes in the lobby withdraws its listing.
+- Checks: `docs/online-manual-test.md`. Changes and rollback: `CHANGELOG_ONLINE.md`. Plan status: `GAME_ROOM_PLAN.md`.

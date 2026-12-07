@@ -5,7 +5,7 @@ Handoff note for a fresh session. Read this first, then `GAME_ROOM_PLAN.md` (pla
 ## Repo state
 
 - Repo: `g:/projet/cloudflare/hello-ai` (git root is `g:/projet/cloudflare`). Branch `main`.
-- Last user commit: `23baa55 step 1 to 4`. Nothing from this work is committed yet.
+- Last user commit: `23baa55 step 1 to 4`. Room work is committed up to `6036b3b S7`; S8 docs are uncommitted until the owner asks.
 - Recent commits: `3466cc7 S6` (server and client cleanup), `115c170 refactor game room` (conflict step, flake fix), `f414368` (resign reported to the room; S6 confirm wrapper fix). S6 is owner confirmed. Run `git status` before editing. Do not commit unless asked.
 - `npm test`: 241 pass, 0 fail (last run). Known timing flake: `tests/mesh-sim.test.js` "80 peers form a connected, bounded-degree mesh…" can fail in a full parallel run. It passes on rerun and on its own.
 
@@ -48,7 +48,7 @@ Target design: only the two browsers persist and sync by default (peer-first). T
    - Locales: replace `onlineResumeDiverged` in `locales/en.js`, `locales/fr.js`, and `public/assets/js/locales/`.
    - Tests: `tests/resume.test.js` (~L30–88).
 3. **S6:** done (owner confirmed).
-4. **S8:** docs and manual test (`ONLINE_README.md`, `docs/online-manual-test.md`).
+4. **S8:** done (docs and manual-test rows j to n). Manual cases still to run: b, c (phone), d, k, n, and the conflict freeze in a browser.
 
 Each step needs: `npm test` before and after, a `CHANGELOG_ONLINE.md` entry (what changed, how to verify, how to roll back), and a status-line update in `GAME_ROOM_PLAN.md`.
 

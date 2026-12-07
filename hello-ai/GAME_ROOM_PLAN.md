@@ -68,7 +68,7 @@ The original options are kept below for reference.
 
 ## 4. Change sets (one step each, each with a changelog entry)
 
-Status: S0 done (docs). S1 done (code, polling policy). S2+S3 done together (code, one change set; see CHANGELOG_ONLINE.md "Room S2+S3"). S4, S5 and S6 done (code; see CHANGELOG_ONLINE.md). S7 done (code). Conflict reconcile done (code; RESUMABLE_GAMES_PLAN §7; see CHANGELOG_ONLINE.md). Next: S8 docs and manual test.
+Status: S0 done (docs). S1 done (code, polling policy). S2+S3 done together (code, one change set; see CHANGELOG_ONLINE.md "Room S2+S3"). S4, S5 and S6 done (code; see CHANGELOG_ONLINE.md). S7 done (code). Conflict reconcile done (code; RESUMABLE_GAMES_PLAN §7; see CHANGELOG_ONLINE.md). S8 done (docs and manual-test rows j to n; see CHANGELOG_ONLINE.md). Manual cases still to run: b, c, d, k, n and the conflict freeze.
 
 Rule for every step: `npm test` before and after; new client modules go in `public/index.html` and `NEW_MODULES`; strings in EN and FR (`locales/en.js`, `locales/fr.js`, and `public/assets/js/locales/`); layering tests green. Any Durable Object, alarm or wrangler change first reads the current Cloudflare docs (`AGENTS.md`).
 

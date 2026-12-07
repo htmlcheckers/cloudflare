@@ -260,3 +260,9 @@ Format: **what changed / how to verify / how to roll back**.
 - `npm test`: 246 pass, 0 fail.
 - Verify: `node --test tests/games.test.js tests/game-rendezvous.test.js`; `npm test`. Manually (not yet run): create a public invite, close the creator tab, and check that the room is gone about 1 h later (a `sync` POST with the creator's seat and secret should return 404).
 - Roll back: remove the waiting branch in `#expiresAt` and the `WAITING_IDLE_MS` constant; remove the two S7 tests. Waiting rooms then use the 14-day retention again.
+
+## Room S8 - Docs and manual test (docs only)
+- What changed: `ONLINE_README.md` no longer describes the first-install steps as current. §1 says the code is integrated and names the module list to update. §3 adds the Rooms row and the public-listings-only lobby. §4 is marked as first-build figures. §5 says a two-window check passed on one machine. §7 (new) describes the current game flow (Q1 to Q5). `docs/online-manual-test.md` gains rows j (public claim), k (waiting view), l (move before the joiner arrives), m (game-end cleanup) and n (expired invite, optional, waived). `GAME_ROOM_PLAN.md` and `CHECKPOINT.md` status updated. No code change.
+- Verify: `node --test tests/phase0.test.js` (4 pass; the stale STUN phrases must stay out of the docs); `npm test`. Manually: run rows j to m from `docs/online-manual-test.md`. Row k's 10-minute expectation is from code reading and is still to be confirmed.
+- Not run in this step: cases b and c (real phone on mobile data), case d, row n (1 h), and the conflict freeze in a browser.
+- Roll back: revert the doc edits in `ONLINE_README.md`, `docs/online-manual-test.md`, `GAME_ROOM_PLAN.md`, `CHECKPOINT.md`, and this entry. No code depends on them.
