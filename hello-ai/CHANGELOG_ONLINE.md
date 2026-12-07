@@ -200,7 +200,7 @@ Format: **what changed / how to verify / how to roll back**.
 - Roll back: restore the `push-local-tail` branch in `online.js` to a single branch; revert the `ack` lines in `remote-opponent.js`; revert the test file.
 
 ## Room S6 - Cleanup at game end (code)
-- Owner confirmed the S6 step (Q3 option B).
+- Owner confirmed the S6 step (Q3 option B) after the local two-window check below. Not yet verified: the 24 h fallback in real time, and timing across devices.
 - Server (`src/game-room.js`): new `confirm` op (`POST /api/games/:id/confirm`, seat proof required, route in `src/games.js`). The first confirm of a finished game sets `confirmedAt`; the room then expires 24 h later (`CONFIRMED_RETENTION_MS`). When both seats have confirmed, the room is deleted at once (`storage.deleteAll()` then `deleteAlarm()`, because `deleteAll()` keeps the alarm unless the compat flag `delete_all_deletes_alarm` is set). `#save` and `alarm()` both use `#expiresAt(room)`. A confirm on a waiting room returns 409 `waiting`. A confirm on a room in play does not shorten its retention.
 - Client: `net/games-client.js` `confirm(id, { seat, secret })`. `online.js` `game:over` handler calls `confirmFinishedGame(record)`: the local record is removed when the response says `peerConfirmed`, or after `FINISHED_CONFIRM_GRACE_MS` (60 s). Records without `seatSecret` or `myColor` are not confirmed and keep the existing behaviour.
 - Fix (client): the `game:over` handler passed `markOver`'s save wrapper `{ ok, quotaExceeded, record }` to `confirmFinishedGame`, so the confirm never ran. It now passes `saved.record`. `tests/game-store.test.js` pins the return shape.

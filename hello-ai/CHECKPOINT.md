@@ -6,7 +6,7 @@ Handoff note for a fresh session. Read this first, then `GAME_ROOM_PLAN.md` (pla
 
 - Repo: `g:/projet/cloudflare/hello-ai` (git root is `g:/projet/cloudflare`). Branch `main`.
 - Last user commit: `23baa55 step 1 to 4`. Nothing from this work is committed yet.
-- Last user commit: `cab642e yolo` (contains the S4 code and leaf-mode removal in `net/mesh.js` and `net/node.js`). Uncommitted: S6 (`src/game-room.js`, `src/games.js`, `net/games-client.js`, `online.js`, `tests/games.test.js`, docs) and the `seatHash` cleanup in `net/protocol.js`. Run `git status` before editing. Do not commit unless asked.
+- Recent commits: `3466cc7 S6` (server and client cleanup), `115c170 refactor game room` (conflict step, flake fix), `f414368` (resign reported to the room; S6 confirm wrapper fix). S6 is owner confirmed. Run `git status` before editing. Do not commit unless asked.
 - `npm test`: 241 pass, 0 fail (last run). Known timing flake: `tests/mesh-sim.test.js` "80 peers form a connected, bounded-degree mesh…" can fail in a full parallel run. It passes on rerun and on its own.
 
 ## What is done
