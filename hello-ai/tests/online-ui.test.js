@@ -400,9 +400,13 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
   // record the game-room events each browser posts, so the test can see the resignation reach the server
   const serverFetch = workerFetch(env, deps);
   const posted = [];
+  const gameRequests = [];
   const recording = async (url, init = {}) => {
     const res = await serverFetch(url, init);
     if (/\/event$/.test(String(url))) posted.push({ body: JSON.parse(init.body), status: res.status });
+    if (String(url).includes("/api/games") && init.body) {
+      gameRequests.push({ url: String(url), body: JSON.parse(init.body), status: res.status });
+    }
     return res;
   };
   const make = (suffix, name) => {
@@ -460,6 +464,7 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
     assert.equal(A.center.querySelector(".opponent-player-name").textContent, "Ann");
     assert.equal(A.center.querySelector(".opponent-other-player .opponent-name").textContent, "Bob");
     assert.ok(A.center.querySelector("#online-resign"));
+    const originalGameId = A.online.gameStore.list().find((game) => game.status === "playing").id;
 
     const [from, moves] = [...A.session.getLegalMoves()][0];
     assert.equal(A.session.tryMove(from, moves[0].to).valid, true);
@@ -491,6 +496,22 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
     await until(() => A.session.status === "playing" && B.session.status === "playing", 5000, "rematch started");
     assert.equal(A.session.humanColor, "black");
     assert.equal(B.session.humanColor, "white");
+    await until(() => {
+      const a = A.online.gameStore.list().find((game) => game.status === "playing" && game.id !== originalGameId);
+      const b = B.online.gameStore.list().find((game) => game.status === "playing" && game.id !== originalGameId);
+      return a && b && a.id === b.id;
+    }, 5000, "both rematch records saved");
+    const rematchA = A.online.gameStore.list().find((game) => game.status === "playing" && game.id !== originalGameId);
+    const rematchB = B.online.gameStore.get(rematchA.id);
+    assert.ok(rematchA.seatSecret.length >= 16, "first player has a resumable seat secret");
+    assert.ok(rematchB.seatSecret.length >= 16, "second player has a resumable seat secret");
+    await until(() => gameRequests.some((request) => request.url.endsWith("/api/games") && request.body.id === rematchA.id && request.status === 200), 5000, "new rematch room created");
+    assert.ok(gameRequests.some((request) => request.url.endsWith(`/api/games/${rematchA.id}/sync`) && request.status === 200), "rematch credentials authenticate with the new room");
+    await until(() => rtc.created.filter((pc) => pc.channels.length === 2).length >= 4, 5000, "rematch rendezvous connects");
+    const connectedGamePeers = rtc.created.filter((pc) => pc.channels.length === 2);
+    connectedGamePeers[connectedGamePeers.length - 1].channels.find((channel) => channel.label === "game").close();
+    const previousPeerCount = connectedGamePeers.length;
+    await until(() => rtc.created.filter((pc) => pc.channels.length === 2).length >= previousPeerCount + 2, 10000, "rematch reconnects after the game channel drops");
   } finally {
     A.online.stop(); B.online.stop();
     A.session.dispose(); B.session.dispose();

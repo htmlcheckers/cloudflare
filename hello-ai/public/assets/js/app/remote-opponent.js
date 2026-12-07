@@ -157,6 +157,14 @@ export class RemoteOpponent {
     }
   }
 
+  sendRematchReady({ seatHash, gameId } = {}) {
+    this.#send({ t: "rematch", action: "ready", seatHash, ...(gameId ? { gameId } : {}) });
+  }
+
+  sendRematchStart(gameId) {
+    this.#send({ t: "rematch", action: "start", gameId });
+  }
+
   // --- internals -----------------------------------------------------------
 
   #send(message) {
@@ -241,6 +249,8 @@ export class RemoteOpponent {
         this.drawOffered = false;
         return this.onEvent({ type: "draw-declined" });
       case "rematch":
+        if (msg.action === "ready") return this.onEvent({ type: "rematch-ready", seatHash: msg.seatHash, gameId: msg.gameId });
+        if (msg.action === "start") return this.onEvent({ type: "rematch-start", gameId: msg.gameId });
         if (msg.action === "offer" || msg.action === "accept") {
           this.rematchPeer = true;
           if (msg.action === "offer") this.onEvent({ type: "rematch-offer" });

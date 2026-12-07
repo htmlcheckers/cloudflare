@@ -62,6 +62,13 @@ test("game messages are validated", () => {
   assert.equal(parseGameMessage({ t: "future-message" }).t, "unknown");
   assert.equal(parseGameMessage({ t: "ack", rev: 2 }).rev, 2);
   assert.equal(parseGameMessage({ t: "move", from: 4, to: 9, rev: 0, m: "signed" }).m, "signed");
+  assert.deepEqual(parseGameMessage({ t: "rematch", action: "ready", seatHash: "s".repeat(43), gameId: "g".repeat(16) }), {
+    t: "rematch", action: "ready", seatHash: "s".repeat(43), gameId: "g".repeat(16)
+  });
+  assert.deepEqual(parseGameMessage({ t: "rematch", action: "start", gameId: "g".repeat(16) }), {
+    t: "rematch", action: "start", gameId: "g".repeat(16)
+  });
+  assert.equal(parseGameMessage({ t: "rematch", action: "ready", seatHash: "short" }), null);
 });
 
 test("chat and names are sanitised", () => {

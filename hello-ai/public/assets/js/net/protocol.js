@@ -67,8 +67,18 @@ export function parseGameMessage(m) {
     case "resign":
       return { t: "resign" };
     case "draw":
-    case "rematch":
       return ACTIONS.has(m.action) ? { t: m.t, action: m.action } : null;
+    case "rematch":
+      if (ACTIONS.has(m.action)) return { t: m.t, action: m.action };
+      if (m.action === "ready") {
+        if (typeof m.seatHash !== "string" || !/^[A-Za-z0-9_-]{16,128}$/.test(m.seatHash)) return null;
+        if (m.gameId !== undefined && (typeof m.gameId !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(m.gameId))) return null;
+        return { t: m.t, action: m.action, seatHash: m.seatHash, gameId: m.gameId };
+      }
+      if (m.action === "start" && typeof m.gameId === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(m.gameId)) {
+        return { t: m.t, action: m.action, gameId: m.gameId };
+      }
+      return null;
     case "ping":
     case "pong":
       return isInt(m.n, 1e9) ? { t: m.t, n: m.n } : null;

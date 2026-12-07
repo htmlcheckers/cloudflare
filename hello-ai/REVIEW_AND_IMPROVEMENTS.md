@@ -84,6 +84,8 @@ Add a test: run the rendezvous test with the client clock shifted by ±10 minute
 
 ### 2.2 🔴 Rematch games cannot reconnect or resume (M)
 
+**Status: done.** Rematches now exchange fresh seat hashes over the existing game channel. The new White creates a two-seat room, shares its id, and both players save records with their own seat secret and start rendezvous. Remote move signing and delivery read the current game record, including after the colour swap. Added protocol checks and an integration case for room creation, authenticated sync, and reconnect after a channel drop.
+
 `startRematch()` (online.js) after `rematch-agreed`:
 
 - Creates a new game id with `saveInitialRecord`, but **no server room is created** and `seatSecret` is `""`.

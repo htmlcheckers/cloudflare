@@ -77,6 +77,7 @@ export function createOnline({
     flushVisibilityHandler: null,
     rematchRequested: false,
     rematchIncoming: false,
+    rematchSetup: null,
     hostRoom: false,
     opponentBar: null,
     lastConnection: null,
@@ -603,27 +604,6 @@ export function createOnline({
     doc.addEventListener("visibilitychange", state.flushVisibilityHandler);
   }
 
-  function saveInitialRecord({ id, mode = "live", ruleset, color, peerName, seatSecret = "" }) {
-    state.gameId = id;
-    store.save({
-      id,
-      mode,
-      ruleset,
-      myColor: color,
-      myName: state.name,
-      opponentName: peerName,
-      seatSecret,
-      log: [],
-      macs: [],
-      rev: 0,
-      notation: session.state.toNotation(),
-      outbox: [],
-      serverRev: 0,
-      status: "playing",
-      result: null
-    }, { myTurn: color === "white" });
-  }
-
   const randomSecret = () => {
     const bytes = new Uint8Array(24);
     globalThis.crypto.getRandomValues(bytes);
@@ -642,32 +622,41 @@ export function createOnline({
     }
   }
 
-  function createRemoteOpponent({ channel, gameId, peerGameId, seatSecret, myColor, peerName }) {
+  function createRemoteOpponent({ channel, peerName, getRecord = () => store.get(state.gameId) }) {
+    const currentRecord = () => {
+      const record = getRecord();
+      if (!record || typeof record.id !== "string" || typeof record.seatSecret !== "string" || !record.seatSecret) {
+        throw new Error("game record is unavailable");
+      }
+      return record;
+    };
     const remote = new RemoteOpponent({
       channel,
       name: state.name,
       game: {
-        gameId: peerGameId,
-        seatSecret,
-        rev: session.state.revision,
-        notation: session.state.toNotation()
+        get gameId() {
+          const record = getRecord();
+          return state.rematchSetup?.id || (record && record.id) || state.gameId;
+        }
       },
       moveMac: async (rev, from, to) => {
-        const value = await makeMoveMac(seatSecret, gameId, rev, from, to);
-        store.setMoveMac(gameId, rev, value);
+        const record = currentRecord();
+        const value = await makeMoveMac(record.seatSecret, record.id, rev, from, to);
+        store.setMoveMac(record.id, rev, value);
         return value;
       },
       pushMoves: (steps) => {
         if (!state.games) throw new Error("game server is unavailable");
-        return state.games.push(gameId, {
-          seat: myColor,
-          secret: seatSecret,
+        const record = currentRecord();
+        return state.games.push(record.id, {
+          seat: record.myColor,
+          secret: record.seatSecret,
           baseRev: steps[0].rev - 1,
           steps: steps.map(({ from, to, mac }) => ({ from, to, mac }))
         });
       },
-      getPendingMoves: () => readPendingMoves(gameId),
-      markDelivered: (rev, response, source) => markMovesDelivered(gameId, rev, response, source),
+      getPendingMoves: () => readPendingMoves(currentRecord().id),
+      markDelivered: (rev, response, source) => markMovesDelivered(currentRecord().id, rev, response, source),
       onMovePending: () => {
         if (state.controls) state.controls.setNotice(state.connectivity?.isOffline
           ? "onlineYouAreOffline"
@@ -681,6 +670,8 @@ export function createOnline({
         opponentBar.handleEvent(event);
         trackRematch(event);
         if (event.type === "rematch-agreed") startRematch();
+        if (event.type === "rematch-ready") handleRematchReady(event);
+        if (event.type === "rematch-start") handleRematchStart(event);
       }
     });
     remote.peerName = peerName || "Opponent";
@@ -786,6 +777,7 @@ export function createOnline({
   }
 
   function startRematch() {
+    if (state.rematchSetup) return;
     const overlay = gameEl.querySelector("#game-over");
     if (overlay) overlay.remove();
     resetRematch();
@@ -794,16 +786,100 @@ export function createOnline({
     state.controls.showIdle();
     const nextColor = opposite(session.humanColor);
     session.configure({ humanColor: nextColor });
+    const setup = {
+      color: nextColor,
+      id: nextColor === "white" ? randomGameId() : null,
+      seatSecret: randomSecret(),
+      seatHash: null,
+      peerHash: null,
+      creating: false
+    };
+    state.rematchSetup = setup;
+    inviteSecretHash(setup.seatSecret).then((seatHash) => {
+      if (state.rematchSetup !== setup) return;
+      setup.seatHash = seatHash;
+      state.remote.sendRematchReady({ seatHash, gameId: setup.id || undefined });
+      maybeCreateRematchRoom(setup);
+    }).catch((error) => {
+      console.warn("Could not prepare rematch:", error);
+      if (state.controls) state.controls.setNotice("onlineResumeOffline");
+    });
+  }
+
+  function handleRematchReady(event) {
+    const setup = state.rematchSetup;
+    if (!setup || !/^[A-Za-z0-9_-]{16,128}$/.test(event.seatHash || "")) return;
+    setup.peerHash = event.seatHash;
+    if (setup.color === "black" && !setup.id && /^[A-Za-z0-9_-]{8,64}$/.test(event.gameId || "")) {
+      setup.id = event.gameId;
+    }
+    maybeCreateRematchRoom(setup);
+  }
+
+  function maybeCreateRematchRoom(setup) {
+    if (state.rematchSetup !== setup || setup.color !== "white" || setup.creating || !setup.id || !setup.seatHash || !setup.peerHash) return;
+    setup.creating = true;
+    (async () => {
+      const context = await ensureGameContext();
+      state.games = createGamesClient(context);
+      await state.games.create({
+        id: setup.id,
+        ruleset: session.ruleset,
+        mode: "live",
+        seats: {
+          white: { name: state.name, secret: setup.seatSecret, cert: context.identity.cert },
+          black: { name: state.remote?.peerName || "Opponent", secretHash: setup.peerHash }
+        }
+      });
+      state.remote.sendRematchStart(setup.id);
+      finishRematch(setup, context);
+    })().catch((error) => {
+      setup.creating = false;
+      console.warn("Could not create rematch room:", error);
+      if (state.controls) state.controls.setNotice("onlineResumeOffline");
+    });
+  }
+
+  function handleRematchStart(event) {
+    const setup = state.rematchSetup;
+    if (!setup || setup.color !== "black" || !/^[A-Za-z0-9_-]{8,64}$/.test(event.gameId || "")) return;
+    if (setup.id && setup.id !== event.gameId) return;
+    setup.id = event.gameId;
+    if (state.gameContext) {
+      finishRematch(setup, state.gameContext);
+      return;
+    }
+    ensureGameContext().then((context) => finishRematch(setup, context)).catch((error) => {
+      console.warn("Could not start rematch room:", error);
+      if (state.controls) state.controls.setNotice("onlineResumeOffline");
+    });
+  }
+
+  function finishRematch(setup, context) {
+    if (state.rematchSetup !== setup || !setup.id || !setup.seatHash) return;
+    state.gameId = setup.id;
     session.start();
-    const gameId = randomGameId();
-    saveInitialRecord({
-      id: gameId,
+    const record = store.save({
+      id: setup.id,
       mode: "live",
       ruleset: session.ruleset,
-      color: nextColor,
-      peerName: state.remote ? state.remote.peerName : "Opponent"
-    });
-    setGameHash(gameId, { locationRef, historyRef });
+      myColor: setup.color,
+      myName: state.name,
+      opponentName: state.remote?.peerName || "Opponent",
+      seatSecret: setup.seatSecret,
+      log: [],
+      macs: [],
+      rev: 0,
+      notation: session.state.toNotation(),
+      outbox: [],
+      serverRev: 0,
+      status: "playing",
+      result: null
+    }, { myTurn: setup.color === "white" }).record;
+    state.rematchSetup = null;
+    setGameHash(record.id, { locationRef, historyRef });
+    state.games = createGamesClient(context);
+    startRendezvous(record, setup.color, context);
   }
 
   /** Create the server room this browser waits in: seat, invite secret hash, and log all live on the room. */
@@ -973,11 +1049,8 @@ export function createOnline({
         const peerName = peer.name || record.opponentName || "Opponent";
         const remote = createRemoteOpponent({
           channel: channels.game,
-          gameId: record.id,
-          peerGameId: record.id,
-          seatSecret: record.seatSecret,
-          myColor: record.myColor,
-          peerName
+          peerName,
+          getRecord: () => store.get(state.gameId)
         });
         installRemoteControls(remote, {
           peerName,
