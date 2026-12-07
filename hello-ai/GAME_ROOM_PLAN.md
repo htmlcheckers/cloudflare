@@ -17,7 +17,7 @@ Scope: the ten points of the product spec (room creation, waiting state, claim, 
 | 7 | Local storage and WebRTC first; the remaining player pushes when the other disconnects | Yes: `#lose("closed")` → `pushPending`; leave push carries only pending moves | Done, pending Q1 | `app/remote-opponent.js`, `online.js` `flushOnLeave` |
 | 8 | Alone in the room: poll for opponent signals every 30 s | Backoff `[1s, 2s, 4s, 8s, 10s]` and it never stops growing past 10 s | Gap: fixed 30 s needed | `net/game-rendezvous.js` L1, `#poll`/`#scheduleNext` |
 | 9 | Lobby WebRTC separate from game WebRTC; no polling in a game | Private games: game WebRTC only, from the room. Public games: the game channel is the lobby handshake's channel (`onGame` with `channels`). Polling continues every 10 s while connected | Gap: public channels must come from the room; polling must stop while connected | `net/node.js` `#ownerGame` L285, `#join` L300; `game-rendezvous.js` `#poll` `finally` |
-| 10 | Game ends: remove local storage and remaining online data | `markOver` keeps the local record until the player removes it. Server keeps the room 7 days after game over (`OVER_RETENTION_MS`) | Gap: immediate removal needed; depends on Q3 | `online.js` `game:over` handler; `src/game-room.js` L14-17 |
+| 10 | Game ends: remove local storage and remaining online data | `markOver` keeps the local record until the player removes it. Server keeps the room 7 days after game over (`OVER_RETENTION_MS`) | S6 done: removed on both-seat confirm (or 60 s grace); room deleted on both-seat confirm, 24 h fallback | `online.js` `game:over` handler; `src/game-room.js` L14-17 |
 
 Paths under `net/` and `online.js` are relative to `public/assets/js/`.
 
@@ -68,7 +68,7 @@ The original options are kept below for reference.
 
 ## 4. Change sets (one step each, each with a changelog entry)
 
-Status: S0 done (docs). S1 done (code, polling policy). S2+S3 done together (code, one change set; see CHANGELOG_ONLINE.md "Room S2+S3"). Next: S4 (lobby-only live games stop being created; legacy mesh path removed), then the conflict step (§12 row 10 and RESUMABLE_GAMES_PLAN §7).
+Status: S0 done (docs). S1 done (code, polling policy). S2+S3 done together (code, one change set; see CHANGELOG_ONLINE.md "Room S2+S3"). S4, S5 and S6 done (code; see CHANGELOG_ONLINE.md). Next: the conflict step (§12 row 10 and RESUMABLE_GAMES_PLAN §7).
 
 Rule for every step: `npm test` before and after; new client modules go in `public/index.html` and `NEW_MODULES`; strings in EN and FR (`locales/en.js`, `locales/fr.js`, and `public/assets/js/locales/`); layering tests green. Any Durable Object, alarm or wrangler change first reads the current Cloudflare docs (`AGENTS.md`).
 

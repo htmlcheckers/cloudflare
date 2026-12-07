@@ -45,11 +45,10 @@ export function parseGameMessage(m) {
       if (m.gameId !== undefined && (typeof m.gameId !== "string" || m.gameId.length > 64)) return null;
       if (m.rev !== undefined && !isInt(m.rev, 1e9)) return null;
       if (m.notation !== undefined && (typeof m.notation !== "string" || m.notation.length > 1000)) return null;
-      if (m.seatHash !== undefined && (typeof m.seatHash !== "string" || m.seatHash.length > 128)) return null;
       return {
         t: "hello", v: m.v, name: sanitizeName(m.name), ruleset: m.ruleset,
         color: m.color, gameId: m.gameId, rev: m.rev, notation: m.notation,
-        seatHash: m.seatHash, caps: m.caps ? [...new Set(m.caps)] : []
+        caps: m.caps ? [...new Set(m.caps)] : []
       };
     case "move":
       if (!isInt(m.from) || !isInt(m.to) || !isInt(m.rev, 1e9)) return null;

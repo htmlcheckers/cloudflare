@@ -25,6 +25,8 @@ const clock = {
 };
 const opposite = (color) => (color === "white" ? "black" : "white");
 const PENDING_INVITE_KEY = "pendingInvite";
+// How long a finished game stays in local storage after this seat confirmed, if the peer never confirms.
+const FINISHED_CONFIRM_GRACE_MS = 60 * 1000;
 
 /**
  * Online play wiring (composition of the lobby, the mesh node and the game).
@@ -976,9 +978,27 @@ export function createOnline({
     if (session.opponentKind !== "remote") return;
     if (state.rendezvous) state.rendezvous.stop();
     if (state.controls) state.controls.gameOver();
-    if (state.gameId) store.markOver(state.gameId, { winnerColor, reason });
+    const record = state.gameId ? store.markOver(state.gameId, { winnerColor, reason }) : null;
+    if (record) confirmFinishedGame(record);
     clearGameHash({ locationRef, historyRef });
   });
+
+  // The result is on screen. Confirm so the server can delete the room once both seats confirm.
+  // The local record goes when the peer confirmed, or after a grace period.
+  function confirmFinishedGame(record) {
+    if (!state.games || !record.seatSecret || !record.myColor) return;
+    const forget = () => store.remove(record.id);
+    const timer = setTimeout(forget, FINISHED_CONFIRM_GRACE_MS);
+    state.games.confirm(record.id, { seat: record.myColor, secret: record.seatSecret }).then(
+      (result) => {
+        if (result && result.peerConfirmed) {
+          clearTimeout(timer);
+          forget();
+        }
+      },
+      () => {}
+    );
+  }
 
   const api = {
     open({ onBack = () => {} } = {}) {

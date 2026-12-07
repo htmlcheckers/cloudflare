@@ -234,6 +234,63 @@ test("G5 sync and signal mailbox route use TTL and sequence limits", async () =>
   assert.equal(badSignal.status, 400);
 });
 
+test("S6 both seats confirming a finished game deletes the room and its alarm", async () => {
+  const { env, gameStates } = await makeEnv();
+  const id = "s6confirm001";
+  const white = "white-seat-secret-123456";
+  const black = "black-seat-secret-123456";
+  const room = await roomFor(env, id);
+  await postRoom(room, "create", {
+    id,
+    ruleset: "british",
+    mode: "async",
+    seats: { white: { name: "White", secret: white }, black: { name: "Black", secret: black } }
+  });
+  const resign = await postRoom(room, "event", { seat: "white", secret: white, type: "resign", _now: 1000 });
+  assert.equal(resign.status, 200);
+
+  const first = await postRoom(room, "confirm", { seat: "white", secret: white, _now: 2000 });
+  assert.equal(first.status, 200);
+  assert.deepEqual(await first.json(), { deleted: false, peerConfirmed: false });
+
+  const state = gameStates.get(id);
+  assert.equal(await state.storage.getAlarm(), 2000 + 24 * 3600 * 1000);
+  assert.notEqual(await state.storage.get("game"), undefined);
+
+  const second = await postRoom(room, "confirm", { seat: "black", secret: black, _now: 3000 });
+  assert.deepEqual(await second.json(), { deleted: true, peerConfirmed: true });
+  assert.equal(await state.storage.get("game"), undefined);
+  assert.equal(await state.storage.getAlarm(), null);
+
+  const gone = await postRoom(room, "sync", { seat: "white", secret: white, haveRev: 0 });
+  assert.equal(gone.status, 404);
+});
+
+test("S6 confirm needs a seat secret, is refused while waiting, and a playing room keeps its retention", async () => {
+  const { env, gameStates } = await makeEnv();
+  const id = "s6confirm002";
+  const white = "white-seat-secret-123456";
+  const black = "black-seat-secret-123456";
+  const room = await roomFor(env, id);
+  await postRoom(room, "create", {
+    id,
+    ruleset: "british",
+    mode: "async",
+    seats: { white: { name: "White", secret: white }, black: { name: "Black", secret: black } }
+  });
+
+  const denied = await postRoom(room, "confirm", { seat: "white", secret: "wrong-seat-secret", _now: 1000 });
+  assert.equal(denied.status, 403);
+
+  // Confirm before the game ends: the room keeps the 14 d active retention, not 24 h.
+  const early = await postRoom(room, "confirm", { seat: "white", secret: white, _now: 1000 });
+  assert.equal(early.status, 200);
+  const state = gameStates.get(id);
+  const stored = await state.storage.get("game");
+  assert.equal(stored.confirmedAt, undefined);
+  assert.equal(await state.storage.getAlarm(), 1000 + 14 * 24 * 3600 * 1000);
+});
+
 test("G5 wrong secrets and missing seats return 403; alarm deletes expired rooms", async () => {
   const { env, gameStates, gameRooms } = await makeEnv();
   const id = "g5auth00001";
