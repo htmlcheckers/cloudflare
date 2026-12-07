@@ -206,3 +206,12 @@ Format: **what changed / how to verify / how to roll back**.
 - `npm test`: 241 pass, 0 fail. One earlier run hit the known `mesh-sim` flake ("80 peers form a connected…"); it passed on three reruns.
 - Verify: `node --test tests/games.test.js tests/online-ui.test.js`.
 - Roll back: restore the `waiting` check at the top of `#push` in `src/game-room.js`; the two new tests then fail, as expected.
+
+## Room S4 - Lobby stops carrying live games (code)
+- Removed the lobby mesh game path. `net/mesh.js`: no `game` routing, `requestGame`, `#onGameSignal`, `pendingGames`, `seenJoins`, `gameTimeoutMs`/`resendMs`. `net/node.js`: `encodeInvite`/`parseInvite`, the mesh-private hosting branch, legacy `#join`/`#ownerGame`, `gameConnector`, `onGame`. `online.js`: v1 `joinInvite`, `joinListing`, `startGame`, `ensureLegacyGameRoom`, the `onSeatHash` hook. `app/remote-opponent.js` no longer sends `seatHash` in hello.
+- Only room listings are joinable: the lobby filters out listings without `room`, and `quickMatch({ruleset, joinRoom})` claims room listings only. A v1 `#join=` link now shows the expired-invite message (`bad-invite` → `onlineInviteExpired`).
+- Kept on purpose: `setPlaying`/`setLeaf` (leaf mode while a game runs, per GAME_ROOM_PLAN.md); `connectors.game` (room games' RTC); `saveInitialRecord`, `randomGameId`, `randomSecret` (rematch). Room games never call `setPlaying`; this is a known open point for the leaf-mode decision.
+- Tests: `tests/mesh-sim.test.js` rewritten around room listings (legacy game tests removed; 2 new quick-match tests, 8 pass). `tests/online-e2e.test.js` narrowed to discovery (room play is covered by `online-ui.test.js`). Removed the `gameTimeoutMs`/`resendMs` keys from test configs; fixed stale comments in `tests/game-store.test.js`.
+- `npm test`: 238 pass, 0 fail (was 241; the 3 fewer are the removed legacy mesh-game tests).
+- Verify: `node --test tests/mesh-sim.test.js tests/online-e2e.test.js tests/online-ui.test.js`; `npm test`. Manually: host a public game in one window and join from the lobby in a second; open an old `#join=<gameId>.<secret>` link and expect the expired message.
+- Roll back: revert the S4 files (`net/mesh.js`, `net/node.js`, `online.js`, `app/remote-opponent.js`) and the tests listed above; the mesh game path returns with them.

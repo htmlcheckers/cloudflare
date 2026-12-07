@@ -1,6 +1,5 @@
 import { PROTOCOL_VERSION, parseGameMessage, sanitizeName } from "../net/protocol.js";
 import { MoveOutbox } from "./move-outbox.js";
-import { sha256Bytes, toB64u } from "../net/crypto-suite.js";
 
 /**
  * A human on the other end of a reliable, ordered channel
@@ -30,7 +29,6 @@ export class RemoteOpponent {
     getPendingMoves = () => [],
     markDelivered = () => {},
     onMovePending = () => {},
-    onSeatHash = () => {},
     scheduler = null
   }) {
     this.channel = channel;
@@ -41,7 +39,6 @@ export class RemoteOpponent {
     this.graceMs = graceMs;
     this.now = now;
     this.game = game;
-    this.onSeatHash = onSeatHash;
     this.moveMac = moveMac;
     this.peerCaps = new Set();
     this.session = null;
@@ -221,7 +218,6 @@ export class RemoteOpponent {
         if (msg.v !== PROTOCOL_VERSION || msg.ruleset !== session.ruleset || msg.color === session.humanColor || (this.game && this.game.gameId && msg.gameId && msg.gameId !== this.game.gameId)) {
           return this.#problem("config-mismatch");
         }
-        if (typeof msg.seatHash === "string" && msg.seatHash) this.onSeatHash(msg.seatHash);
         this.peerCaps = new Set(msg.caps || []);
         if (this.peerCaps.has("resume") && Number.isInteger(msg.rev)) {
           if (msg.rev > session.state.revision) this.#send({ t: "sync-request", fromRev: session.state.revision });
@@ -281,22 +277,14 @@ export class RemoteOpponent {
     }
   }
 
-  async #sendHello() {
+  #sendHello() {
     const game = this.game || {};
-    let seatHash = game.seatHash;
-    if (!seatHash && typeof game.seatSecret === "string" && game.seatSecret.length >= 16) {
-      try {
-        seatHash = toB64u(await sha256Bytes(game.seatSecret));
-      } catch {
-        seatHash = undefined;
-      }
-    }
     const state = this.session.state;
     this.#send({
       t: "hello", v: PROTOCOL_VERSION, name: this.name,
       ruleset: this.session.ruleset, color: this.session.humanColor,
       gameId: game.gameId, rev: state.revision, notation: state.toNotation(),
-      seatHash, caps: ["ack", "resume"]
+      caps: ["ack", "resume"]
     });
   }
 

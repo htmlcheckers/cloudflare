@@ -364,7 +364,7 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
   const fast = {
     greeter: { epochMs: 400, tickMs: 80, hotMs: 30, minUptimeMs: 0 },
     config: { maintainMs: 150, isolatedMs: 1500, retryMinMs: 250, retrySpreadMs: 250, anchorMs: 0 },
-    mesh: { digestMs: 400, shuffleMs: 250, repairMs: 120, sweepMs: 400, linkTimeoutMs: 3000, gameTimeoutMs: 5000, resendMs: 1000, refreshMs: 2000, graftMs: 150 }
+    mesh: { digestMs: 400, shuffleMs: 250, repairMs: 120, sweepMs: 400, linkTimeoutMs: 3000, refreshMs: 2000, graftMs: 150 }
   };
   const make = (suffix, name) => {
     const bus = new EventBus();
@@ -467,7 +467,7 @@ test("a move made before anyone joins is pushed to the server, and a later joine
   const fast = {
     greeter: { epochMs: 400, tickMs: 80, hotMs: 30, minUptimeMs: 0 },
     config: { maintainMs: 150, isolatedMs: 1500, retryMinMs: 250, retrySpreadMs: 250, anchorMs: 0 },
-    mesh: { digestMs: 400, shuffleMs: 250, repairMs: 120, sweepMs: 400, linkTimeoutMs: 3000, gameTimeoutMs: 5000, resendMs: 1000, refreshMs: 2000, graftMs: 150 }
+    mesh: { digestMs: 400, shuffleMs: 250, repairMs: 120, sweepMs: 400, linkTimeoutMs: 3000, refreshMs: 2000, graftMs: 150 }
   };
   const make = (suffix, name, locationRef) => {
     const bus = new EventBus();

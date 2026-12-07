@@ -14,7 +14,7 @@ const i18n = { language: "en", onChange() {}, t: (key, params) => (params ? `${k
 const fast = {
   greeter: { epochMs: 400, tickMs: 80, hotMs: 30, minUptimeMs: 0 },
   config: { maintainMs: 150, isolatedMs: 1500, retryMinMs: 250, retrySpreadMs: 250, anchorMs: 0 },
-  mesh: { digestMs: 400, shuffleMs: 250, repairMs: 120, sweepMs: 400, linkTimeoutMs: 3000, gameTimeoutMs: 5000, resendMs: 1000, refreshMs: 2000, graftMs: 150 }
+  mesh: { digestMs: 400, shuffleMs: 250, repairMs: 120, sweepMs: 400, linkTimeoutMs: 3000, refreshMs: 2000, graftMs: 150 }
 };
 
 function make(env, locationRef) {

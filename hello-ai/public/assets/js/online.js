@@ -86,8 +86,7 @@ export function createOnline({
     rendezvous: null,
     chat: null,
     hideIp: false,
-    turnAvailable: false,
-    roomCreations: new Map()
+    turnAvailable: false
   };
   const opponentBar = new OpponentBar({
     container: center,
@@ -190,9 +189,8 @@ export function createOnline({
       clock,
       name: state.name,
       visible: () => doc.visibilityState !== "hidden",
-      onListings: (listings) => view.setListings(listings, node.id),
+      onListings: (listings) => view.setListings(listings.filter((l) => l.room !== undefined), node.id),
       onStatus: (status) => view.setStatus(status),
-      onGame: (game) => startGame(game),
       ...nodeOptions
     });
     if (state.visibilityHandler) doc.removeEventListener("visibilitychange", state.visibilityHandler);
@@ -428,7 +426,7 @@ export function createOnline({
         const node = await ensureNode();
         const { id, inviteSecret } = await createHostedRoom({ ruleset, color });
         state.hostRoom = true;
-        const listing = await node.hostGame({ ruleset, color, visibility, room: { id, claim: inviteSecret } });
+        const listing = await node.hostGame({ ruleset, color, room: { id, claim: inviteSecret } });
         state.hostId = listing.id;
         view.setWaiting(true, null);
       }, "onlineFailed"),
@@ -445,11 +443,7 @@ export function createOnline({
     async onJoin(listing) {
       view.setJoining(listing.key);
       try {
-        if (listing.room !== undefined) {
-          await run(() => claimRoomListing(listing), inviteErrorKey);
-        } else {
-          await run(async () => (await ensureNode()).joinListing({ owner: listing.owner, id: listing.id }), "onlineGameTaken");
-        }
+        await run(() => claimRoomListing(listing), inviteErrorKey);
       } finally {
         view.setJoining(null);
       }
@@ -457,8 +451,8 @@ export function createOnline({
     onJoinInvite: (text) =>
       run(async () => {
         const route = parseJoinRoute(text);
-        if (route.version === 2) return joinRoomInvite(route);
-        return (await ensureNode()).joinInvite(route.raw);
+        if (route.version !== 2) throw new Error("bad-invite");
+        return joinRoomInvite(route);
       }, (error) => inviteErrorKey(error)),
     onRetry: () =>
       run(async () => {
@@ -647,40 +641,6 @@ export function createOnline({
     }
   }
 
-  async function ensureLegacyGameRoom(gameId, myColor, seatSecret, peerSeatHash) {
-    if (!gameId || !seatSecret || !peerSeatHash) return false;
-    if (typeof peerSeatHash !== "string" || peerSeatHash.length < 16) return false;
-    if (state.roomCreations.has(gameId)) return state.roomCreations.get(gameId);
-    const promise = (async () => {
-      const context = state.gameContext || await ensureGameContext();
-      state.games = createGamesClient(context);
-      const peerColor = opposite(myColor);
-      await state.games.create({
-        id: gameId,
-        ruleset: session.ruleset,
-        mode: "live",
-        seats: {
-          [myColor]: { name: state.name, secret: seatSecret, cert: context.identity.cert },
-          [peerColor]: { name: "Opponent", secretHash: peerSeatHash }
-        }
-      });
-      await state.games.sync(gameId, {
-        seat: myColor,
-        secret: seatSecret,
-        haveRev: 0,
-        presence: { cert: context.identity.cert }
-      });
-      if (state.remote && typeof state.remote.flushOutbox === "function") state.remote.flushOutbox();
-      return true;
-    })().catch((error) => {
-      if (error && (error.code === "exists" || error.status === 409)) return true;
-      console.warn("Legacy game room creation failed:", error);
-      return false;
-    }).finally(() => {});
-    state.roomCreations.set(gameId, promise);
-    return promise;
-  }
-
   function createRemoteOpponent({ channel, gameId, peerGameId, seatSecret, myColor, peerName }) {
     const remote = new RemoteOpponent({
       channel,
@@ -711,9 +671,6 @@ export function createOnline({
         if (state.controls) state.controls.setNotice(state.connectivity?.isOffline
           ? "onlineYouAreOffline"
           : "onlineMovePending");
-      },
-      onSeatHash: (peerSeatHash) => {
-        ensureLegacyGameRoom(gameId, myColor, seatSecret, peerSeatHash).catch(() => {});
       },
       scheduler: (ms, fn) => session.schedule(ms, fn),
       onEvent: (event) => {
@@ -826,44 +783,6 @@ export function createOnline({
     } catch {
       return { copied: false, url };
     }
-  }
-
-  function startGame(game) {
-    resetRematch();
-    view.hide();
-    if (state.rendezvous) {
-      state.rendezvous.stop();
-      state.rendezvous = null;
-    }
-    const gameId = game.gameId || game.id || randomGameId();
-    const seatSecret = game.seatSecret || randomSecret();
-    const myColor = game.color;
-    saveInitialRecord({
-      id: gameId,
-      mode: game.mode || "live",
-      ruleset: game.ruleset,
-      color: myColor,
-      peerName: game.peerName,
-      seatSecret
-    });
-    state.games = state.gameContext
-      ? createGamesClient(state.gameContext)
-      : null;
-    if (!state.games && state.client) state.games = new GamesClient({ client: state.client });
-    const remote = createRemoteOpponent({
-      channel: game.channels.game,
-      gameId,
-      peerGameId: game.gameId || game.id,
-      seatSecret,
-      myColor,
-      peerName: game.peerName
-    });
-    installRemoteControls(remote, { peerName: game.peerName, myColor });
-    session.configure({ ruleset: game.ruleset, humanColor: game.color, opponent: remote });
-    session.start();
-    setGameHash(gameId, { locationRef, historyRef });
-    startPeerChat(game.channels, game.peerName);
-    onGameStarted();
   }
 
   function startRematch() {
@@ -1080,8 +999,8 @@ export function createOnline({
           joining = true;
           try {
             const route = parseJoinRoute(pending);
-            if (route.version === 2) await joinRoomInvite(route);
-            else await (await ensureNode()).joinInvite(route.raw);
+            if (route.version !== 2) throw new Error("bad-invite");
+            await joinRoomInvite(route);
             clearPendingInvite();
           } catch (error) {
             const terminal = ["taken", "closed", "forbidden", "expired", "bad-invite", "not-found"].includes(error.code)

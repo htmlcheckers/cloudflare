@@ -193,15 +193,13 @@ test("after each move a reload restores the exact same position from storage; pa
   // Simulate an online game starting with a pair of channels.
   const [gA, gB] = channelPair();
   const [cA, cB] = channelPair();
-  // Wire via RemoteOpponent directly through online.open? Use startGame path via node or direct channel test:
   const { RemoteOpponent } = await import("../public/assets/js/app/remote-opponent.js");
   const peer = new RemoteOpponent({ channel: gB, name: "Bob" });
   const peerBus = new EventBus();
   const peerSession = new GameSession({ bus: peerBus, storage: createStorage(() => memoryBackend()), scheduler });
   peerSession.configure({ ruleset: "british", humanColor: "black", opponent: peer });
 
-  // Trigger createOnline's game-start wiring using nodeOptions.onGame hook via open() or test directly:
-  // Even simpler: simulate an online game session with gameStore checkpointing + pagehide flush.
+  // Simulate an online game session with gameStore checkpointing + pagehide flush.
   const recordId = "online-test-1";
   gameStore.save({
     id: recordId,
