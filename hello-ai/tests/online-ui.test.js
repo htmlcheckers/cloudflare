@@ -366,6 +366,14 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
     config: { maintainMs: 150, isolatedMs: 1500, retryMinMs: 250, retrySpreadMs: 250, anchorMs: 0 },
     mesh: { digestMs: 400, shuffleMs: 250, repairMs: 120, sweepMs: 400, linkTimeoutMs: 3000, refreshMs: 2000, graftMs: 150 }
   };
+  // record the game-room events each browser posts, so the test can see the resignation reach the server
+  const serverFetch = workerFetch(env, deps);
+  const posted = [];
+  const recording = async (url, init = {}) => {
+    const res = await serverFetch(url, init);
+    if (/\/event$/.test(String(url))) posted.push({ body: JSON.parse(init.body), status: res.status });
+    return res;
+  };
   const make = (suffix, name) => {
     const bus = new EventBus();
     const session = new GameSession({ bus, scheduler: manualScheduler() });
@@ -377,7 +385,7 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
     const online = createOnline({
       doc, config: {}, session, bus, i18n, panel, gameEl, center,
       storage: { get: (k, d) => (store.has(k) ? store.get(k) : d), set: (k, v) => store.set(k, v) },
-      fetchImpl: workerFetch(env, deps),
+      fetchImpl: recording,
       RTC: rtc.FakePC,
       locationRef: { origin: "https://game.test", pathname: "/", hash: "" },
       clipboard: { writeText: async () => {} },
@@ -441,6 +449,10 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
     A.center.querySelector("#online-resign-yes").click();
     await until(() => over.length === 1, 3000, "B told about the resignation");
     assert.deepEqual([over[0].winner, over[0].reason], ["player", "resign"]);
+    // the resignation reaches the server as a room event from A's seat
+    await until(() => posted.some((p) => p.body.type === "resign" && p.status === 200), 3000, "A's resignation posted to the server");
+    const resigned = posted.find((p) => p.body.type === "resign");
+    assert.equal(resigned.body.seat, A.session.humanColor);
     assert.equal(B.center.querySelector("#online-resign"), null, "game buttons removed after the game");
     A.online.rematch();
     await until(() => B.center.querySelector("#online-accept"), 3000, "B sees the rematch offer");

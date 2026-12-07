@@ -991,10 +991,26 @@ export function createOnline({
     if (session.opponentKind !== "remote") return;
     if (state.rendezvous) state.rendezvous.stop();
     if (state.controls) state.controls.gameOver();
-    const record = state.gameId ? store.markOver(state.gameId, { winnerColor, reason }) : null;
-    if (record) confirmFinishedGame(record);
+    const saved = state.gameId ? store.markOver(state.gameId, { winnerColor, reason }) : null;
+    // markOver returns the save result ({ ok, record }); confirm needs the record itself.
+    const record = saved && saved.record;
+    if (record) {
+      // Only my own resignation needs reporting: the winner is then the other colour.
+      // The peer's resignation is reported by the peer's browser.
+      const iResigned = reason === "resign" && winnerColor !== record.myColor;
+      const reported = iResigned ? reportResign(record) : Promise.resolve();
+      reported.then(() => confirmFinishedGame(record));
+    }
     clearGameHash({ locationRef, historyRef });
   });
+
+  // The server does not see a local resignation until it is posted, so the room would stay "playing".
+  function reportResign(record) {
+    if (!state.games || !record.seatSecret || !record.myColor) return Promise.resolve();
+    return Promise.resolve()
+      .then(() => state.games.event(record.id, { seat: record.myColor, secret: record.seatSecret, type: "resign" }))
+      .catch((error) => console.warn("Resignation was not reported to the game server:", error));
+  }
 
   // The result is on screen. Confirm so the server can delete the room once both seats confirm.
   // The local record goes when the peer confirmed, or after a grace period.

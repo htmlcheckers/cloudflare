@@ -92,7 +92,8 @@ test("prune enforces 30d active TTL, 7d finished TTL, and 20-entry index cap", (
   assert.equal(backend.getItem(`${RECORD_PREFIX}g-0`), null);
 
   // Finishing the last game promotes the next active game (or clears lastGame if none).
-  store.markOver(`g-${INDEX_LIMIT + 2}`, { winnerColor: "white", reason: "resign" });
+  const saved = store.markOver(`g-${INDEX_LIMIT + 2}`, { winnerColor: "white", reason: "resign" });
+  assert.equal(saved.record.status, "over");
   assert.notEqual(store.getLastGameId(), `g-${INDEX_LIMIT + 2}`);
   for (const entry of store.list()) store.remove(entry.id);
   assert.equal(backend.getItem(LAST_GAME_KEY), null);
