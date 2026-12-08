@@ -219,7 +219,7 @@ export function createOnline({
       const urls = Array.isArray(server.urls) ? server.urls : [server.urls];
       return urls.some((url) => typeof url === "string" && (url.startsWith("turn:") || url.startsWith("turns:")));
     });
-    state.hideIp = state.turnAvailable;
+    state.hideIp = false;
     view.setHideIpAvailable(state.turnAvailable);
     view.setHideIp(state.hideIp);
     return node;
@@ -1076,7 +1076,10 @@ export function createOnline({
         remote.flushOutbox();
         startPeerChat(channels, peerName);
       },
-      onError: (error) => console.warn("Game rendezvous failed:", error)
+      onError: (error) => {
+        console.warn("Game rendezvous failed:", error);
+        if (state.hideIp && state.controls) state.controls.setNotice("onlineRelayFailed");
+      }
     });
     state.rendezvous = rendezvous;
     rendezvous.start(snapshot).catch((error) => console.warn("Game rendezvous failed:", error));

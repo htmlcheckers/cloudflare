@@ -169,6 +169,8 @@ Sequence: ping timeout (`lost = "timeout"`), then the channel actually closes. `
 
 `state.hideIp = state.turnAvailable`. ICE policy `"relay"` is strict: no fallback to direct. Every game then flows through Metered (quota, latency), and users whose network blocks the TURN ports cannot play at all. Prefer: default `"all"` with an opt-in "Hide my IP", or relay-first with a timed fallback (try relay for 8 s, else retry with `all` and say so). At minimum show a clear error when relay-only fails.
 
+**Status: done.** Relay-only is now opt-in. `state.hideIp` starts `false` for each lobby session, so games use `iceTransportPolicy: "all"` until the player ticks "Hide my IP". If a game rendezvous fails while that option is on, the player sees `onlineRelayFailed` in the controls: turn off Hide my IP to connect directly. The lobby's privacy notice already described both states. Tests: "starts with direct ICE" and "game connections default to direct ICE" in `tests/online-ui.test.js`; reverting the default fails the first. Not built: the relay-first timed fallback. The notice is not covered by a test yet.
+
 ### 2.8 🟡 Other reconnect details
 
 - Two identities per player: `ensureNode()` (lobby) and `ensureGameContext()` each create their own `BootstrapClient`, session token, certificate and ICE cache. `state.client` and `state.gameContext` can be overwritten while `state.games` still points at the old client. Use one session per page.

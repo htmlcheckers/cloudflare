@@ -124,6 +124,7 @@ export const en = {
   onlinePrivacyNotice: "WebRTC connects players directly, so your IP address may be visible to your opponent. Other players in the lobby can see the name you choose. Chat is not stored.",
   onlinePrivacyNoticeRelay: "This game uses relay-only ICE from your device, which hides your IP address from your opponent. Their connection settings determine whether they reveal theirs. Lobby mesh connections remain direct.",
   onlineHideIp: "Hide my IP",
+  onlineRelayFailed: "Relay-only connection failed. Turn off Hide my IP in the lobby to connect directly.",
   onlineChatWarning: "Do not share personal details or money with people you meet online.",
   onlineOpponentLeft: "Your opponent has left the conversation.",
   onlineOpponentDisconnected: "Your opponent seems to be disconnected…",

@@ -90,7 +90,7 @@ test("lobby view renders listings, hides my own game and reports choices", () =>
   view.setHideIpAvailable(true);
   assert.equal(root.querySelector(".lobby-hide-ip").hidden, false);
   view.setHideIp(true);
-  assert.equal(root.querySelector("#lobby-hide-ip").checked, true, "relay-only mode can default on once TURN is available");
+  assert.equal(root.querySelector("#lobby-hide-ip").checked, true, "Hide my IP can be turned on once TURN is confirmed");
   root.querySelector("#lobby-hide-ip").checked = false;
   root.querySelector("#lobby-hide-ip").dispatchEvent(new dom.window.Event("change"));
   assert.equal(calls.at(-1)[0], "onHideIp");
@@ -459,11 +459,11 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
   try {
     A.online.open();
     await until(() => /onlineStatusSeed|onlineStatusOnline/.test(A.gameEl.querySelector(".lobby-status")?.textContent || ""), 5000, "A lobby ready");
-    await until(() => A.gameEl.querySelector("#lobby-hide-ip")?.checked, 5000, "A defaults to relay-only when TURN is available");
+    await until(() => A.gameEl.querySelector("#lobby-hide-ip") && !A.gameEl.querySelector("#lobby-hide-ip").checked, 5000, "A starts with direct ICE (Hide my IP is opt-in)");
     await new Promise((r) => setTimeout(r, 300));
     B.online.open();
     await until(() => /onlineStatusOnline/.test(B.gameEl.querySelector(".lobby-status")?.textContent || ""), 10000, "B connected");
-    await until(() => B.gameEl.querySelector("#lobby-hide-ip")?.checked, 5000, "B defaults to relay-only when TURN is available");
+    await until(() => B.gameEl.querySelector("#lobby-hide-ip") && !B.gameEl.querySelector("#lobby-hide-ip").checked, 5000, "B starts with direct ICE (Hide my IP is opt-in)");
 
     A.gameEl.querySelector("#lobby-ruleset").value = "british";
     A.gameEl.querySelector("#lobby-color").value = "white";
@@ -474,7 +474,7 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
     B.gameEl.querySelector(".lobby-join").click();
 
     await until(() => A.session.status === "playing" && B.session.status === "playing", 10000, "both games started");
-    assert.ok(rtc.created.filter((pc) => pc.channels.length === 2).every((pc) => pc.config.iceTransportPolicy === "relay"), "game connections default to relay-only");
+    assert.ok(rtc.created.filter((pc) => pc.channels.length === 2).every((pc) => pc.config.iceTransportPolicy === "all"), "game connections default to direct ICE");
     assert.ok(rtc.created.filter((pc) => pc.channels.length === 1).every((pc) => pc.config.iceTransportPolicy === "all"), "mesh connections stay direct-capable");
     assert.equal(A.session.opponentKind, "remote");
     assert.equal(A.session.ruleset, "british");

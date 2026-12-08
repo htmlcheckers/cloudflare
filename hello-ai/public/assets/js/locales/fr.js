@@ -123,6 +123,7 @@ export const fr = {
   onlineNoMatch: "Aucune partie ouverte pour le moment.",
   onlinePrivacyNotice: "WebRTC connecte directement les joueurs : votre adresse IP peut être visible par votre adversaire. Les autres joueurs du salon voient le prénom que vous choisissez. Les conversations ne sont pas conservées.",
   onlinePrivacyNoticeRelay: "Cette partie utilise uniquement un relais depuis votre appareil, ce qui masque votre adresse IP à votre adversaire. Les paramètres de connexion de l'autre joueur déterminent si son adresse est visible. Les connexions du salon restent directes.",
+  onlineRelayFailed: "Échec de la connexion en mode relais seul. Désactivez « Masquer mon IP » dans le salon pour vous connecter directement.",
   onlineHideIp: "Masquer mon IP",
   onlineChatWarning: "Ne communiquez ni données personnelles ni argent à des personnes rencontrées en ligne.",
   onlineOpponentLeft: "Votre adversaire a quitté la conversation.",
