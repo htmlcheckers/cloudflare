@@ -14,8 +14,8 @@ function make(session = {}) {
   const noop = () => {};
   const presenter = new GamePresenter({
     bus,
-    session: { ruleset: "british", humanColor: "white", state: {}, status: "over", opponentKind: "computer", opponent: {}, isHumanTurn: () => false, ...session },
-    boardView: { buildGrid: noop, setOrientation: noop, render: noop, setInteractive: noop },
+    session: { ruleset: "british", humanColor: "white", state: { squares: [] }, status: "over", opponentKind: "computer", opponent: {}, isHumanTurn: () => false, ...session },
+    boardView: { squares: [], buildGrid: noop, setOrientation: noop, render: noop, setInteractive: noop },
     i18n: { language: "en", onChange: noop, t: (key, params) => (params ? `${key}${JSON.stringify(params)}` : key) },
     sound: { play: noop },
     scores: { getByPersona: () => ({}) },
