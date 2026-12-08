@@ -26,7 +26,7 @@ Top 12 actions, in order:
 | 3 | 🔴 | British crowning mid-capture lets the new king keep capturing (4.1) | S |
 | 4 | 🔴 | `/chat` has no rate limit; `/api` has no distributed one; Turnstile not configured (6.1) | M |
 | 5 | 🔴 | ~~Resume/Continue can leave a blank screen on a corrupt record (3.1)~~ **done** | S |
-| 6 | 🟠 | Cancel of a hosted game does not cancel it (3.2) | M |
+| 6 | 🟠 | ~~Cancel of a hosted game does not cancel it (3.2)~~ **done** | M |
 | 7 | 🟠 | ~~Add a `kick()` to rendezvous for `online`, tab-visible, ping failure (2.3)~~ **done** | S |
 | 8 | 🟠 | ~~`RemoteOpponent.#lose` ignores `closed` after `timeout` (2.4)~~ **done** | S |
 | 9 | 🟠 | ~~Peer chat is wiped on every reconnect (2.5)~~ **done** | S |
@@ -224,6 +224,8 @@ async #cancel(room, body) {
 ```
 
 Client: `games.cancel(id, {seat, secret})`, `state.rendezvous.stop()`, `store.remove(id)`, `session.finish(null, "cancelled")` or a `session.reset()`, restore the menu.
+
+**Status: done.** `#cancel` (`src/game-room.js`) deletes a room only when it is creator-authenticated, still `waiting`, and has an empty log; otherwise it returns 409 `not-cancellable`. `cancelHosted()` in `online.js` calls `games.cancel`, treats a 404 as already expired, then stops the rendezvous, removes the local record, clears the game hash and calls `onGameCancelled` (which restarts the app). The waiting timeout runs the same path, so an expired host also deletes its room. Tests: server S8 in `tests/games.test.js`, and "cancelling a hosted invite deletes the server room and clears the local game" in `tests/online-ui.test.js`; removing the server call fails the UI test.
 
 ### 3.3 🟠 `online.js` is too big (L)
 

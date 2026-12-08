@@ -291,6 +291,54 @@ test("S6 confirm needs a seat secret, is refused while waiting, and a playing ro
   assert.equal(await state.storage.getAlarm(), 1000 + 14 * 24 * 3600 * 1000);
 });
 
+test("S8 the creator cancels a waiting invite that nobody joined; a joined or moved room is refused", async () => {
+  const { env, gameStates } = await makeEnv();
+  const inviteSecret = "invite-secret-s8-123456";
+  const hostSecret = "host-seat-secret-s8-123456";
+  const guestSecret = "guest-seat-secret-s8-123456";
+  const inviteHash = toB64u(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(inviteSecret))));
+  const create = (id) => postRoom(env.GAMES.get(env.GAMES.idFromName(id)), "create", {
+    id,
+    ruleset: "british",
+    mode: "live",
+    seats: { white: { name: "Host", secret: hostSecret } },
+    inviteSecretHash: inviteHash
+  });
+
+  const cancelled = "s8cancel0001";
+  const room = await roomFor(env, cancelled);
+  assert.equal((await create(cancelled)).status, 200);
+  const denied = await postRoom(room, "cancel", { seat: "white", secret: guestSecret });
+  assert.equal(denied.status, 403);
+  const deleted = await postRoom(room, "cancel", { seat: "white", secret: hostSecret, _now: 1000 });
+  assert.equal(deleted.status, 200);
+  assert.deepEqual(await deleted.json(), { deleted: true });
+  const state = gameStates.get(cancelled);
+  assert.equal(await state.storage.get("game"), undefined);
+  assert.equal(await state.storage.getAlarm(), null);
+
+  const joinedId = "s8joined001";
+  const joinedRoom = await roomFor(env, joinedId);
+  assert.equal((await create(joinedId)).status, 200);
+  assert.equal((await postRoom(joinedRoom, "join", { inviteSecret, seatSecret: guestSecret, name: "Guest" })).status, 200);
+  const late = await postRoom(joinedRoom, "cancel", { seat: "white", secret: hostSecret });
+  assert.equal(late.status, 409);
+  assert.equal((await late.json()).error, "not-cancellable");
+
+  const movedId = "s8moved0001";
+  const movedRoom = await roomFor(env, movedId);
+  assert.equal((await create(movedId)).status, 200);
+  const pushed = await postRoom(movedRoom, "push", {
+    seat: "white",
+    secret: hostSecret,
+    baseRev: 0,
+    steps: [{ from: 40, to: 33, mac: await mac(hostSecret, movedId, 1, 40, 33) }]
+  });
+  assert.equal(pushed.status, 200);
+  const afterMove = await postRoom(movedRoom, "cancel", { seat: "white", secret: hostSecret });
+  assert.equal(afterMove.status, 409);
+});
+
 test("S7 a waiting invite with no joiner and no move expires 1 h after the creator's last poll", async () => {
   const { env, gameStates, gameRooms } = await makeEnv();
   const id = "s7waiting001";

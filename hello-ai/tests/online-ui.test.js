@@ -5,6 +5,7 @@ import { GameSession } from "../public/assets/js/app/game-session.js";
 import { EventBus } from "../public/assets/js/services/event-bus.js";
 import { createOnline } from "../public/assets/js/online.js";
 import { LobbyView } from "../public/assets/js/ui/lobby-view.js";
+import { RECORD_PREFIX } from "../public/assets/js/services/game-store.js";
 import { OpponentBar } from "../public/assets/js/ui/opponent-bar.js";
 import { ChatPanel } from "../public/assets/js/ui/chat-panel.js";
 import { Toolbar } from "../public/assets/js/ui/toolbar.js";
@@ -539,6 +540,62 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
     A.online.stop(); B.online.stop();
     A.session.dispose(); B.session.dispose();
     for (const x of [A, B]) x.gameEl.replaceChildren();
+  }
+});
+
+test("cancelling a hosted invite deletes the server room and clears the local game (REVIEW §3.2)", { timeout: 30000 }, async () => {
+  const { env, gameStates } = await makeEnv({});
+  const serverFetch = workerFetch(env, {});
+  const rtc = makeFakeRtc();
+  const fast = {
+    greeter: { epochMs: 400, tickMs: 80, hotMs: 30, minUptimeMs: 0 },
+    config: { maintainMs: 150, isolatedMs: 1500, retryMinMs: 250, retrySpreadMs: 250, anchorMs: 0 },
+    mesh: { digestMs: 400, shuffleMs: 250, repairMs: 120, sweepMs: 400, linkTimeoutMs: 3000, refreshMs: 2000, graftMs: 150 }
+  };
+  const bus = new EventBus();
+  const session = new GameSession({ bus, scheduler: manualScheduler() });
+  const gameEl = doc.createElement("div");
+  const center = doc.createElement("div");
+  doc.body.append(gameEl, center);
+  const store = new Map([["onlineName", "Ann"]]);
+  const locationRef = { origin: "https://game.test", pathname: "/", hash: "" };
+  let cancelled = 0;
+  const online = createOnline({
+    doc, config: {}, session, bus, i18n, panel: fakePanel(center), gameEl, center,
+    storage: { get: (k, d) => (store.has(k) ? store.get(k) : d), set: (k, v) => store.set(k, v), remove: (k) => store.delete(k) },
+    fetchImpl: serverFetch,
+    RTC: rtc.FakePC,
+    locationRef,
+    clipboard: { writeText: async () => {} },
+    onGameCancelled: () => { cancelled += 1; },
+    nodeOptions: fast,
+    rendezvousOptions: { pollMs: 100 }
+  });
+  try {
+    online.open();
+    await until(() => /onlineStatusSeed|onlineStatusOnline/.test(gameEl.querySelector(".lobby-status")?.textContent || ""), 5000, "lobby ready");
+    gameEl.querySelector("#lobby-visibility").value = "private";
+    gameEl.querySelector("#lobby-ruleset").value = "british";
+    gameEl.querySelector("#lobby-color").value = "white";
+    gameEl.querySelector("#lobby-host").click();
+    await until(() => gameEl.querySelector(".lobby-invite-url")?.value.includes("#join="), 5000, "invite link");
+    const link = gameEl.querySelector(".lobby-invite-url").value;
+    const [id] = decodeURIComponent(link.slice(link.indexOf("#join=") + "#join=".length)).split(".");
+    assert.ok(store.has(RECORD_PREFIX + id), "the hosted game is saved locally");
+    assert.ok(locationRef.hash.includes(id), "the game hash points at the hosted game");
+
+    gameEl.querySelector("#lobby-cancel").click();
+    await until(() => cancelled === 1, 5000, "cancel finished");
+
+    assert.equal(await gameStates.get(id).storage.get("game"), undefined, "the server room is deleted");
+    assert.equal(store.has(RECORD_PREFIX + id), false, "the local copy is removed");
+    assert.equal(locationRef.hash, "", "the game hash is cleared");
+    assert.equal(gameEl.querySelector(".lobby-waiting-card"), null, "the waiting card is gone");
+  } finally {
+    online.stop?.();
+    session.dispose();
+    gameEl.remove();
+    center.remove();
   }
 });
 

@@ -218,6 +218,12 @@ export class GamesClient {
     return this.#post(`/api/games/${id}/confirm`, seatProof({ seat, secret }));
   }
 
+  /** Creator only: delete a waiting invite that nobody joined and no move was played. 409 `not-cancellable` once it started. */
+  cancel(id, { seat, secret }) {
+    gameId(id);
+    return this.#post(`/api/games/${id}/cancel`, seatProof({ seat, secret }));
+  }
+
   /** Summaries for the lobby list, in input order (batched by 10). Unknown games come back as { found: false }. */
   async summary(games) {
     if (!Array.isArray(games)) throw new TypeError("games must be an array");

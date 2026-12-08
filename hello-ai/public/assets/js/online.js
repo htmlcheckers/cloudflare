@@ -50,6 +50,7 @@ export function createOnline({
   share = globalThis.navigator && typeof globalThis.navigator.share === "function" ? (data) => globalThis.navigator.share(data) : null,
   presenter = null,
   onGameStarted = () => {},
+  onGameCancelled = () => {},
   getTurnstileToken = null,
   nodeOptions = {},
   rendezvousOptions = {},
@@ -444,14 +445,8 @@ export function createOnline({
         state.hostId = listing.id;
         view.setWaiting(true, null);
       }, "onlineFailed"),
-    async onCancelHost() {
-      await withdrawHosted();
-    },
-    onWaitingTimeout: () =>
-      run(async () => {
-        await withdrawHosted();
-        view.setNotice("onlineHostingTimedOut");
-      }, "onlineFailed"),
+    onCancelHost: () => run(cancelHosted, "onlineCancelFailed"),
+    onWaitingTimeout: () => run(cancelHosted, "onlineCancelFailed"),
     onQuickMatch: (ruleset) =>
       run(async () => (await ensureNode()).quickMatch({ ruleset, joinRoom: claimRoomListing }), (error) => (error.message === "none-available" ? "onlineNoMatch" : "onlineFailed")),
     async onJoin(listing) {
@@ -965,6 +960,29 @@ export function createOnline({
     } finally {
       view.setWaiting(false);
     }
+  }
+
+  /**
+   * Cancel the invite this browser waits in (REVIEW §3.2). The server deletes the room only while nobody
+   * has joined and no move was played (409 otherwise, and the game stays). Then the local copy, its
+   * link and its rendezvous go, and the app leaves the game.
+   */
+  async function cancelHosted() {
+    if (!state.hostRoom) return withdrawHosted();
+    const id = state.gameId;
+    const record = store.get(id);
+    if (record) {
+      try {
+        await state.games.cancel(id, { seat: record.myColor, secret: record.seatSecret });
+      } catch (error) {
+        if (error.status !== 404) throw error; // already gone on the server (expired): clear it here
+      }
+    }
+    store.remove(id);
+    if (state.rendezvous) state.rendezvous.stop();
+    clearGameHash({ locationRef, historyRef });
+    await withdrawHosted().catch(() => {});
+    onGameCancelled();
   }
 
   /** A public listing names its room and claim secret; claiming it takes the seat on the server. */

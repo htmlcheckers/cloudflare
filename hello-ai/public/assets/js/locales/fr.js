@@ -107,7 +107,7 @@ export const fr = {
   onlineLinkCopied: "Lien copié",
   onlineWaiting: "En attente d'un adversaire…",
   onlineElapsed: "Temps écoulé : {time}",
-  onlineHostingTimedOut: "La partie en attente a expiré après 10 minutes.",
+  onlineCancelFailed: "L'invitation n'a pas pu être annulée. Réessayez.",
   onlineCancel: "Annuler",
   onlineStatusConnecting: "Connexion…",
   onlineStatusSeed: "Ouverture du salon… vous êtes le premier ici",

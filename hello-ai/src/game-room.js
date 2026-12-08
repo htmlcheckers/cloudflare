@@ -196,6 +196,7 @@ export class GameRoom {
     if (op === "signal") return this.#signal(room, body, now);
     if (op === "event") return this.#event(room, body, now);
     if (op === "confirm") return this.#confirm(room, body, now);
+    if (op === "cancel") return this.#cancel(room);
     if (op === "summary") return this.#summary(room, body);
     return Response.json({ error: "not-found" }, { status: 404 });
   }
@@ -575,6 +576,13 @@ export class GameRoom {
    * The seat has seen the final result. When both seats confirm, the room is deleted now;
    * otherwise the room expires CONFIRMED_RETENTION_MS after the first confirm (if the game is over).
    */
+  /** Creator only (the sole seat of a waiting room): delete an invite nobody joined and no move was played. */
+  async #cancel(room) {
+    if (room.status !== "waiting" || room.log.length) return Response.json({ error: "not-cancellable" }, { status: 409 });
+    await this.#destroy();
+    return Response.json({ deleted: true });
+  }
+
   async #confirm(room, body, now) {
     if (room.status === "waiting") return Response.json({ error: "waiting" }, { status: 409 });
     room.confirmed = { ...(room.confirmed || {}), [body.seat]: now };

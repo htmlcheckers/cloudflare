@@ -232,7 +232,8 @@ export function createApp({
     ? createOnlineImpl({
         doc, config, session, bus, i18n, panel, gameEl, center: byId("center"), storage, presenter,
         locationRef, historyRef, gameStore,
-        onGameStarted: () => { menu.clearMenu(); menu.isOpen = false; menu.hiddenMenu(); }
+        onGameStarted: () => { menu.clearMenu(); menu.isOpen = false; menu.hiddenMenu(); },
+        onGameCancelled: restart
       })
     : null;
 
