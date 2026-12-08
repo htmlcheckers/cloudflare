@@ -133,6 +133,12 @@ export class GameRendezvous {
     this.#schedule(0);
   }
 
+  /** Looks for the opponent now instead of waiting for the next timer (REVIEW §2.3: online, visible, wake). */
+  kick() {
+    if (this.stopped || this.connected || !this.started) return;
+    this.#schedule(0);
+  }
+
   connectionRestored() {
     if (this.stopped) return;
     this.connected = true;

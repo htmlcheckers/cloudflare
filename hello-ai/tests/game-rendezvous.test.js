@@ -185,6 +185,40 @@ test("stopping rendezvous cancels its scheduled poll", async () => {
   assert.equal(scheduled[0].cancelled, true);
 });
 
+test("kick() polls a lone room at once and is a no-op once connected or stopped (REVIEW §2.3)", async () => {
+  const scheduled = [];
+  const clock = {
+    now: () => 1000,
+    after(ms, callback) {
+      const entry = { ms, callback, cancelled: false };
+      scheduled.push(entry);
+      return () => { entry.cancelled = true; };
+    }
+  };
+  const rendezvous = new GameRendezvous({
+    games: { sync: async () => ({ status: "playing", signals: [] }), signal: async () => ({ n: 1 }) },
+    suite: { verifyCert: async () => null, sharedKey: async () => null },
+    identity: { cert: "certificate", id: "local-peer" },
+    connector: { offer: async () => ({ sdp: "", cancel() {} }), answer: async () => ({ sdp: "", channels: Promise.resolve({}) }) },
+    id: ID,
+    seat: "black",
+    secret: BLACK_SECRET,
+    clock
+  });
+  await rendezvous.start();
+  scheduled.length = 0; // forget start-up timers so only what kick() adds is checked
+  rendezvous.kick();
+  assert.equal(scheduled.length, 1, "kick schedules exactly one poll");
+  assert.equal(scheduled[0].ms, 0, "and it is immediate");
+  rendezvous.connectionRestored();
+  const before = scheduled.length;
+  rendezvous.kick();
+  assert.equal(scheduled.length, before, "a connected room is not polled");
+  rendezvous.stop();
+  rendezvous.kick();
+  assert.equal(scheduled.length, before, "a stopped room is not polled");
+});
+
 test("a room that answers 404 (expired invite or deleted room) stops polling and reports expired", async () => {
   const scheduled = [];
   const statuses = [];

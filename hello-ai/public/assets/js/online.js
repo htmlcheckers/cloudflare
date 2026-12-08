@@ -145,6 +145,18 @@ export function createOnline({
   });
   state.connectivity.start();
 
+  // Back online, or the tab is visible again (wake from sleep): do not wait for the next timer (REVIEW §2.3).
+  const recheckConnection = () => {
+    if (state.rendezvous) state.rendezvous.kick();
+    if (state.remote && typeof state.remote.probe === "function") state.remote.probe();
+  };
+  if (win && typeof win.addEventListener === "function") win.addEventListener("online", recheckConnection);
+  if (doc && typeof doc.addEventListener === "function") {
+    doc.addEventListener("visibilitychange", () => {
+      if (doc.visibilityState === "visible") recheckConnection();
+    });
+  }
+
   const run = async (task, errorKey) => {
     view.setError(null);
     view.setBusy(true);

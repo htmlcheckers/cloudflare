@@ -20,6 +20,7 @@ export class RemoteOpponent {
     onEvent = () => {},
     pingMs = 10000,
     deadMs = 25000,
+    probeMs = 3000,
     now = Date.now,
     game = null,
     moveMac = null,
@@ -34,6 +35,7 @@ export class RemoteOpponent {
     this.onEvent = onEvent;
     this.pingMs = pingMs;
     this.deadMs = deadMs;
+    this.probeMs = probeMs;
     this.now = now;
     this.game = game;
     this.moveMac = moveMac;
@@ -50,6 +52,7 @@ export class RemoteOpponent {
     this.rematchPeer = false;
     this.pingCount = 0;
     this.cancelPing = null;
+    this.cancelProbe = null;
     this.moveOutbox = new MoveOutbox({
       send: (message) => this.channel.send(message),
       push: pushMoves,
@@ -116,6 +119,8 @@ export class RemoteOpponent {
   dispose() {
     if (this.cancelPing) this.cancelPing();
     this.cancelPing = null;
+    if (this.cancelProbe) this.cancelProbe();
+    this.cancelProbe = null;
     this.moveOutbox.close();
     this.channel.onmessage = null;
     this.channel.onclose = null;
@@ -314,6 +319,21 @@ export class RemoteOpponent {
     if (this.session) this.session.finish(null, reason);
   }
 
+  /**
+   * Checks the channel right away, e.g. after a phone wakes or the tab becomes visible again (REVIEW §2.3).
+   * Sends a ping; if nothing arrives within probeMs the link is declared lost without waiting for deadMs.
+   */
+  probe() {
+    if (!this.started || this.lost) return;
+    const sentAt = this.now();
+    this.#send({ t: "ping", n: ++this.pingCount });
+    if (this.cancelProbe) this.cancelProbe();
+    this.cancelProbe = this.session.schedule(this.probeMs, () => {
+      this.cancelProbe = null;
+      if (this.lastSeen < sentAt) this.#lose("timeout");
+    });
+  }
+
   #schedulePing() {
     if (this.cancelPing) this.cancelPing();
     this.cancelPing = this.session.schedule(this.pingMs, () => {
@@ -324,10 +344,14 @@ export class RemoteOpponent {
   }
 
   #lose(kind) {
-    if (this.lost) return;
+    // A ping timeout may be followed by the channel actually closing (REVIEW §2.4).
+    // That upgrade must still push the queued tail, so it is not dropped as a duplicate.
+    const upgrade = this.lost === "timeout" && kind === "closed";
+    if (this.lost && !upgrade) return;
     this.lost = kind;
     // A closed channel means P2P delivery has failed: only now is the queued tail written to the server.
     if (kind === "closed") this.moveOutbox.pushPending();
-    this.onEvent({ type: "disconnected", kind });
+    // The timeout already announced the loss; the upgrade adds no new event for the UI.
+    if (!upgrade) this.onEvent({ type: "disconnected", kind });
   }
 }

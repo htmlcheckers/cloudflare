@@ -284,3 +284,56 @@ test("ComputerOpponent games are unchanged and finish() works for them", async (
   assert.equal(session.status, "over");
   assert.equal(scheduler.pending, 0);
 });
+
+test("a ping timeout followed by a closed channel still pushes the pending tail (REVIEW §2.4)", async () => {
+  let t = 0;
+  const { white, black, channels } = makePair("british", { remote: { now: () => t, pingMs: 1000, deadMs: 2500 } });
+  white.session.start(); black.session.start();
+  await settle();
+  const pushes = [];
+  white.remote.moveOutbox.pushPending = () => pushes.push("pushed");
+  t = 10000;
+  white.scheduler.runNext();
+  assert.equal(white.remote.lost, "timeout");
+  assert.equal(pushes.length, 0, "a timeout alone does not write to the server");
+  channels[1].close(); // the peer closes, so white's onclose fires
+  await settle();
+  assert.equal(white.remote.lost, "closed");
+  assert.equal(pushes.length, 1, "the close after the timeout pushes the tail");
+  assert.equal(white.events.filter((e) => e.type === "disconnected").length, 1, "the upgrade emits no second disconnected event");
+  black.remote.dispose();
+});
+
+test("probe() declares a silent peer lost after probeMs instead of waiting for deadMs (REVIEW §2.3)", async () => {
+  let t = 0;
+  // The peer's end drops every message, so no pong can come back.
+  const { white, black, channels } = makePair("british", {
+    channel: { drop: () => true },
+    remote: { now: () => t, pingMs: 10000, deadMs: 25000, probeMs: 3000 }
+  });
+  white.session.start(); black.session.start();
+  await settle();
+  t = 1000;
+  white.remote.probe();
+  assert.equal(white.remote.lost, null, "not lost before probeMs elapses");
+  t = 4000;
+  for (let i = 0; i < 20 && white.remote.lost === null; i++) white.scheduler.runNext(); // reach the probe deadline
+  assert.equal(white.remote.lost, "timeout");
+  assert.ok(white.events.some((e) => e.type === "disconnected" && e.kind === "timeout"));
+  channels.forEach((c) => c.close());
+});
+
+test("probe() keeps a responsive peer alive", async () => {
+  let t = 0;
+  const { white, black } = makePair("british", { remote: { now: () => t, pingMs: 10000, deadMs: 25000, probeMs: 3000 } });
+  white.session.start(); black.session.start();
+  await settle();
+  t = 1000;
+  white.remote.probe();
+  await settle(); // the peer answers with a pong
+  t = 4000;
+  for (let i = 0; i < 20; i++) white.scheduler.runNext(); // timers fire, but the pong refreshed lastSeen
+  assert.equal(white.remote.lost, null);
+  assert.equal(white.events.filter((e) => e.type === "disconnected").length, 0);
+  black.remote.dispose(); white.remote.dispose();
+});

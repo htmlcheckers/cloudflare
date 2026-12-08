@@ -27,8 +27,8 @@ Top 12 actions, in order:
 | 4 | 🔴 | `/chat` has no rate limit; `/api` has no distributed one; Turnstile not configured (6.1) | M |
 | 5 | 🔴 | ~~Resume/Continue can leave a blank screen on a corrupt record (3.1)~~ **done** | S |
 | 6 | 🟠 | Cancel of a hosted game does not cancel it (3.2) | M |
-| 7 | 🟠 | Add a `kick()` to rendezvous for `online`, tab-visible, ping failure (2.3) | S |
-| 8 | 🟠 | `RemoteOpponent.#lose` ignores `closed` after `timeout` (2.4) | S |
+| 7 | 🟠 | ~~Add a `kick()` to rendezvous for `online`, tab-visible, ping failure (2.3)~~ **done** | S |
+| 8 | 🟠 | ~~`RemoteOpponent.#lose` ignores `closed` after `timeout` (2.4)~~ **done** | S |
 | 9 | 🟠 | Peer chat is wiped on every reconnect (2.5) | S |
 | 10 | 🟠 | Layering tests are vacuous on Windows (7.1) | S |
 | 11 | 🟠 | Privacy notice and AI badge still missing (6.4) | S |
@@ -105,6 +105,8 @@ The server already accepts `seats` with a `secretHash` for one seat as long as t
 
 ### 2.3 🟠 Nothing re-polls immediately on `online`, tab visible, or wake (S)
 
+**Status: done.** `GameRendezvous.kick()` schedules an immediate poll when the room is unconnected and started. `RemoteOpponent.probe()` pings and declares a `timeout` if nothing arrives within `probeMs` (3 s), instead of waiting for `deadMs`. `online.js` calls both on the `online` event and when the tab becomes visible.
+
 `Connectivity` only flips a banner and calls `flushOutbox()`. The rendezvous waits for its timer (up to 30 s; background timers are throttled further). On a phone waking from sleep the WebRTC channel is dead, the 10 s ping loop has not noticed, and the opponent bar still says "connected".
 
 Add to `GameRendezvous`:
@@ -127,6 +129,8 @@ doc.addEventListener("visibilitychange", () => { if (doc.visibilityState === "vi
 `RemoteOpponent.probe()`: send a ping, and if no pong within 3 s call `#lose("timeout")`. That replaces waiting for `deadMs` (25 s) after a wake.
 
 ### 2.4 🟠 `#lose("closed")` is ignored after a `timeout` (S)
+
+**Status: done.** `#lose` lets a `closed` after a `timeout` through, so the queued tail is pushed. The upgrade emits no second `disconnected` event, because the timeout already announced the loss. Regression test: "a ping timeout followed by a closed channel still pushes the pending tail".
 
 ```js
 #lose(kind) {
