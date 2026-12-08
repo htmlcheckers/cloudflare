@@ -714,9 +714,9 @@ export function createOnline({
     });
   }
 
+  // One chat controller per game: a reconnect re-attaches the new channel and keeps the conversation (REVIEW §2.5).
   function startPeerChat(channels, peerName) {
-    if (state.chat) state.chat.dispose();
-    state.chat = new PeerChatController({ panel, i18n, doc });
+    if (!state.chat) state.chat = new PeerChatController({ panel, i18n, doc });
     state.chat.start({ channel: channels.chat, peerName });
     state.chat.setPresence(opponentBar.connectionState);
   }
@@ -870,6 +870,9 @@ export function createOnline({
   function finishRematch(setup, context) {
     if (state.rematchSetup !== setup || !setup.id || !setup.seatHash) return;
     state.gameId = setup.id;
+    // A rematch is a new game: it gets a fresh conversation.
+    if (state.chat) state.chat.dispose();
+    state.chat = null;
     session.start();
     const record = store.save({
       id: setup.id,

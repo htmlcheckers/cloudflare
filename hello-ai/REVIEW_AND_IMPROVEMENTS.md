@@ -29,7 +29,7 @@ Top 12 actions, in order:
 | 6 | 🟠 | Cancel of a hosted game does not cancel it (3.2) | M |
 | 7 | 🟠 | ~~Add a `kick()` to rendezvous for `online`, tab-visible, ping failure (2.3)~~ **done** | S |
 | 8 | 🟠 | ~~`RemoteOpponent.#lose` ignores `closed` after `timeout` (2.4)~~ **done** | S |
-| 9 | 🟠 | Peer chat is wiped on every reconnect (2.5) | S |
+| 9 | 🟠 | ~~Peer chat is wiped on every reconnect (2.5)~~ **done** | S |
 | 10 | 🟠 | Layering tests are vacuous on Windows (7.1) | S |
 | 11 | 🟠 | Privacy notice and AI badge still missing (6.4) | S |
 | 12 | 🟠 | Decide the lobby question; then split `online.js` (5, 3.3) | L |
@@ -152,6 +152,8 @@ Sequence: ping timeout (`lost = "timeout"`), then the channel actually closes. `
 ```
 
 ### 2.5 🟠 Peer chat is cleared on every reconnect (S)
+
+**Status: done.** One `PeerChatController` lives per game (`state.chat`). Each connect calls `start({ channel })`, which swaps in the new channel and keeps the log. A reconnect adds an `onlineReconnected` line instead of clearing. A rematch gets a fresh controller. `detach()` drops the channel and stops sending. A stale channel's `onclose` is ignored. Regression test: "peer chat survives a reconnect".
 
 `PeerChatController.start()` calls `panel.clear()`, and `startPeerChat` builds a new controller on every `onConnected`. A reconnect wipes the visible conversation (chat is not stored, so it is gone for good). Keep one controller per game, with `attach(channel)` / `detach()`, and add a system line "reconnected" instead of clearing.
 

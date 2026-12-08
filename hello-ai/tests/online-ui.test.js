@@ -388,6 +388,29 @@ test("peer chat: validates, filters links, rate limits, mutes and blocks", async
   assert.equal(panel.panel.querySelector(".chat-mute"), null, "disposing chat removes its controls");
 });
 
+test("peer chat survives a reconnect: the log is kept and a reconnected line is added (REVIEW §2.5)", async () => {
+  const [mine, theirs] = channelPair();
+  const panel = fakePanel(doc.createElement("div"));
+  const chat = new PeerChatController({ panel, i18n, doc, randomId: () => "id2" });
+  chat.start({ channel: mine, peerName: "Bob" });
+  panel.submit("before the drop");
+  await settle();
+  const logged = panel.log.length;
+  // The link drops and comes back on a new channel.
+  chat.detach();
+  const [mine2, theirs2] = channelPair();
+  const got = [];
+  theirs2.onmessage = (m) => got.push(m);
+  chat.start({ channel: mine2, peerName: "Bob" });
+  assert.ok(panel.log.some((l) => l.text === "before the drop"), "earlier lines are kept");
+  assert.equal(panel.log.length, logged + 1, "only a reconnected line is added");
+  assert.equal(panel.log.at(-1).text, "onlineReconnected");
+  panel.submit("after the reconnect");
+  await settle();
+  assert.deepEqual(got, [{ t: "msg", id: "id2", text: "after the reconnect" }]);
+  chat.dispose();
+});
+
 test("two browsers: host in the lobby, join from the list, play, resign, rematch with swapped colours", { timeout: 60000 }, async () => {
   const { env } = await makeEnv({ ICE_PROVIDER: "metered", METERED_APP: "game", METERED_API_KEY: "test-key" });
   const deps = { fetch: async () => ({ ok: true, json: async () => [{ urls: "turn:relay.metered.example", username: "u", credential: "p" }] }) };
