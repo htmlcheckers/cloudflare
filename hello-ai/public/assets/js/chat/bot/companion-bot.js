@@ -261,7 +261,8 @@ export class CompanionBot {
     const texts = [].concat(reply.text);
     texts.forEach((text, i) => {
       const isLast = i === texts.length - 1;
-      this.#send(text, reply.priority || 2, isLast && reply.ask ? () => this.#markAsked(reply.ask) : null, false, true);
+      const immediate = (reply.priority || 2) >= 9;
+      this.#send(text, reply.priority || 2, isLast && reply.ask ? () => this.#markAsked(reply.ask) : null, immediate, true);
     });
     if (reply.followUp) {
       this.followUpTimer = setTimeout(() => this._askNext(), 4500 * this.pace);
