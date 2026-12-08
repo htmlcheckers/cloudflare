@@ -241,3 +241,56 @@ test("createOnline.resume restores active games, copies resume link with warning
   session.dispose();
   finishedSession.dispose();
 });
+
+test("online.resume discards an unreplayable local copy instead of blanking the board (REVIEW §3.1)", async () => {
+  const dom = new JSDOM(`<!doctype html><body><div id="game"></div><div id="center"></div><div id="messages"></div></body>`, {
+    url: "https://game.test/#game=corrupt-1",
+    pretendToBeVisual: true
+  });
+  globalThis.document = dom.window.document;
+  const doc = dom.window.document;
+  const storage = createStorage(() => memoryBackend());
+  const gameStore = createGameStore({ storage });
+  gameStore.save({
+    id: "corrupt-1",
+    mode: "live",
+    ruleset: "british",
+    myColor: "white",
+    myName: "Ann",
+    opponentName: "Bob",
+    seatSecret: "",
+    log: [[1, 1]],
+    macs: ["m1"],
+    rev: 1,
+    status: "playing"
+  });
+
+  const bus = new EventBus();
+  const session = new GameSession({ bus, storage, scheduler: manualScheduler() });
+  const i18n = { language: "en", onChange() {}, t: (k) => k };
+  const env = await makeEnv();
+  const online = createOnline({
+    doc,
+    config: {},
+    session,
+    bus,
+    i18n,
+    panel: {},
+    gameEl: doc.getElementById("game"),
+    center: doc.getElementById("center"),
+    storage,
+    fetchImpl: workerFetch(env),
+    RTC: makeFakeRtc().FakePC,
+    locationRef: dom.window.location,
+    historyRef: dom.window.history,
+    gameStore
+  });
+
+  const res = await online.resume("corrupt-1");
+  assert.equal(res.ok, false);
+  assert.equal(gameStore.get("corrupt-1"), null, "the unreplayable local copy is removed");
+  assert.equal(session.status, "idle", "no game is started from the corrupt record");
+
+  online.stop();
+  session.dispose();
+});

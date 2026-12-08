@@ -166,6 +166,7 @@ export const en = {
   onlineResumeNotFound: "Game not found or expired.",
   onlineResumeServerMissing: "The server has no saved copy. You can continue from this device’s saved game.",
   onlineResumeUnavailable: "Could not retrieve this saved game from the server.",
+  savedGameUnreadable: "That saved game is damaged and was removed. You can start a new game.",
   onlineYouAreOffline: "You are offline. Moves you make are saved on this device and sent when you reconnect.",
   onlineMovePending: "Move pending",
   onlineLeaveContinue: "Leave and continue later",

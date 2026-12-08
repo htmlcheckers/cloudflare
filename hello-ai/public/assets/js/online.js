@@ -1,6 +1,6 @@
 import { RemoteOpponent } from "./app/remote-opponent.js";
 import { createConnectivity } from "./app/connectivity.js";
-import { pendingPushSteps, reconcile } from "./app/resume.js";
+import { isReplayable, pendingPushSteps, reconcile } from "./app/resume.js";
 import { MoveOutbox } from "./app/move-outbox.js";
 import { PeerChatController } from "./chat/peer-chat-controller.js";
 import { BootstrapClient } from "./net/bootstrap-client.js";
@@ -1185,6 +1185,12 @@ export function createOnline({
         store.save({ ...local, seatSecret: secret });
         local = store.get(id);
       }
+      // A local copy that cannot be replayed would blank the board (REVIEW §3.1).
+      // Drop it and continue from the server copy, if there is one.
+      if (local && !isReplayable(local)) {
+        store.remove(id);
+        local = null;
+      }
       resetRematch();
       view.hide();
       if (state.controls) {
@@ -1273,6 +1279,11 @@ export function createOnline({
           showResumeNotice("onlineResumeNotFound");
           return { ok: false, reason: "not-found" };
         }
+        if (!isReplayable({ ruleset: server.ruleset, log: server.log })) {
+          clearGameHash({ locationRef, historyRef });
+          showResumeNotice("onlineResumeUnavailable");
+          return { ok: false, reason: "unavailable" };
+        }
         local = store.save({
           id, mode: server.mode, ruleset: server.ruleset, myColor: serverSeat,
           myName: state.name, opponentName: server.peer && server.peer.name || "Opponent",
@@ -1284,7 +1295,11 @@ export function createOnline({
         local = store.get(id) || local;
       }
 
-      const [action] = reconcile(local, server);
+      let [action] = reconcile(local, server);
+      // Never render a server log that cannot be replayed; keep the local copy instead.
+      if ((action.type === "fast-forward" || action.type === "server-over") && !isReplayable({ ruleset: local.ruleset, log: action.log })) {
+        action = { type: "server-behind" };
+      }
       let nextRecord = local;
       let notice = "";
       if (action.type === "continue") {

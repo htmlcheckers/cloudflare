@@ -261,3 +261,46 @@ test("options menu: highlight toggle + language; results menu migrates legacy sc
   assert.equal(app.presenter.forcedHighlight, false);
   app.dispose();
 });
+
+test("a corrupt saved computer game keeps the menu and is discarded on Continue (REVIEW §3.1)", async () => {
+  const backend = memoryBackend();
+  const first = boot({ storageBackend: backend });
+  const { createApp } = await import("../public/assets/js/app.js");
+  const app = createApp({
+    config: { version: "test", llmEndpoint: null },
+    doc: first.dom.window.document,
+    storage: first.storage,
+    scheduler: manualScheduler(),
+    reload: () => {},
+    createAudio: () => ({ play: async () => {} })
+  });
+  const doc = first.dom.window.document;
+  click(first.dom, doc.getElementById("vs-computer"));
+  click(first.dom, doc.getElementById("start-computer"));
+  const [from, moves] = [...app.session.getLegalMoves()][0];
+  app.session.tryMove(from, moves[0].to);
+  const store = createGameStore({ storage: first.storage });
+  const saved = store.getLastGame();
+  assert.ok(saved);
+  app.dispose();
+
+  // Tamper with the stored log so it no longer replays.
+  store.save({ ...saved, log: [[1, 1]], macs: ["m"], rev: 1 });
+
+  const resumed = boot({ storageBackend: backend });
+  const resumedDoc = resumed.dom.window.document;
+  const resumedApp = createApp({
+    config: { version: "test", llmEndpoint: null },
+    doc: resumedDoc,
+    storage: resumed.storage,
+    scheduler: manualScheduler(),
+    reload: () => {},
+    createAudio: () => ({ play: async () => {} })
+  });
+  click(resumed.dom, resumedDoc.getElementById("continue-game"));
+  assert.equal(resumedApp.session.status, "idle");
+  assert.ok(resumedDoc.getElementById("menu"), "the menu is still on screen");
+  assert.equal(createGameStore({ storage: resumed.storage }).get(saved.id), null);
+  assert.match(resumedDoc.getElementById("messages").textContent, /damaged|endommagée/);
+  resumedApp.dispose();
+});

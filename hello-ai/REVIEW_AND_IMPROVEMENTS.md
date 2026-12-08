@@ -25,7 +25,7 @@ Top 12 actions, in order:
 | 2 | 🔴 | Rematch games have no room, no secret, no rendezvous: they cannot reconnect or resume (2.2) | M |
 | 3 | 🔴 | British crowning mid-capture lets the new king keep capturing (4.1) | S |
 | 4 | 🔴 | `/chat` has no rate limit; `/api` has no distributed one; Turnstile not configured (6.1) | M |
-| 5 | 🔴 | Resume/Continue can leave a blank screen on a corrupt record (3.1) | S |
+| 5 | 🔴 | ~~Resume/Continue can leave a blank screen on a corrupt record (3.1)~~ **done** | S |
 | 6 | 🟠 | Cancel of a hosted game does not cancel it (3.2) | M |
 | 7 | 🟠 | Add a `kick()` to rendezvous for `online`, tab-visible, ping failure (2.3) | S |
 | 8 | 🟠 | `RemoteOpponent.#lose` ignores `closed` after `timeout` (2.4) | S |
@@ -194,6 +194,8 @@ One `GameConnection` per game id (created by create, join, resume, rematch), wit
 - `game-store.normalizeRecord` accepts any `ruleset` string and any log shape.
 
 Fix: validate on read (`isRuleset`, log of integer pairs, replay once in a try block). On failure remove the record, show a notice, and restore the menu.
+
+**Status: done.** `isReplayable()` (`app/resume.js`) checks the ruleset, that the log is an array, and that it replays. Computer Continue and the `#game=` startup route use `restoreComputerGame()` in `app.js`: an unreadable record is removed, the menu stays, and a notice is shown. Online resume drops an unreplayable local copy before hiding the view, rejects an unreplayable server copy, and never renders a server log that fails replay. Regression tests cover both paths.
 
 ### 3.2 🟠 "Cancel" of a hosted game only hides the card (M)
 

@@ -339,3 +339,12 @@ test("resume without a local record or secret shows a dismissible not-found noti
     dom.window.close();
   }
 });
+
+test("isReplayable rejects unknown rulesets and illegal or malformed logs (REVIEW §3.1)", async () => {
+  const { isReplayable } = await import("../public/assets/js/app/resume.js");
+  assert.equal(isReplayable({ ruleset: "british", log: [] }), true);
+  assert.equal(isReplayable({ ruleset: "nope", log: [] }), false);
+  assert.equal(isReplayable({ ruleset: "british", log: [[1, 1]] }), false);
+  assert.equal(isReplayable({ ruleset: "british", log: "not-an-array" }), false);
+  assert.equal(isReplayable(null), false);
+});
