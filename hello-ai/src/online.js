@@ -15,7 +15,7 @@ import { createCertSigner, fromB64u, peerIdOf, toB64u, CERT_LIFETIME_MS } from "
  */
 
 const encoder = new TextEncoder();
-const MAX_BODY = 48 * 1024;
+const MAX_BODY = 128 * 1024;
 const signers = new Map();
 
 function corsFor(request, env) {

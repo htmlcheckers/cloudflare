@@ -15,6 +15,7 @@ import { sha256Bytes, toB64u } from "./crypto-suite.js";
 const GAME_ID = /^[A-Za-z0-9_-]{8,64}$/;
 
 export const MAX_PUSH_STEPS = 200; // server limit per push
+export const MAX_REPLACE_STEPS = 1000; // full-log replacement limit
 export const MAX_SUMMARY = 10; // server limit per summary request
 
 export function errorKind(status, code) {
@@ -74,8 +75,8 @@ function validSeatInput(seat, name) {
   if (seat.cert !== undefined && (typeof seat.cert !== "string" || seat.cert.length > 1200)) throw new TypeError(`${name} seat cert is invalid`);
 }
 
-function cleanSteps(steps) {
-  if (!Array.isArray(steps) || steps.length > MAX_PUSH_STEPS) throw new TypeError(`steps must be an array of at most ${MAX_PUSH_STEPS}`);
+function cleanSteps(steps, max = MAX_PUSH_STEPS) {
+  if (!Array.isArray(steps) || steps.length > max) throw new TypeError(`steps must be an array of at most ${max}`);
   return steps.map((step) => {
     if (!step || !Number.isInteger(step.from) || !Number.isInteger(step.to)) throw new TypeError("Invalid step");
     return { from: step.from, to: step.to, mac: typeof step.mac === "string" ? step.mac : "" };
@@ -169,18 +170,24 @@ export class GamesClient {
   }
 
   /**
-   * Append steps. 200 -> { rev, notation, status, result }. Failures:
-   * conflict (409 conflict/ahead, data: { rev, tail }), terminal 422 (data: { rejectedAt, error }).
+   * Store a complete signed game snapshot. Revisions are client-reconciled; the
+   * room replaces its saved log. 200 -> { rev, notation, status, result }.
    */
-  push(id, { seat, secret, baseRev, steps, replace = false }) {
+  push(id, { seat, secret, baseRev, steps, replace = false, status, result }) {
     gameId(id);
-    const body = { ...seatProof({ seat, secret }), baseRev: revision(baseRev, "baseRev"), steps: cleanSteps(steps) };
+    const body = {
+      ...seatProof({ seat, secret }),
+      baseRev: revision(baseRev, "baseRev"),
+      steps: cleanSteps(steps, replace ? MAX_REPLACE_STEPS : MAX_PUSH_STEPS)
+    };
     if (replace === true) body.replace = true;
+    if (status === "playing" || status === "over") body.status = status;
+    if (result !== undefined) body.result = result;
     return this.#post(`/api/games/${id}/push`, body);
   }
 
   /** Poll and heartbeat. @returns {Promise<{rev, notation, status, result, tail, peer, signals, ...}>} */
-  sync(id, { seat, secret, haveRev = 0, signalSince = 0, presence }) {
+  sync(id, { seat, secret, haveRev = 0, signalSince = 0, presence, confirmSync = false }) {
     gameId(id);
     const body = { ...seatProof({ seat, secret }), haveRev: revision(haveRev, "haveRev"), signalSince: revision(signalSince, "signalSince") };
     if (presence !== undefined) {
@@ -188,6 +195,7 @@ export class GamesClient {
       if (presence.cert !== undefined && (typeof presence.cert !== "string" || presence.cert.length > 1200)) throw new TypeError("presence cert is invalid");
       body.presence = presence;
     }
+    if (confirmSync === true) body.confirmSync = true;
     return this.#post(`/api/games/${id}/sync`, body);
   }
 
@@ -239,12 +247,15 @@ export class GamesClient {
    * Best-effort push while the page is closing (keepalive request). Never throws,
    * never retries, never refreshes the session. Resolves true only if the server answered 2xx.
    */
-  pushOnLeave(id, { seat, secret, baseRev, steps }) {
+  pushOnLeave(id, { seat, secret, baseRev, steps, replace = false, status, result }) {
     try {
       gameId(id);
-      const cleaned = cleanSteps(steps);
+      const cleaned = cleanSteps(steps, replace ? MAX_REPLACE_STEPS : MAX_PUSH_STEPS);
       if (cleaned.length === 0 || !this.client.token) return Promise.resolve(false);
       const body = { ...seatProof({ seat, secret }), baseRev: revision(baseRev, "baseRev"), steps: cleaned };
+      if (replace === true) body.replace = true;
+      if (status === "playing" || status === "over") body.status = status;
+      if (result !== undefined) body.result = result;
       return this.client.request(`/api/games/${id}/push`, { body, keepalive: true }).then(
         () => true,
         () => false

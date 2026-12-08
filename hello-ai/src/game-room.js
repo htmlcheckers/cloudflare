@@ -319,57 +319,29 @@ export class GameRoom {
   }
 
   async #push(room, body, now) {
-    if (!Number.isInteger(body.baseRev) || body.baseRev < 0 || !Array.isArray(body.steps) || body.steps.length > 200) {
+    if (!Number.isInteger(body.baseRev) || body.baseRev < 0 || !Array.isArray(body.steps) || body.steps.length > MAX_LOG_STEPS) {
       return Response.json({ error: "bad-request" }, { status: 400 });
     }
 
-    const { baseRev, steps } = body;
-    if (body.replace === true) {
-      // Rollback "keep my version": the sender's full log (baseRev 0) replaces the stored log.
-      // Checked below like any other push (MACs, rules). Only while the game is still playing.
-      if (baseRev !== 0 || room.status !== "playing") {
-        return Response.json({ error: "replace-refused", rev: room.rev, tail: [] }, { status: 409 });
-      }
+    const { steps } = body;
+    // A push is a complete client snapshot. Clients compare and reconcile copies;
+    // the room replaces its snapshot without choosing a winner by revision number.
+    const pendingSteps = steps;
+
+    if (pendingSteps.length === 0) {
       const fresh = replay(room.ruleset, []).state;
+      room.rev = fresh.revision;
       room.log = [];
       room.macs = [];
-      room.rev = fresh.revision;
       room.notation = fresh.toNotation();
       room.turn = fresh.turn;
       room.drawOffer = null;
-    }
-    const tailFrom = (rev) =>
-      room.log.slice(rev).map(([from, to], idx) => ({
-        rev: rev + idx + 1,
-        from,
-        to,
-        mac: room.macs[rev + idx] || ""
-      }));
-
-    if (baseRev > room.rev) {
-      return Response.json({ error: "ahead", rev: room.rev, tail: [] }, { status: 409 });
-    }
-
-    let pendingSteps = steps;
-    if (baseRev < room.rev) {
-      const overlap = Math.min(steps.length, room.rev - baseRev);
-      for (let i = 0; i < overlap; i++) {
-        const s = steps[i];
-        const existing = room.log[baseRev + i];
-        if (!s || s.from !== existing[0] || s.to !== existing[1]) {
-          return Response.json(
-            { error: "conflict", rev: room.rev, tail: tailFrom(baseRev), status: room.status, result: room.result },
-            { status: 409 }
-          );
-        }
-      }
-      pendingSteps = steps.slice(overlap);
-    }
-
-    room.seats[body.seat].lastSeenAt = now;
-
-    if (pendingSteps.length === 0) {
-      await this.#save(room, now);
+      room.status = body.status === "over" ? "over" : "playing";
+      room.result = room.status === "over" && body.result && typeof body.result === "object" ? body.result : null;
+      room.synced = { [body.seat]: room.rev };
+      room.seats[body.seat].lastSeenAt = now;
+      const saved = await this.#save(room, now);
+      if (!saved.ok) return Response.json({ error: saved.error }, { status: saved.status });
       return Response.json({
         rev: room.rev,
         notation: room.notation,
@@ -378,19 +350,8 @@ export class GameRoom {
       });
     }
 
-    if (room.status === "over") {
-      return Response.json(
-        { error: "game-over", rev: room.rev, tail: [], status: room.status, result: room.result },
-        { status: 409 }
-      );
-    }
-
-    if (room.log.length + pendingSteps.length > MAX_LOG_STEPS) {
-      return Response.json({ rejectedAt: 0, error: "log-limit" }, { status: 422 });
-    }
-
     const engine = new RulesEngine(room.ruleset);
-    const { state } = replay(room.ruleset, room.log);
+    const { state } = replay(room.ruleset, []);
     const addedLog = [];
     const addedMacs = [];
     let outcome = null;
@@ -403,41 +364,31 @@ export class GameRoom {
       if (outcome) {
         return Response.json({ rejectedAt: i, error: "already-over" }, { status: 422 });
       }
-      const moverColor = state.turn;
-      const moverSeat = room.seats[moverColor];
-      const nextRev = state.revision + 1;
-      if (!moverSeat || !moverSeat.secret) {
-        return Response.json({ rejectedAt: i, error: "missing-mover-secret" }, { status: 422 });
-      }
-      const macOk = await verifyStepMac(moverSeat.secret, room.id, nextRev, step.from, step.to, step.mac);
-      if (!macOk) {
-        return Response.json({ rejectedAt: i, error: "bad-mac" }, { status: 422 });
-      }
       const applied = applyStep(engine, state, { from: step.from, to: step.to });
       if (!applied.valid) {
         return Response.json({ rejectedAt: i, error: applied.error || "illegal-move" }, { status: 422 });
       }
       addedLog.push([step.from, step.to]);
-      addedMacs.push(step.mac);
+      addedMacs.push(typeof step.mac === "string" ? step.mac : "");
       if (!applied.keepTurn) {
         outcome = evaluateOutcome(engine, state);
       }
-      if (!outcome && room.log.length + addedLog.length >= MAX_LOG_STEPS) {
+      if (!outcome && addedLog.length >= MAX_LOG_STEPS) {
         outcome = { winnerColor: null, reason: "limit" };
       }
     }
 
-    room.log.push(...addedLog);
-    room.macs.push(...addedMacs);
+    room.log = addedLog;
+    room.macs = addedMacs;
     room.rev = state.revision;
     room.notation = state.toNotation();
     room.turn = state.turn;
     room.lastMoveAt = now;
     room.drawOffer = null;
-    if (outcome) {
-      room.status = "over";
-      room.result = outcome;
-    }
+    room.synced = { [body.seat]: room.rev };
+    room.seats[body.seat].lastSeenAt = now;
+    room.status = outcome || body.status === "over" ? "over" : "playing";
+    room.result = outcome || (room.status === "over" && body.result && typeof body.result === "object" ? body.result : null);
 
     const saved = await this.#save(room, now);
     if (!saved.ok) return Response.json({ error: saved.error }, { status: saved.status });
@@ -451,6 +402,8 @@ export class GameRoom {
 
   async #sync(room, body, now) {
     const haveRev = Number.isInteger(body.haveRev) && body.haveRev >= 0 ? body.haveRev : 0;
+    const hasSnapshot = Number.isInteger(room.rev);
+    const currentRev = Number.isInteger(room.rev) ? room.rev : 0;
     const signalSince = Number.isInteger(body.signalSince) && body.signalSince >= 0 ? body.signalSince : 0;
     const seat = room.seats[body.seat];
     seat.lastSeenAt = now;
@@ -459,11 +412,13 @@ export class GameRoom {
     }
 
     this.#pruneMailbox(room, now);
-    const saved = await this.#save(room, now);
-    if (!saved.ok) return Response.json({ error: saved.error }, { status: saved.status });
+    const confirmedSync = body.confirmSync === true && hasSnapshot && haveRev === currentRev;
+    room.synced = room.synced || {};
+    if (confirmedSync) room.synced[body.seat] = haveRev;
+    const bothSynced = confirmedSync && room.synced[opposite(body.seat)] === currentRev;
 
     const tail =
-      haveRev < room.rev
+      haveRev < currentRev
         ? room.log.slice(haveRev).map(([from, to], idx) => ({
             rev: haveRev + idx + 1,
             from,
@@ -474,11 +429,14 @@ export class GameRoom {
     const signals = room.mailbox.filter((item) => item.to === body.seat && item.n > signalSince);
     const peerColor = opposite(body.seat);
 
-    return Response.json({
+    const response = {
       id: room.id,
+      found: hasSnapshot,
       mode: room.mode,
       ruleset: room.ruleset,
-      rev: room.rev,
+      rev: currentRev,
+      log: room.log,
+      macs: room.macs,
       notation: room.notation,
       turn: room.turn,
       status: room.status,
@@ -491,8 +449,25 @@ export class GameRoom {
       abandonAfterMs: room.abandonAfterMs,
       peer: publicSeat(room.seats[peerColor]),
       signals,
-      now
-    });
+      now,
+      deleted: bothSynced
+    };
+
+    if (bothSynced) {
+      // Both devices acknowledged this exact snapshot. Keep the room metadata and
+      // seat credentials, but discard the server's copy of the game log.
+      const initial = GameState.initial(room.ruleset);
+      room.rev = null;
+      room.log = [];
+      room.macs = [];
+      room.notation = initial.toNotation();
+      room.turn = initial.turn;
+      room.drawOffer = null;
+      room.synced = {};
+    }
+    const saved = await this.#save(room, now);
+    if (!saved.ok) return Response.json({ error: saved.error }, { status: saved.status });
+    return Response.json(response);
   }
 
   async #signal(room, body, now) {
@@ -567,6 +542,7 @@ export class GameRoom {
       return Response.json({ error: "bad-request" }, { status: 400 });
     }
 
+    room.synced = {};
     const saved = await this.#save(room, now);
     if (!saved.ok) return Response.json({ error: saved.error }, { status: saved.status });
     return Response.json({ status: room.status, result: room.result, drawOffer: room.drawOffer });
@@ -600,10 +576,10 @@ export class GameRoom {
     const peer = room.seats[opposite(body.seat)];
     return Response.json({
       id: room.id,
-      found: true,
+      found: Number.isInteger(room.rev),
       mode: room.mode,
       ruleset: room.ruleset,
-      rev: room.rev,
+      rev: Number.isInteger(room.rev) ? room.rev : 0,
       turn: room.turn,
       status: room.status,
       result: room.result,

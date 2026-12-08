@@ -89,7 +89,7 @@ export class MoveOutbox {
     return true;
   }
 
-  /** Write the queued tail to the server. Called only when P2P delivery has failed. */
+  /** Write the current signed local snapshot when P2P delivery has failed. */
   pushPending() {
     if (this.closed) return Promise.resolve(false);
     const steps = this.readPending();

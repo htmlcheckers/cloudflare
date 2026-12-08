@@ -362,8 +362,9 @@ export function createOnline({
       haveRev: 0,
       presence: { cert: context.identity.cert }
     });
-    const log = (snapshot.tail || []).map((step) => [step.from, step.to]);
-    const macs = (snapshot.tail || []).map((step) => step.mac || "");
+    const snapshotSteps = snapshot.log || snapshot.tail || [];
+    const log = snapshotSteps.map((step) => Array.isArray(step) ? [step[0], step[1]] : [step.from, step.to]);
+    const macs = snapshot.macs || snapshotSteps.map((step) => step.mac || "");
     const record = store.save({
       id: route.id,
       mode: snapshot.mode || "live",
@@ -381,6 +382,11 @@ export function createOnline({
       status: snapshot.status === "over" ? "over" : "playing",
       result: snapshot.result || null
     }, { myTurn: seat === "white" }).record;
+
+    await state.games.sync(route.id, {
+      seat, secret: seatSecret, haveRev: record.rev, confirmSync: true,
+      presence: { cert: context.identity.cert }
+    });
 
     resetRematch();
     view.hide();
@@ -590,13 +596,19 @@ export function createOnline({
     store.flush();
     const record = state.gameId && store.get(state.gameId);
     if (!record || !state.games || !record.seatSecret) return;
-    const steps = pendingPushSteps(record);
-    if (steps.length) {
+    if (record.log.length) {
       state.games.pushOnLeave(record.id, {
         seat: record.myColor,
         secret: record.seatSecret,
-        baseRev: steps[0].rev - 1,
-        steps: steps.map(({ from, to, mac }) => ({ from, to, mac }))
+        baseRev: 0,
+        steps: record.log.map((step, index) => ({
+          from: Array.isArray(step) ? step[0] : step.from,
+          to: Array.isArray(step) ? step[1] : step.to,
+          mac: record.macs[index] || ""
+        })),
+        replace: true,
+        status: record.status,
+        result: record.result
       });
     }
   };
@@ -619,6 +631,27 @@ export function createOnline({
 
   function readPendingMoves(gameId) {
     return pendingPushSteps(store.get(gameId));
+  }
+
+  async function pushOnlineMoves(gameId, seat, secret) {
+    const record = store.get(gameId);
+    if (!record || !Array.isArray(record.log) || !Array.isArray(record.macs)) {
+      throw new Error("complete local game log is unavailable");
+    }
+    const fullLog = record.log.map((step, index) => ({
+      from: Array.isArray(step) ? step[0] : step.from,
+      to: Array.isArray(step) ? step[1] : step.to,
+      mac: record.macs[index] || ""
+    }));
+    return state.games.push(gameId, {
+      seat,
+      secret,
+      baseRev: 0,
+      steps: fullLog,
+      replace: true,
+      status: record.status,
+      result: record.result
+    });
   }
 
   function markMovesDelivered(gameId, rev, response, source) {
@@ -655,12 +688,7 @@ export function createOnline({
       pushMoves: (steps) => {
         if (!state.games) throw new Error("game server is unavailable");
         const record = currentRecord();
-        return state.games.push(record.id, {
-          seat: record.myColor,
-          secret: record.seatSecret,
-          baseRev: steps[0].rev - 1,
-          steps: steps.map(({ from, to, mac }) => ({ from, to, mac }))
-        });
+        return pushOnlineMoves(record.id, record.myColor, record.seatSecret);
       },
       getPendingMoves: () => readPendingMoves(currentRecord().id),
       markDelivered: (rev, response, source) => markMovesDelivered(currentRecord().id, rev, response, source),
@@ -722,12 +750,7 @@ export function createOnline({
       send: () => { throw new Error("peer is not connected"); },
       push: (steps) => {
         if (!state.games) throw new Error("game server is unavailable");
-        return state.games.push(gameId, {
-          seat: myColor,
-          secret: seatSecret,
-          baseRev: steps[0].rev - 1,
-          steps: steps.map(({ from, to, mac }) => ({ from, to, mac }))
-        });
+        return pushOnlineMoves(gameId, myColor, seatSecret);
       },
       pending: () => readPendingMoves(gameId),
       delivered: (rev, response, source) => markMovesDelivered(gameId, rev, response, source),
@@ -908,6 +931,10 @@ export function createOnline({
       seats: {
         [color]: { name: state.name, secret: seatSecret, cert: context.identity.cert }
       }
+    });
+    await state.games.sync(id, {
+      seat: color, secret: seatSecret, haveRev: 0, confirmSync: true,
+      presence: { cert: context.identity.cert }
     });
     const saved = store.save({
       id,
@@ -1287,8 +1314,9 @@ export function createOnline({
           }
         }
         if (!server && lastError) throw lastError;
-        server.log = (server.tail || []).map(({ from, to }) => [from, to]);
-        server.macs = (server.tail || []).map((step) => step.mac || "");
+        const serverSteps = server.log || server.tail || [];
+        server.log = serverSteps.map((step) => Array.isArray(step) ? [step[0], step[1]] : [step.from, step.to]);
+        server.macs = server.macs || serverSteps.map((step) => step.mac || "");
         if (server.rev !== server.log.length) throw new Error("incomplete-server-log");
       } catch (error) {
         if (local) {
@@ -1310,7 +1338,7 @@ export function createOnline({
       }
 
       if (!local) {
-        if (!serverSeat || !server) {
+        if (!serverSeat || !server || server.found === false) {
           clearGameHash({ locationRef, historyRef });
           showResumeNotice("onlineResumeNotFound");
           return { ok: false, reason: "not-found" };
@@ -1361,13 +1389,17 @@ export function createOnline({
         nextRecord = local;
       } else if (action.type === "push-local-tail") {
         try {
-          let baseRev = action.baseRev;
-          for (let offset = 0; offset < action.steps.length; offset += 200) {
-            const chunk = action.steps.slice(offset, offset + 200);
-            const accepted = await state.games.push(id, { seat: serverSeat, secret: local.seatSecret, baseRev, steps: chunk });
-            baseRev = accepted.rev;
-          }
-          nextRecord = store.save({ ...local, serverRev: baseRev, outbox: local.outbox.filter((step) => step.rev > baseRev) }).record;
+          const fullLog = local.log.map((step, index) => ({
+            from: Array.isArray(step) ? step[0] : step.from,
+            to: Array.isArray(step) ? step[1] : step.to,
+            mac: local.macs[index] || ""
+          }));
+          const accepted = await state.games.push(id, {
+            seat: serverSeat, secret: local.seatSecret, baseRev: 0, steps: fullLog, replace: true,
+            status: local.status, result: local.result
+          });
+          server.rev = accepted.rev;
+          nextRecord = store.save({ ...local, serverRev: accepted.rev, outbox: local.outbox.filter((step) => step.rev > accepted.rev) }).record;
         } catch {
           notice = "onlineResumeServerBehind";
         }
@@ -1384,6 +1416,13 @@ export function createOnline({
         clearGameHash({ locationRef, historyRef });
         showResumeNotice("onlineResumeNotFound");
         return { ok: false, reason: "not-found" };
+      }
+
+      if (context && state.games && action.type !== "conflict" && action.type !== "server-behind" && nextRecord.rev === server.rev) {
+        await state.games.sync(id, {
+          seat: serverSeat, secret: nextRecord.seatSecret, haveRev: nextRecord.rev,
+          confirmSync: true, presence: { cert: context.identity.cert }
+        });
       }
 
       if (nextRecord !== local || !session.status || session.snapshot().rev !== nextRecord.rev) {
