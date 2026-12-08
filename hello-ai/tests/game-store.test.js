@@ -168,7 +168,7 @@ test("after each move a reload restores the exact same position from storage; pa
   const i18n = { language: "en", onChange() {}, t: (k) => k };
   const panel = {
     panel: doc.createElement("section"),
-    clear() {}, activate() {}, setPersona() {}, setPending() {}, setPresence() {}, onSubmit() {},
+    clear() {}, activate() {}, setPersona() {}, setPending() {}, setPresence() {}, onSubmit() {}, onForget() {},
     addMessage() {}, clearInput() {}, focusIfOpen() {}
   };
   panel.panel.appendChild(doc.createElement("div")).className = "chat-header";

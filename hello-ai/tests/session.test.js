@@ -295,7 +295,8 @@ test("ChatController and GamePresenter do not treat resumed game:started as a ne
       addDivider() {},
       showThinking() {},
       focusIfOpen() {},
-      onSubmit() {}
+      onSubmit() {},
+      onForget() {}
     },
     i18n: { language: "en", onChange() {}, t: (k) => k },
     contextBuilder: { build: () => ({}) },
@@ -369,7 +370,8 @@ test("resumed remote games reveal chat while waiting for the peer connection", (
     bus,
     panel: {
       activate() { panelActivations += 1; },
-      onSubmit() {}
+      onSubmit() {},
+      onForget() {}
     },
     i18n: { language: "en", onChange() {} },
     contextBuilder: { build: () => ({}) },
@@ -398,7 +400,8 @@ test("resumed computer games restore the matching transcript without a greeting"
       addMessage(text) { shown.push(text); },
       addDivider() { shown.push("divider"); },
       showThinking() {},
-      onSubmit() {}
+      onSubmit() {},
+      onForget() {}
     },
     i18n: { language: "en", onChange() {} },
     contextBuilder: { build: () => ({}) },
@@ -416,4 +419,36 @@ test("resumed computer games restore the matching transcript without a greeting"
   assert.deepEqual(shown, ["Lucas", "Remember our last game?"]);
   assert.equal(botStarts, 0);
   chat.dispose();
+});
+
+test("forgetPlayer wipes the companion's memory and clears the visible conversation (REVIEW §6.4)", () => {
+  const bus = new EventBus();
+  let forgets = 0;
+  let clears = 0;
+  const bot = {
+    name: "Lucas",
+    recentTranscript: () => [],
+    start() { return false; },
+    destroy() {},
+    startPlayerTurnTimer() {},
+    forgetPlayer() { forgets += 1; }
+  };
+  const chat = new ChatController({
+    bus,
+    panel: {
+      clear() { clears += 1; }, activate() {}, setPending() {}, setPersona() {}, addMessage() {}, addDivider() {},
+      showThinking() {}, focusIfOpen() {}, onSubmit() {}, onForget() {}
+    },
+    i18n: { language: "en", onChange() {}, t: (k) => k },
+    contextBuilder: { build: () => ({}) },
+    createBot: () => bot,
+    isActive: () => false
+  });
+  chat.forgetPlayer(); // no bot yet: must not throw
+  assert.equal(forgets, 0);
+  chat.bot = bot;
+  const clearsBefore = clears;
+  chat.forgetPlayer();
+  assert.equal(forgets, 1);
+  assert.equal(clears, clearsBefore + 1);
 });

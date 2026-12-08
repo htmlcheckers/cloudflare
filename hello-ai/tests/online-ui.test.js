@@ -8,6 +8,7 @@ import { LobbyView } from "../public/assets/js/ui/lobby-view.js";
 import { RECORD_PREFIX } from "../public/assets/js/services/game-store.js";
 import { OpponentBar } from "../public/assets/js/ui/opponent-bar.js";
 import { ChatPanel } from "../public/assets/js/ui/chat-panel.js";
+import { I18n } from "../public/assets/js/services/i18n.js";
 import { Toolbar } from "../public/assets/js/ui/toolbar.js";
 import { PeerChatController } from "../public/assets/js/chat/peer-chat-controller.js";
 import { makeEnv, workerFetch } from "./helpers/worker-env.js";
@@ -597,6 +598,44 @@ test("cancelling a hosted invite deletes the server room and clears the local ga
     gameEl.remove();
     center.remove();
   }
+});
+
+test("the companion is labelled as AI next to its name (REVIEW §6.4)", () => {
+  const badge = doc.createElement("span");
+  const personaLabel = doc.createElement("span");
+  const realI18n = new I18n({ navigatorRef: { language: "en", languages: ["en"] } });
+  const chat = new ChatPanel({
+    center: doc.createElement("div"), toggleButton: doc.createElement("button"), panel: doc.createElement("section"),
+    log: doc.createElement("div"), personaLabel, aiBadge: badge, form: doc.createElement("form"),
+    input: doc.createElement("input"), sendButton: doc.createElement("button"), i18n: realI18n,
+    matchMedia: () => ({ matches: false, addEventListener() {} })
+  });
+  chat.setPersona("Camille");
+  assert.equal(personaLabel.textContent, "Camille");
+  assert.equal(badge.textContent, "AI");
+  realI18n.setLanguage("fr");
+  assert.equal(badge.textContent, "IA");
+  // "Forget me" clears the visible conversation and calls the handler.
+  const forgetButton = doc.createElement("button");
+  let forgotten = 0;
+  const withForget = new ChatPanel({
+    center: doc.createElement("div"), toggleButton: doc.createElement("button"), panel: doc.createElement("section"),
+    log: doc.createElement("div"), personaLabel: doc.createElement("span"), forgetButton, form: doc.createElement("form"),
+    input: doc.createElement("input"), sendButton: doc.createElement("button"), i18n,
+    matchMedia: () => ({ matches: false, addEventListener() {} })
+  });
+  withForget.onForget(() => { forgotten++; });
+  forgetButton.click();
+  assert.equal(forgotten, 1);
+  assert.equal(forgetButton.textContent, "chatForget");
+  // Without a badge element (older callers) the panel still works.
+  const bare = new ChatPanel({
+    center: doc.createElement("div"), toggleButton: doc.createElement("button"), panel: doc.createElement("section"),
+    log: doc.createElement("div"), personaLabel: doc.createElement("span"), form: doc.createElement("form"),
+    input: doc.createElement("input"), sendButton: doc.createElement("button"), i18n,
+    matchMedia: () => ({ matches: false, addEventListener() {} })
+  });
+  assert.doesNotThrow(() => bare.setPersona("Camille"));
 });
 
 test("a move made before anyone joins is pushed to the server, and a later joiner sees it", { timeout: 60000 }, async () => {

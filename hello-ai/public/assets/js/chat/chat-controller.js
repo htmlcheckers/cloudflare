@@ -44,6 +44,7 @@ export class ChatController {
       if (this.bot) this.bot.setLanguage(language);
     });
     panel.onSubmit((text) => this.#send(text));
+    panel.onForget(() => this.forgetPlayer());
   }
 
   start() {
@@ -108,6 +109,12 @@ export class ChatController {
     this.generation++;
     if (this.bot) this.bot.destroy();
     this.bot = null;
+  }
+
+  /** Erase what the companion remembers about the player, and clear the visible conversation (REVIEW §6.4). */
+  forgetPlayer() {
+    if (this.bot) this.bot.forgetPlayer();
+    this.panel.clear();
   }
 
   setNextPersona(persona) {
