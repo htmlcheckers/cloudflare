@@ -30,7 +30,7 @@ Top 12 actions, in order:
 | 7 | 🟠 | ~~Add a `kick()` to rendezvous for `online`, tab-visible, ping failure (2.3)~~ **done** | S |
 | 8 | 🟠 | ~~`RemoteOpponent.#lose` ignores `closed` after `timeout` (2.4)~~ **done** | S |
 | 9 | 🟠 | ~~Peer chat is wiped on every reconnect (2.5)~~ **done** | S |
-| 10 | 🟠 | Layering tests are vacuous on Windows (7.1) | S |
+| 10 | 🟠 | ~~Layering tests are vacuous on Windows (7.1)~~ **done** | S |
 | 11 | 🟠 | Privacy notice and AI badge still missing (6.4) | S |
 | 12 | 🟠 | Decide the lobby question; then split `online.js` (5, 3.3) | L |
 
@@ -364,6 +364,8 @@ Every `#sync` runs `#save(room)`: `JSON.stringify` of the whole room (log, macs,
 ### 7.1 🟠 Layering tests do nothing on Windows (S)
 
 `structure.test.js` and `online-structure.test.js` filter with `/\/(core|app)\//.test(f)` on paths built with `join()`, which uses `\` on Windows (your repo path is `g:/...`). The filter matches no files, so the "core and app never touch the DOM" checks pass vacuously. Normalise first (`f.replaceAll("\\", "/")`) in one shared `walk()` helper, and make the tests assert that the file list is non-empty.
+
+**Status: done.** Both structure test files normalise paths in `walk()`. The `core/`/`app/` layering checks and the `chat/bot` isolation check assert that they scanned at least one file, so an empty filter now fails. Checked by planting `document` in `app/resume.js`: the layering test fails, and the file was restored.
 
 ### 7.2 🟠 Dead weight
 

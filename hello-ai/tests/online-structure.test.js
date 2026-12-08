@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 import { NEW_MODULES } from "../scripts/apply-online-patch.mjs";
 
 const jsRoot = fileURLToPath(new URL("../public/assets/js", import.meta.url));
-const walk = (dir) => readdirSync(dir).flatMap((n) => (statSync(join(dir, n)).isDirectory() ? walk(join(dir, n)) : [join(dir, n)]));
+// Slash-separated paths: on Windows join() uses backslashes, so the `/core/` and `/bot/` filters below matched nothing (REVIEW §7.1).
+const walk = (dir) => readdirSync(dir).flatMap((n) => (statSync(join(dir, n)).isDirectory() ? walk(join(dir, n)) : [join(dir, n).replaceAll("\\", "/")]));
 const rel = (f) => relative(jsRoot, f).replaceAll("\\", "/");
 const code = (f) => readFileSync(f, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
 
@@ -29,7 +30,9 @@ test("the patch registers exactly the new modules in the import map", () => {
 
 test("layering: core/ and app/ stay free of browser and network globals", () => {
   const banned = /\b(document|window|localStorage|navigator|Audio|RTCPeerConnection|WebSocket|fetch)\b|crypto\.subtle/;
-  walk(jsRoot).filter((f) => /\/(core|app)\//.test(f)).forEach((f) => {
+  const scanned = walk(jsRoot).filter((f) => /\/(core|app)\//.test(f));
+  assert.ok(scanned.length > 0, "no core/ or app/ files found: the layering check would be vacuous");
+  scanned.forEach((f) => {
     assert.ok(!banned.test(code(f)), `${rel(f)} uses a browser or network global`);
   });
 });
@@ -47,5 +50,7 @@ test("no WebSocket anywhere in the client or the Worker", () => {
 });
 
 test("chat/bot is untouched by the online feature", () => {
-  walk(join(jsRoot, "chat")).filter((f) => f.includes("/bot/")).forEach((f) => assert.ok(!/online|net\//.test(code(f)), rel(f)));
+  const scanned = walk(join(jsRoot, "chat")).filter((f) => f.includes("/bot/"));
+  assert.ok(scanned.length > 0, "no chat/bot files found: the isolation check would be vacuous");
+  scanned.forEach((f) => assert.ok(!/online|net\//.test(code(f)), rel(f)));
 });
