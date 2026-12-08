@@ -18,6 +18,15 @@ function aad(gameId, from, to, type, cid) {
   return `game-signal-v1|${gameId}|${from}|${to}|${type}|${cid}`;
 }
 
+function signalType(signal) {
+  try {
+    const envelope = JSON.parse(signal.enc);
+    return envelope && typeof envelope.type === "string" ? envelope.type : null;
+  } catch {
+    return null;
+  }
+}
+
 function validSignalId(value) {
   return typeof value === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(value);
 }
@@ -185,11 +194,16 @@ export class GameRendezvous {
       return;
     }
     const signals = Array.isArray(snapshot.signals) ? [...snapshot.signals].sort((a, b) => a.n - b.n) : [];
+    // White cancels an offer when it retries, so an older offer in this batch can never be finished.
+    const newestOffer = Math.max(-Infinity, ...signals
+      .filter((signal) => Number.isInteger(signal.n) && signal.n > this.signalSince && signalType(signal) === "offer")
+      .map((signal) => signal.n));
     for (const signal of signals) {
       if (!Number.isInteger(signal.n) || signal.n <= this.signalSince) continue;
       this.signalSince = Math.max(this.signalSince, signal.n);
       if (this.seenSignals.has(signal.n)) continue;
       this.#rememberSignal(signal.n);
+      if (signal.n < newestOffer && signalType(signal) === "offer") continue;
       await this.#receiveSignal(signal, snapshot.peer);
       if (this.stopped) return;
     }
@@ -311,6 +325,11 @@ export class GameRendezvous {
 
   async #answer(payload, peer) {
     if (this.stopped || this.pendingAnswers.has(payload.cid) || this.connected) return;
+    // Only the newest offer can still be finished: cancel the answers it supersedes.
+    for (const [cid, pending] of this.pendingAnswers) {
+      if (pending.cancel) pending.cancel();
+      this.pendingAnswers.delete(cid);
+    }
     this.#status("connecting-peer");
     let answer;
     try {
@@ -323,10 +342,13 @@ export class GameRendezvous {
       await this.#sendSignal("answer", payload.cid, answer.sdp, peer);
       answer.channels.then(
         (channels) => {
+          if (this.pendingAnswers.get(payload.cid) !== answer) return channels.close();
           this.pendingAnswers.delete(payload.cid);
           this.#connected(channels, peer, payload.cid);
         },
         (error) => {
+          // A superseded or cancelled answer closes its connection on purpose; that is not a failure.
+          if (this.pendingAnswers.get(payload.cid) !== answer) return;
           this.pendingAnswers.delete(payload.cid);
           if (answer.cancel) answer.cancel();
           if (!this.stopped) this.#error(error);
@@ -334,7 +356,7 @@ export class GameRendezvous {
       );
     } catch (error) {
       if (answer && answer.cancel) answer.cancel();
-      this.pendingAnswers.delete(payload.cid);
+      if (this.pendingAnswers.get(payload.cid) === answer) this.pendingAnswers.delete(payload.cid);
       if (!this.stopped) this.#error(error);
     }
   }

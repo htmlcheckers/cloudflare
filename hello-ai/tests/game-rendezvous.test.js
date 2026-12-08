@@ -351,6 +351,71 @@ test("White retries an unanswered offer with a fresh connection id and stop canc
   assert.equal(cancelledOffers, 2);
 });
 
+test("black answers only the newest offer and cancels the answer it supersedes (REVIEW §2.6)", async () => {
+  let now = 1000;
+  const scheduled = [];
+  const clock = {
+    now: () => now,
+    after(ms, callback) {
+      const entry = { at: now + ms, callback, cancelled: false };
+      scheduled.push(entry);
+      return () => { entry.cancelled = true; };
+    }
+  };
+  const peer = { cert: "peer-certificate", lastSeenAt: now, name: "Alice" };
+  const snapshot = { status: "playing", signals: [], peer };
+  const offer = (n, cid) => ({ n, enc: JSON.stringify({ v: 1, type: "offer", cid, box: `box-${cid}` }) });
+  const answered = [];
+  const cancelled = [];
+  const rendezvous = new GameRendezvous({
+    games: {
+      async sync() { return snapshot; },
+      async signal() { return { n: 1 }; }
+    },
+    suite: {
+      verifyCert: async () => ({ id: "peer-id-1234", ap: "peer-ap" }),
+      sharedKey: async () => ({}),
+      encrypt: async () => "encrypted-answer",
+      decrypt: async (_key, box) => {
+        const cid = box.slice(4);
+        return JSON.stringify({ v: 1, type: "offer", gameId: ID, cid, from: "peer-id-1234", to: "local-peer", sdp: `sdp-${cid}` });
+      }
+    },
+    identity: { cert: "local-certificate", id: "local-peer" },
+    connector: {
+      async offer() { throw new Error("Black never offers"); },
+      async answer(_peerId, sdp) {
+        answered.push(sdp);
+        return { sdp: `answer-${sdp}`, cancel() { cancelled.push(sdp); }, channels: new Promise(() => {}) };
+      }
+    },
+    id: ID,
+    seat: "black",
+    secret: BLACK_SECRET,
+    clock,
+    pollMs: 100
+  });
+  await rendezvous.start(snapshot);
+  const pollNow = async (count) => {
+    rendezvous.kick();
+    scheduled.filter((entry) => !entry.cancelled).at(-1).callback();
+    await waitUntil(() => answered.length === count);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  };
+
+  // Two offers land in one batch (black was away): only the newer one is answered.
+  snapshot.signals = [offer(1, "offer-cid-a"), offer(2, "offer-cid-b")];
+  await pollNow(1);
+  assert.deepEqual(answered, ["sdp-offer-cid-b"]);
+
+  // A newer offer arrives while that answer is pending: the superseded answer is cancelled.
+  snapshot.signals = [...snapshot.signals, offer(3, "offer-cid-c")];
+  await pollNow(2);
+  assert.deepEqual(answered, ["sdp-offer-cid-b", "sdp-offer-cid-c"]);
+  assert.deepEqual(cancelled, ["sdp-offer-cid-b"]);
+  rendezvous.stop();
+});
+
 test("a lone room polls every 30 seconds, and a connected room schedules no polls", async () => {
   let now = 0;
   const scheduled = [];
