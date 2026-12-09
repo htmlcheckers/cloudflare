@@ -360,6 +360,7 @@ Every `#sync` runs `#save(room)`: `JSON.stringify` of the whole room (log, macs,
 - `chat-context` sends `game.position` (full notation) and the last four moves; the prompt only uses the last move, material and score. Drop `position` and extra moves.
   **Status: done.** `position` is removed and only the last move is sent. Test: `tests/ui.smoke.test.js` asserts one move and no `position`.
 - The scripted French safety text mixes registers and has grammar errors in the most sensitive message: `"Si vous penses à vous faire du mal, appelle le 3114..."`. Also: `botWin.supportive` "quand vous veux", `botLose.nervous` "vous le mérites". The prompt says to use "vous", the pack uses "tu" in many lines. Pick one register and add a pack lint test (no mixed `vous` + `tu` forms within a line).
+  **Status: done.** All French pack lines use `vous`; the `fr.js` grammar errors are fixed. Lint test: "French pack lines do not mix tu and vous forms" in `tests/bot.test.js`.
 - Crisis guard (old 2.2) is still: after two follow-ups the scripted engine returns to cheerful replies, `recentDistress` is never wired in `app.js` (`createChatContextBuilder` gets no `crisisActive`), and the guard is in memory only.
 
 ---

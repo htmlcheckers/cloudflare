@@ -173,3 +173,18 @@ test("chat summarizes the oldest message-boundary prefix at 5000 characters", as
   assert.ok(bot.chat.size < 18, "the summarized prefix is removed from storage");
   bot.destroy();
 });
+
+// REVIEW §6.4: French pack uses one register (vous) per line; no mixed tu/vous forms.
+test("French pack lines do not mix tu and vous forms (REVIEW §6.4)", async () => {
+  const { fr } = await import("../public/assets/js/chat/bot/packs/fr.js");
+  const tuForms = /(tu|ton|ta|tes|te|toi|t')|-(toi|moi|en)|(prends|dis|raconte|parles|installe|réfléchis)/i;
+  const vousForms = /\b(vous|votre|vos)\b/i;
+  const lines = [];
+  (function walk(v) {
+    if (typeof v === "string") lines.push(v);
+    else if (Array.isArray(v)) v.forEach(walk);
+    else if (v && typeof v === "object") Object.values(v).forEach(walk);
+  })(fr);
+  const mixed = lines.filter((l) => tuForms.test(l) && vousForms.test(l));
+  assert.deepEqual(mixed, []);
+});
