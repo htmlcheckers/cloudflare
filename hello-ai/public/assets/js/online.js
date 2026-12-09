@@ -323,7 +323,9 @@ export function createOnline({
           ...game,
           status: summary.status === "over" ? "over" : "playing",
           myTurn: summary.status === "playing" && summary.turn === game.myColor,
-          opponentName: summary.peer?.name || game.opponentName,
+          opponentName: summary.peer?.name && summary.peer.name !== "Opponent"
+            ? summary.peer.name
+            : game.opponentName,
           updatedAt: summary.lastMoveAt || game.updatedAt
         };
       });

@@ -98,7 +98,13 @@ export function createRendezvousOps({ state, session, store, opponentBar, view, 
           channels.close();
           return;
         }
-        const peerName = peer.name || record.opponentName || "Opponent";
+        const peerName = peer.name && peer.name !== "Opponent"
+          ? peer.name
+          : record.opponentName || "Opponent";
+        if (peerName !== "Opponent" && peerName !== record.opponentName) {
+          const current = store.get(record.id);
+          if (current) store.save({ ...current, opponentName: peerName });
+        }
         const remote = createRemoteOpponent({
           channel: channels.game,
           peerName,
