@@ -21,17 +21,17 @@ Top 12 actions, in order:
 
 | # | Sev | Action | Effort |
 |---|---|---|---|
-| 1 | 🔴 | Clock skew breaks rendezvous and certificate checks (2.1) | S |
-| 2 | 🔴 | Rematch games have no room, no secret, no rendezvous: they cannot reconnect or resume (2.2) | M |
-| 3 | 🔴 | British crowning mid-capture lets the new king keep capturing (4.1) | S |
-| 4 | 🔴 | `/chat` has no rate limit; `/api` has no distributed one; Turnstile not configured (6.1) | M |
+| 1 | 🔴 | ~~Clock skew breaks rendezvous and certificate checks (2.1)~~ **done** | S |
+| 2 | 🔴 | ~~Rematch games have no room, no secret, no rendezvous: they cannot reconnect or resume (2.2)~~ **done** | M |
+| 3 | 🔴 | ~~British crowning mid-capture lets the new king keep capturing (4.1)~~ **done** | S |
+| 4 | 🔴 | ~~`/chat` has no rate limit; `/api` has no distributed one; Turnstile not configured (6.1)~~ **done** | M |
 | 5 | 🔴 | ~~Resume/Continue can leave a blank screen on a corrupt record (3.1)~~ **done** | S |
 | 6 | 🟠 | ~~Cancel of a hosted game does not cancel it (3.2)~~ **done** | M |
 | 7 | 🟠 | ~~Add a `kick()` to rendezvous for `online`, tab-visible, ping failure (2.3)~~ **done** | S |
 | 8 | 🟠 | ~~`RemoteOpponent.#lose` ignores `closed` after `timeout` (2.4)~~ **done** | S |
 | 9 | 🟠 | ~~Peer chat is wiped on every reconnect (2.5)~~ **done** | S |
 | 10 | 🟠 | ~~Layering tests are vacuous on Windows (7.1)~~ **done** | S |
-| 11 | 🟠 | Privacy notice and AI badge still missing (6.4) | S |
+| 11 | 🟠 | ~~Privacy notice and AI badge still missing (6.4)~~ **done** | S |
 | 12 | 🟠 | Decide the lobby question; then split `online.js` (5, 3.3) | L |
 
 ---
