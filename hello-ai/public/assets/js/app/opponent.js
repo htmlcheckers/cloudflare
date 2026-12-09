@@ -25,9 +25,24 @@ export class ComputerOpponent {
       return;
     }
     const result = session.applyOpponentMove(move.from, move.to);
-    if (!result.valid) {
-      throw new Error(`The computer chose an illegal move: ${result.error}`);
+    if (result.valid) return;
+    // Never stall the game on a bad choice: fall back to a random legal move.
+    const fallback = this.#randomLegalMove(session);
+    if (!fallback) {
+      session.evaluateOutcome();
+      return;
     }
+    const retry = session.applyOpponentMove(fallback.from, fallback.to);
+    if (!retry.valid) session.evaluateOutcome();
+  }
+
+  #randomLegalMove(session) {
+    const candidates = [];
+    session.engine.getAllLegalMoves(session.state, session.state.turn).forEach((moves, from) => {
+      moves.forEach((move) => candidates.push({ from, ...move }));
+    });
+    if (candidates.length === 0) return null;
+    return candidates[Math.floor(session.rng() * candidates.length)];
   }
 
   onLocalMove() {}

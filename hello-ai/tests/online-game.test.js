@@ -285,6 +285,25 @@ test("ComputerOpponent games are unchanged and finish() works for them", async (
   assert.equal(scheduler.pending, 0);
 });
 
+test("an illegal computer choice falls back to a random legal move instead of stalling (REVIEW §4.2)", async () => {
+  const bus = new EventBus();
+  const scheduler = manualScheduler();
+  const session = new GameSession({ bus, scheduler });
+  session.configure({ ruleset: "british", humanColor: "black" });
+  session.start();
+  assert.equal(session.isHumanTurn(), false, "the computer (White) moves first");
+  const calls = [];
+  const real = session.applyOpponentMove.bind(session);
+  session.applyOpponentMove = (from, to, mac) => {
+    calls.push({ from, to });
+    return calls.length === 1 ? { valid: false, error: "forced" } : real(from, to, mac);
+  };
+  assert.doesNotThrow(() => scheduler.runNext());
+  assert.equal(calls.length, 2, "one bad choice, then one fallback");
+  assert.equal(session.status, "playing");
+  assert.equal(session.isHumanTurn(), true, "the fallback move was played");
+});
+
 test("a ping timeout followed by a closed channel still pushes the pending tail (REVIEW §2.4)", async () => {
   let t = 0;
   const { white, black, channels } = makePair("british", { remote: { now: () => t, pingMs: 1000, deadMs: 2500 } });
