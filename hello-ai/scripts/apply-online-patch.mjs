@@ -10,6 +10,7 @@ export const NEW_MODULES = [
   "online.js",
   "online/util.js",
   "online/invite.js",
+  "online/session.js",
   "app/opponent.js",
   "app/remote-opponent.js",
   "app/move-outbox.js",

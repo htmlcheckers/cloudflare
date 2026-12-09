@@ -3,17 +3,15 @@ import { createConnectivity } from "./app/connectivity.js";
 import { isReplayable, pendingPushSteps, reconcile } from "./app/resume.js";
 import { MoveOutbox } from "./app/move-outbox.js";
 import { PeerChatController } from "./chat/peer-chat-controller.js";
-import { BootstrapClient } from "./net/bootstrap-client.js";
-import { createSuite, mac as makeMoveMac, toB64u } from "./net/crypto-suite.js";
-import { GamesClient, inviteSecretHash } from "./net/games-client.js";
+import { mac as makeMoveMac, toB64u } from "./net/crypto-suite.js";
+import { inviteSecretHash } from "./net/games-client.js";
 import { GameRendezvous } from "./net/game-rendezvous.js";
-import { OnlineNode } from "./net/node.js";
-import { createRtcConnectors } from "./net/peer-link.js";
 import { sanitizeName } from "./net/protocol.js";
 import { createGameStore } from "./services/game-store.js";
 import { buildResumeUrl, clearGameHash, setGameHash } from "./services/game-url.js";
 import { clearInviteHash, createPendingInviteStore, inviteErrorKey, parseJoinRoute } from "./online/invite.js";
 import { clock, opposite } from "./online/util.js";
+import { createSessionOps } from "./online/session.js";
 import { LobbyView } from "./ui/lobby-view.js";
 import { OpponentBar } from "./ui/opponent-bar.js";
 import { OnlineControls } from "./ui/online-controls.js";
@@ -164,114 +162,6 @@ export function createOnline({
       view.setBusy(false);
     }
   };
-
-  /** Bootstrap API client shared by the mesh node and the rendezvous game context (REVIEW §3.3). */
-  function newBootstrapClient() {
-    return new BootstrapClient({ fetchImpl: trackedFetch, base: config.apiBase || "", getTurnstileToken, turnForMesh: config.turnForMesh === true });
-  }
-
-  /** RTC connectors for a bootstrap client: the game connector honours the hide-IP (relay-only) setting. */
-  function newGameConnectors(client) {
-    return createRtcConnectors({
-      getIceServers: (kind) => client.iceServers(kind),
-      getIceTransportPolicy: (kind) => kind === "game" && state.hideIp ? "relay" : "all",
-      onConnectionInfo: (info) => {
-        state.lastConnection = info;
-        console.info("Online ICE connection", info);
-      },
-      RTCPeerConnectionCtor: RTC
-    });
-  }
-
-  async function ensureNode() {
-    if (state.node && ["connecting", "seed", "online"].includes(state.node.state)) return state.node;
-    if (state.nodeStarting) return state.nodeStarting;
-    state.nodeStarting = (async () => {
-    const client = newBootstrapClient();
-    state.client = client;
-    state.turnAvailable = false;
-    state.hideIp = false;
-    view.setHideIpAvailable(false);
-    view.setHideIp(false);
-    let pub;
-    try {
-      ({ pub } = await client.keys());
-    } catch (error) {
-      view.setStatus({ state: "failed" });
-      throw error;
-    }
-    const suite = createSuite({ serverPublicJwk: pub, now: () => client.now() });
-    const connectors = newGameConnectors(client);
-    const node = new OnlineNode({
-      suite,
-      api: client,
-      connectors,
-      clock,
-      name: state.name,
-      visible: () => doc.visibilityState !== "hidden",
-      onListings: (listings) => view.setListings(listings.filter((l) => l.room !== undefined), node.id),
-      onStatus: (status) => view.setStatus(status),
-      ...nodeOptions
-    });
-    if (state.visibilityHandler) doc.removeEventListener("visibilitychange", state.visibilityHandler);
-    state.visibilityHandler = () => node.setVisible(doc.visibilityState !== "hidden");
-    doc.addEventListener("visibilitychange", state.visibilityHandler);
-    state.node = node;
-    await node.start();
-    state.gameContext = { client, suite, identity: node.identity, connector: connectors.game };
-    const servers = await client.iceServers("game");
-    state.turnAvailable = servers.some((server) => {
-      const urls = Array.isArray(server.urls) ? server.urls : [server.urls];
-      return urls.some((url) => typeof url === "string" && (url.startsWith("turn:") || url.startsWith("turns:")));
-    });
-    state.hideIp = false;
-    view.setHideIpAvailable(state.turnAvailable);
-    view.setHideIp(state.hideIp);
-    return node;
-    })();
-    try {
-      return await state.nodeStarting;
-    } finally {
-      state.nodeStarting = null;
-    }
-  }
-
-  async function ensureGameContext() {
-    if (state.gameContext && state.gameContext.identity.cert) {
-      if (await state.gameContext.suite.verifyCert(state.gameContext.identity.cert)) return state.gameContext;
-      await refreshRendezvousSession(state.gameContext);
-      return state.gameContext;
-    }
-    const client = newBootstrapClient();
-    const { pub } = await client.keys();
-    const suite = createSuite({ serverPublicJwk: pub, now: () => client.now() });
-    const identity = await suite.generateIdentity();
-    const sessionData = await client.session({ sp: identity.sp, ap: identity.ap });
-    identity.cert = sessionData.cert;
-    const certified = await suite.verifyCert(identity.cert);
-    if (!certified) throw new Error("Invalid rendezvous certificate from the server");
-    identity.id = certified.id;
-    const connectors = newGameConnectors(client);
-    state.client = client;
-    state.gameContext = { client, suite, identity, connector: connectors.game };
-    state.games = createGamesClient(state.gameContext);
-    return state.gameContext;
-  }
-
-  async function refreshRendezvousSession(context) {
-    const renewed = await context.client.session({ sp: context.identity.sp, ap: context.identity.ap });
-    context.identity.cert = renewed.cert;
-    const certified = await context.suite.verifyCert(context.identity.cert);
-    if (!certified) throw new Error("Invalid refreshed rendezvous certificate");
-    context.identity.id = certified.id;
-  }
-
-  function createGamesClient(context) {
-    return new GamesClient({
-      client: context.client,
-      refreshSession: () => refreshRendezvousSession(context)
-    });
-  }
 
   async function joinRoomInvite(route) {
     if (session.status === "playing") throw new Error("game-in-progress");
@@ -426,6 +316,9 @@ export function createOnline({
   };
 
   const view = new LobbyView({ gameEl, i18n, actions, name: state.name, canShare: Boolean(share), storage });
+  const { ensureNode, ensureGameContext, createGamesClient } = createSessionOps({
+    doc, config, state, view, nodeOptions, RTC, getTurnstileToken, trackedFetch
+  });
 
   async function refreshMyGames() {
     const listed = typeof store.list === "function" ? store.list() : null;
