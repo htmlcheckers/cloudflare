@@ -1,7 +1,7 @@
 /**
  * What the companion remembers about the player (name, favourite topics, a few
- * counters). Stored locally only. `publicProfile()` is the ONLY view of this data
- * that is allowed to leave the browser (it is what the LLM proxy receives).
+ * counters). Stored locally only. `publicProfile()` is the only part of this data
+ * sent to the LLM proxy (inside the chat context, with the game and session summary).
  */
 const PREFIX = "checkers_bot_";
 

@@ -203,7 +203,8 @@ test("full UI flow: menu → setup → start → click-move → computer reply �
   const context = app.chat.contextBuilder.build();
   assert.equal(context.game.ruleset, "british");
   assert.equal(context.game.turn, "player");
-  assert.equal(context.game.lastMoves.length, 2);
+  assert.equal(context.game.lastMoves.length, 1);
+  assert.equal("position" in context.game, false, "full notation must not leave the browser");
   assert.equal(context.session.language, "en");
 
   // language switch updates the chat panel and the document
