@@ -298,8 +298,9 @@ export function createOnline({
     const local = Array.isArray(listed)
       ? listed
       : (listed && Array.isArray(listed.kept) ? listed.kept : []);
-    view.setMyGames(local);
-    const active = local.filter((game) => game.status === "playing").slice(0, 10);
+    const remoteGames = local.filter((game) => game.opponentKind !== "computer");
+    view.setMyGames(remoteGames);
+    const active = remoteGames.filter((game) => game.status === "playing").slice(0, 10);
     if (!active.length) return;
     if (!state.games) {
       try {
@@ -315,7 +316,7 @@ export function createOnline({
         seat: game.myColor,
         secret: game.seatSecret
       })));
-      const merged = local.map((game) => {
+      const merged = remoteGames.map((game) => {
         const summary = summaries.find((item) => item.id === game.id);
         if (!summary || !summary.found) return game;
         return {
@@ -328,7 +329,7 @@ export function createOnline({
       });
       view.setMyGames(merged);
     } catch {
-      view.setMyGames(local);
+      view.setMyGames(remoteGames);
     }
   }
 

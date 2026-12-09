@@ -258,11 +258,23 @@ export function createApp({
     setNextPersona: (persona) => chat.setNextPersona(persona),
     getPersonaChoice: () => chat.personaChoice,
     setPersonaChoice: (choice) => chat.setPersonaChoice(choice),
+    getComputerGames: () => gameStore.list()
+      .filter((entry) => entry.opponentKind === "computer")
+      .map((entry) => gameStore.get(entry.id))
+      .filter(Boolean),
+    onResumeComputerGame: (id) => {
+      const record = gameStore.get(id);
+      if (record && restoreComputerGame(record)) menu.clearMenu();
+    },
+    onRemoveComputerGame: (id) => {
+      gameStore.remove(id);
+      menu.setupComputerGame();
+    },
     onRestart: restart,
     onOnline: online ? () => { menu.clearMenu(); online.open({ onBack: () => menu.createMenu() }); } : undefined,
     hasContinue: () => {
       const record = gameStore && gameStore.getLastGame();
-      return Boolean(record && (record.opponentKind === "computer" || online));
+      return Boolean(record && record.opponentKind !== "computer" && online);
     },
     onContinue: () => {
       const record = gameStore && gameStore.getLastGame();

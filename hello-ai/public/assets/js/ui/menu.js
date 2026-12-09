@@ -6,7 +6,7 @@ import { PERSONAS } from "../chat/bot/personas.js";
  * Element ids and classes are the ones the existing stylesheet expects.
  */
 export class Menu {
-  constructor({ gameEl, session, i18n, sound, scores, presenter, getPersona = () => null, setNextPersona = () => {}, getPersonaChoice = () => "random", setPersonaChoice = () => {}, onRestart, onOnline, onContinue = null, hasContinue = () => false, doc = globalThis.document }) {
+  constructor({ gameEl, session, i18n, sound, scores, presenter, getPersona = () => null, setNextPersona = () => {}, getPersonaChoice = () => "random", setPersonaChoice = () => {}, getComputerGames = () => [], onResumeComputerGame = () => {}, onRemoveComputerGame = () => {}, onRestart, onOnline, onContinue = null, hasContinue = () => false, doc = globalThis.document }) {
     this.gameEl = gameEl;
     this.session = session;
     this.i18n = i18n;
@@ -16,6 +16,9 @@ export class Menu {
     this.setNextPersona = setNextPersona;
     this.getPersonaChoice = getPersonaChoice;
     this.setPersonaChoice = setPersonaChoice;
+    this.getComputerGames = getComputerGames;
+    this.onResumeComputerGame = onResumeComputerGame;
+    this.onRemoveComputerGame = onRemoveComputerGame;
     this.presenter = presenter;
     this.onRestart = onRestart;
     this.onOnline = onOnline;
@@ -47,8 +50,8 @@ export class Menu {
     return this.session.status !== "idle";
   }
 
-  #t(key) {
-    return this.i18n.t(key);
+  #t(key, params) {
+    return this.i18n.t(key, params);
   }
 
   #click(handler) {
@@ -89,9 +92,6 @@ export class Menu {
     } else {
       menu.append(
         el("div", { class: "menu-title" }, this.#t("playMode")),
-        this.hasContinue() && this.onContinue
-          ? el("button", { class: "menu-item menu-action", id: "continue-game", type: "button", onclick: this.#click(() => this.onContinue()) }, this.#t("onlineContinue"))
-          : null,
         el("button", { class: "menu-item menu-action", id: "vs-computer", type: "button", onclick: this.#click(() => this.setupComputerGame()) }, this.#t("vsComputer")),
         el("button", { class: "menu-item menu-action", id: "vs-local", type: "button", disabled: true }, this.#t("vsLocal")),
         el("button", { class: "menu-item menu-action", id: "vs-online", type: "button", disabled: !this.onOnline, onclick: this.#click(() => this.onOnline && this.onOnline()) }, this.#t("vsOnline")),
@@ -151,28 +151,64 @@ export class Menu {
       (value) => this.setPersonaChoice(value)
     );
 
-    menu.replaceChildren(
-      el("div", { class: "menu-title" }, this.#t("computerSettings")),
-      el("div", { class: "setup-control", id: "player-color-control" }, el("label", { class: "submenu", for: "player-color-select" }, this.#t("playerColor")), colorSelect),
+    const startGameButton = el(
+      "button",
+      {
+        class: "menu-item menu-action start-button computer-start-game",
+        id: "start-computer",
+        type: "button",
+        onclick: this.#click(() => {
+          session.configure({ humanColor: colorSelect.value });
+          session.start();
+          this.isOpen = false;
+          this.hiddenMenu();
+        })
+      },
+      this.#t("startGame")
+    );
+    const newGameSection = el("details", { class: "computer-new-game" },
+      el("summary", {}, this.#t("computerNewGame")),
       el("div", { class: "setup-control", id: "difficulty-control" }, el("label", { class: "submenu", for: "difficulty-select" }, this.#t("difficulty")), difficultySelect),
       el("div", { class: "setup-control", id: "ruleset-control" }, el("label", { class: "submenu", for: "ruleset-select" }, this.#t("ruleset")), rulesetSelect),
-      el("div", { class: "setup-control", id: "persona-control" }, el("label", { class: "submenu", for: "persona-select" }, this.#t("playAgainst")), personaSelect),
-      el(
-        "button",
-        {
-          class: "menu-item menu-action start-button",
-          id: "start-computer",
-          type: "button",
-          onclick: this.#click(() => {
-            session.configure({ humanColor: colorSelect.value });
-            session.start();
-            this.isOpen = false;
-            this.hiddenMenu();
-          })
-        },
-        this.#t("startGame")
-      ),
+      el("div", { class: "setup-control", id: "persona-control" }, el("label", { class: "submenu", for: "persona-select" }, this.#t("playAgainst")), personaSelect)
+    );
+
+    menu.replaceChildren(
+      el("div", { class: "menu-title" }, this.#t("computerSettings")),
+      this.#computerGamesSection(),
+      el("div", { class: "setup-control computer-play-as", id: "player-color-control" }, el("label", { class: "submenu", for: "player-color-select" }, this.#t("playerColor")), colorSelect),
+      newGameSection,
+      startGameButton,
       el("button", { class: "submenu setup-back", id: "setup-back", type: "button", onclick: this.#click(() => this.#backToMenu()) }, this.#t("back"))
+    );
+  }
+
+  #computerGamesSection() {
+    const games = this.getComputerGames().filter((game) => game && game.opponentKind === "computer");
+    const rows = games.length
+      ? games.map((game) => {
+          const opponent = game.persona || this.#t("computer");
+          const ruleset = game.ruleset === "british" ? "8x8" : "10x10";
+          const startedAt = Number.isFinite(game.createdAt) ? new Date(game.createdAt) : null;
+          const startedDate = startedAt && Number.isFinite(startedAt.getTime())
+            ? new Intl.DateTimeFormat(this.i18n.language || undefined, { year: "numeric", month: "short", day: "numeric" }).format(startedAt)
+            : this.#t("computerUnknownDate");
+          return el("li", { class: "computer-saved-game", "data-game-id": game.id },
+            el("div", { class: "computer-saved-game-info" },
+              el("strong", { class: "computer-saved-game-name" }, opponent),
+              el("span", { class: "computer-saved-game-meta" }, this.#t("computerGamePlayer", { name: game.myName || this.#t("player") })),
+              el("span", { class: "computer-saved-game-date" }, this.#t("computerGameStarted", { date: startedDate }))
+            ),
+            el("div", { class: "computer-saved-game-actions" },
+              el("button", { class: "submenu computer-resume", type: "button", onclick: this.#click(() => this.onResumeComputerGame(game.id)) }, this.#t("onlineResume")),
+              el("button", { class: "submenu computer-remove", type: "button", onclick: this.#click(() => this.onRemoveComputerGame(game.id)) }, this.#t("onlineRemove"))
+            )
+          );
+        })
+      : [el("li", { class: "lobby-empty" }, this.#t("onlineNoSavedGames"))];
+    return el("section", { class: "computer-saved-games" },
+      el("h3", {}, this.#t("onlineMyGames")),
+      el("ul", { class: "computer-saved-game-list" }, ...rows)
     );
   }
 
