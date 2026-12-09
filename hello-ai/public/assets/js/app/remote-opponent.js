@@ -19,7 +19,7 @@ export class RemoteOpponent {
     name = "Player",
     onEvent = () => {},
     pingMs = 10000,
-    deadMs = 25000,
+    deadMs = 15000,
     probeMs = 3000,
     now = Date.now,
     game = null,

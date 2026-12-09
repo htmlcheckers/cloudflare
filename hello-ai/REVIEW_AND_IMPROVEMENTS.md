@@ -126,7 +126,7 @@ win.addEventListener("online", recheck);
 doc.addEventListener("visibilitychange", () => { if (doc.visibilityState === "visible") recheck(); });
 ```
 
-`RemoteOpponent.probe()`: send a ping, and if no pong within 3 s call `#lose("timeout")`. That replaces waiting for `deadMs` (25 s) after a wake.
+`RemoteOpponent.probe()`: send a ping, and if no pong within 3 s call `#lose("timeout")`. That replaces waiting for `deadMs` (15 s, lowered from 25 s) after a wake.
 
 ### 2.4 🟠 `#lose("closed")` is ignored after a `timeout` (S)
 
@@ -177,7 +177,7 @@ Sequence: ping timeout (`lost = "timeout"`), then the channel actually closes. `
 - `hello` carries `rev` + `notation` and the receiver calls `acknowledgeThrough(msg.rev)` before verifying that the peer's prefix matches ours. Divergent prefixes are only caught when revisions are equal. Put a hash of the log (or the last MAC) in `hello` and compare it before acknowledging.
 - Server-side `#sync` returns the whole `tail` from `haveRev`; with `haveRev` always `session.snapshot().rev` that is fine, but `joinRoomInvite` and `resume` call it with `haveRev: 0` for up to 1000 steps. OK for now.
 - `Connectivity` treats two 5xx/429 responses as "you are offline" (the banner says so). A Worker outage is not the player being offline. Use a separate `server-unreachable` state, and do not let it hide the opponent's presence in `OpponentBar`.
-- A dropped link detected by the ping needs 10 s ping + 25 s dead time in the worst case. Lower `deadMs` to about 15 s now that `probe()` exists.
+- A dropped link detected by the ping needs 10 s ping + 25 s dead time in the worst case. **Done:** `deadMs` is 15 s now that `probe()` exists (`app/remote-opponent.js`).
 
 ### 2.9 Proposed shape: one connection manager
 
