@@ -261,6 +261,8 @@ Do this after 2.2 and 3.2, because those two change the same code.
 ### 3.4 🟠 Small client bugs
 
 - `joinRoomInvite`: `store.save(..., { myTurn: seat === "white" })` is wrong when moves already exist (the S5 scenario: White moved before Black joined, so Black's My games row says "Waiting"). Drop the explicit option; `store.save` derives it from the notation.
+
+  **Status: done (first bullet).** The explicit option is dropped in `joinRoomInvite`; `store.save` derives `myTurn` from the notation. Test: "myTurn is derived from the notation when the caller does not pass it" in `tests/game-store.test.js`. The remaining bullets below are still open.
 - Public host in a hidden tab: `OnlineNode.setVisible(false)` stops the node after 120 s, `this.games.clear()` wipes the hosted listing, and `start()` later creates a **new identity**. The UI still says "Waiting", but the listing is gone. Do not pause while `games.size > 0`, or republish when the node returns online and `state.hostId` is set.
 - `flushOnLeave` also runs on every `visibilitychange: hidden`. Harmless when moves are acked, but it contradicts peer-first for a move sent a moment before the tab switch. Run it on `pagehide` only, plus `visibilitychange` when the channel is not open.
 - `app.js`: `computerGameId` is never cleared after a game ends, so the next computer game reuses and overwrites the previous record. After `resume`, the handler re-saves `opponentName: "Computer"` and `result: null`, losing the persona name. Create a new id on a non-resumed `game:started`.

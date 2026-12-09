@@ -381,7 +381,7 @@ export function createOnline({
       serverRev: snapshot.rev || 0,
       status: snapshot.status === "over" ? "over" : "playing",
       result: snapshot.result || null
-    }, { myTurn: seat === "white" }).record;
+    }).record;
 
     await state.games.sync(route.id, {
       seat, secret: seatSecret, haveRev: record.rev, confirmSync: true,
