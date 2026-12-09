@@ -242,7 +242,7 @@ setGameHash(...); session.restore(...); onGameStarted();
 
 (in `joinRoomInvite`, `createHostedRoom`, `resume.renderRecord`, `installRemoteControls`). Also two copies of the connector/ICE setup (`ensureNode`, `ensureGameContext`).
 
-**Status:** the four copies are now `mountControls` and `mountGame` in `online.js`. The connector/ICE copies are now `newBootstrapClient` and `newGameConnectors`. Still open: the module split into separate files.
+**Status:** the four copies are now `mountControls` and `mountGame` in `online.js`. The connector/ICE copies are now `newBootstrapClient` and `newGameConnectors`. Module split in five steps: (1) invite parsing, error keys, pending-invite storage and `clock`/`opposite` moved to `online/invite.js` and `online/util.js`, done; (2) session; (3) mount, remote, rematch; (4) rendezvous, hosting, joining; (5) resume and entry. Still open: steps 2–5.
 
 Suggested split:
 

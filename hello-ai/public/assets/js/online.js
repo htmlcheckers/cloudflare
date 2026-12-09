@@ -11,20 +11,13 @@ import { OnlineNode } from "./net/node.js";
 import { createRtcConnectors } from "./net/peer-link.js";
 import { sanitizeName } from "./net/protocol.js";
 import { createGameStore } from "./services/game-store.js";
-import { buildResumeUrl, clearGameHash, parseHash, setGameHash } from "./services/game-url.js";
+import { buildResumeUrl, clearGameHash, setGameHash } from "./services/game-url.js";
+import { clearInviteHash, createPendingInviteStore, inviteErrorKey, parseJoinRoute } from "./online/invite.js";
+import { clock, opposite } from "./online/util.js";
 import { LobbyView } from "./ui/lobby-view.js";
 import { OpponentBar } from "./ui/opponent-bar.js";
 import { OnlineControls } from "./ui/online-controls.js";
 
-const clock = {
-  now: () => Date.now(),
-  after(ms, fn) {
-    const id = setTimeout(fn, ms);
-    return () => clearTimeout(id);
-  }
-};
-const opposite = (color) => (color === "white" ? "black" : "white");
-const PENDING_INVITE_KEY = "pendingInvite";
 // How long a finished game stays in local storage after this seat confirmed, if the peer never confirms.
 const FINISHED_CONFIRM_GRACE_MS = 60 * 1000;
 
@@ -59,6 +52,7 @@ export function createOnline({
   if (!RTC || !globalThis.crypto || !globalThis.crypto.subtle) return null;
 
   const store = gameStore || createGameStore({ storage });
+  const pendingInvite = createPendingInviteStore(doc);
   const randomGameId = () => {
     const bytes = new Uint8Array(16);
     globalThis.crypto.getRandomValues(bytes);
@@ -279,66 +273,6 @@ export function createOnline({
     });
   }
 
-  function inviteFrom(text) {
-    const at = text.indexOf("#join=");
-    return decodeURIComponent(at >= 0 ? text.slice(at + 6) : text);
-  }
-
-  function parseJoinRoute(text) {
-    const value = inviteFrom(String(text || ""));
-    const route = parseHash(`#join=${value}`);
-    return route && route.kind === "join"
-      ? route
-      : { kind: "join", version: 1, raw: value };
-  }
-
-  function inviteErrorKey(error) {
-    if (!error) return "onlineGameTaken";
-    if (error.message === "game-in-progress") return "onlineGameInProgress";
-    if (error.message === "bad-invite") return "onlineInviteExpired";
-    if (error.code === "taken") return "onlineGameTaken";
-    if (error.code === "expired" || error.status === 410) return "onlineInviteExpired";
-    if (error.code === "closed" || error.code === "forbidden") return "onlineInviteExpired";
-    if (error.kind === "transient" || error.status === 408 || error.status === 429 || error.status >= 500) {
-      return "onlineInviteRetrying";
-    }
-    if (error.code === "bad-invite" || error.code === "not-found" || error.status === 404) return "onlineInviteExpired";
-    return "onlineInviteRetrying";
-  }
-
-  function getSessionStorage() {
-    return doc && doc.defaultView ? doc.defaultView.sessionStorage : null;
-  }
-
-  function savePendingInvite(raw) {
-    try {
-      getSessionStorage()?.setItem(PENDING_INVITE_KEY, raw);
-    } catch {}
-  }
-
-  function readPendingInvite() {
-    try {
-      return getSessionStorage()?.getItem(PENDING_INVITE_KEY) || null;
-    } catch {
-      return null;
-    }
-  }
-
-  function clearPendingInvite() {
-    try {
-      getSessionStorage()?.removeItem(PENDING_INVITE_KEY);
-    } catch {}
-  }
-
-  function clearInviteHash() {
-    if (!locationRef) return;
-    if (historyRef && typeof historyRef.replaceState === "function") {
-      historyRef.replaceState(null, "", `${locationRef.pathname || "/"}${locationRef.search || ""}`);
-    } else {
-      locationRef.hash = "";
-    }
-  }
-
   async function joinRoomInvite(route) {
     if (session.status === "playing") throw new Error("game-in-progress");
     view.setNotice("onlineInviteConnecting");
@@ -389,7 +323,7 @@ export function createOnline({
     view.hide();
     const remote = createOfflineRemote(record);
     mountGame(record, remote, { opponentName: record.opponentName, myName: record.myName });
-    clearPendingInvite();
+    pendingInvite.clear();
     startRendezvous(record, seat, context, snapshot);
     return { ok: true, id: record.id };
   }
@@ -449,7 +383,7 @@ export function createOnline({
       }, (error) => inviteErrorKey(error)),
     onRetry: () =>
       run(async () => {
-        const pending = readPendingInvite();
+        const pending = pendingInvite.read();
         if (pending) {
           const route = parseJoinRoute(pending);
           if (route.version === 2) {
@@ -1157,9 +1091,9 @@ export function createOnline({
       view.setStatus({ state: "connecting" });
       const pending = locationRef && locationRef.hash && locationRef.hash.startsWith("#join=")
         ? locationRef.hash
-        : readPendingInvite();
+        : pendingInvite.read();
       if (pending) {
-        savePendingInvite(pending);
+        pendingInvite.save(pending);
         view.setNotice("onlineJoiningInvite");
       }
       let joining = false;
@@ -1170,14 +1104,14 @@ export function createOnline({
             const route = parseJoinRoute(pending);
             if (route.version !== 2) throw new Error("bad-invite");
             await joinRoomInvite(route);
-            clearPendingInvite();
+            pendingInvite.clear();
           } catch (error) {
             const terminal = ["taken", "closed", "forbidden", "expired", "bad-invite", "not-found"].includes(error.code)
               || ["bad-invite", "closed", "forbidden", "expired"].includes(error.message)
               || error.status === 404 || error.status === 410;
             if (terminal) {
-              clearPendingInvite();
-              clearInviteHash();
+              pendingInvite.clear();
+              clearInviteHash(locationRef, historyRef);
             }
             throw error;
           }
