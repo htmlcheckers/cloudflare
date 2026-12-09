@@ -1,20 +1,18 @@
-import { RemoteOpponent } from "./app/remote-opponent.js";
 import { createConnectivity } from "./app/connectivity.js";
-import { isReplayable, pendingPushSteps, reconcile } from "./app/resume.js";
-import { MoveOutbox } from "./app/move-outbox.js";
-import { PeerChatController } from "./chat/peer-chat-controller.js";
-import { mac as makeMoveMac, toB64u } from "./net/crypto-suite.js";
+import { isReplayable, reconcile } from "./app/resume.js";
 import { inviteSecretHash } from "./net/games-client.js";
 import { GameRendezvous } from "./net/game-rendezvous.js";
 import { sanitizeName } from "./net/protocol.js";
 import { createGameStore } from "./services/game-store.js";
-import { buildResumeUrl, clearGameHash, setGameHash } from "./services/game-url.js";
+import { clearGameHash } from "./services/game-url.js";
 import { clearInviteHash, createPendingInviteStore, inviteErrorKey, parseJoinRoute } from "./online/invite.js";
-import { clock, opposite } from "./online/util.js";
+import { clock, randomGameId, randomSecret } from "./online/util.js";
 import { createSessionOps } from "./online/session.js";
+import { createRematchOps } from "./online/rematch.js";
+import { createRemoteOps } from "./online/remote.js";
+import { createMountOps } from "./online/mount.js";
 import { LobbyView } from "./ui/lobby-view.js";
 import { OpponentBar } from "./ui/opponent-bar.js";
-import { OnlineControls } from "./ui/online-controls.js";
 
 // How long a finished game stays in local storage after this seat confirmed, if the peer never confirms.
 const FINISHED_CONFIRM_GRACE_MS = 60 * 1000;
@@ -51,12 +49,6 @@ export function createOnline({
 
   const store = gameStore || createGameStore({ storage });
   const pendingInvite = createPendingInviteStore(doc);
-  const randomGameId = () => {
-    const bytes = new Uint8Array(16);
-    globalThis.crypto.getRandomValues(bytes);
-    return toB64u(bytes);
-  };
-
   const state = {
     node: null,
     remote: null,
@@ -319,6 +311,17 @@ export function createOnline({
   const { ensureNode, ensureGameContext, createGamesClient } = createSessionOps({
     doc, config, state, view, nodeOptions, RTC, getTurnstileToken, trackedFetch
   });
+  const { resetRematch, trackRematch, startRematch, handleRematchReady, handleRematchStart } = createRematchOps({
+    state, session, store, opponentBar, gameEl, i18n, presenter, locationRef, historyRef,
+    ensureGameContext, createGamesClient, startRendezvous
+  });
+  const { createRemoteOpponent, createOfflineRemote, startPeerChat } = createRemoteOps({
+    state, store, session, opponentBar, panel, doc, i18n,
+    rematch: { trackRematch, startRematch, handleRematchReady, handleRematchStart }
+  });
+  const { mountControls, mountGame, installRemoteControls } = createMountOps({
+    state, store, session, center, i18n, opponentBar, locationRef, historyRef, clipboard, onGameStarted
+  });
 
   async function refreshMyGames() {
     const listed = typeof store.list === "function" ? store.list() : null;
@@ -364,30 +367,6 @@ export function createOnline({
     view.setNotice(key);
   }
 
-  const resetRematch = () => {
-    state.rematchRequested = false;
-    state.rematchIncoming = false;
-  };
-
-  /** Mirror rematch events into the game-over dialog (the overlay hides #online-controls). */
-  function trackRematch(event) {
-    if (event.type === "rematch-offer" && !state.rematchRequested) {
-      state.rematchIncoming = true;
-      if (presenter) {
-        presenter.setGameOverNotice(i18n.t("rematchOffered"));
-        presenter.setRematchLabel(i18n.t("drawAccept"));
-        presenter.disableRematch(false);
-      }
-    } else if (event.type === "rematch-declined") {
-      resetRematch();
-      if (presenter) {
-        presenter.setGameOverNotice(i18n.t("rematchDeclined"));
-        presenter.setRematchLabel("");
-        presenter.disableRematch(false);
-      }
-    }
-  }
-
   function checkpointOnlineStep(entry) {
     if (session.opponentKind !== "remote" || !state.gameId) return;
     store.checkpointStep(state.gameId, entry);
@@ -426,312 +405,6 @@ export function createOnline({
       if (doc.visibilityState === "hidden") flushOnLeave();
     };
     doc.addEventListener("visibilitychange", state.flushVisibilityHandler);
-  }
-
-  const randomSecret = () => {
-    const bytes = new Uint8Array(24);
-    globalThis.crypto.getRandomValues(bytes);
-    return toB64u(bytes);
-  };
-
-  function readPendingMoves(gameId) {
-    return pendingPushSteps(store.get(gameId));
-  }
-
-  async function pushOnlineMoves(gameId, seat, secret) {
-    const record = store.get(gameId);
-    if (!record || !Array.isArray(record.log) || !Array.isArray(record.macs)) {
-      throw new Error("complete local game log is unavailable");
-    }
-    const fullLog = record.log.map((step, index) => ({
-      from: Array.isArray(step) ? step[0] : step.from,
-      to: Array.isArray(step) ? step[1] : step.to,
-      mac: record.macs[index] || ""
-    }));
-    return state.games.push(gameId, {
-      seat,
-      secret,
-      baseRev: 0,
-      steps: fullLog,
-      replace: true,
-      status: record.status,
-      result: record.result
-    });
-  }
-
-  function markMovesDelivered(gameId, rev, response, source) {
-    store.markDelivered(gameId, rev);
-    if (source === "server" && response) {
-      const latest = store.get(gameId);
-      if (latest) store.save({ ...latest, serverRev: Math.max(latest.serverRev, response.rev || rev) });
-    }
-  }
-
-  function createRemoteOpponent({ channel, peerName, getRecord = () => store.get(state.gameId) }) {
-    const currentRecord = () => {
-      const record = getRecord();
-      if (!record || typeof record.id !== "string" || typeof record.seatSecret !== "string" || !record.seatSecret) {
-        throw new Error("game record is unavailable");
-      }
-      return record;
-    };
-    const remote = new RemoteOpponent({
-      channel,
-      name: state.name,
-      game: {
-        get gameId() {
-          const record = getRecord();
-          return state.rematchSetup?.id || (record && record.id) || state.gameId;
-        }
-      },
-      moveMac: async (rev, from, to) => {
-        const record = currentRecord();
-        const value = await makeMoveMac(record.seatSecret, record.id, rev, from, to);
-        store.setMoveMac(record.id, rev, value);
-        return value;
-      },
-      pushMoves: (steps) => {
-        if (!state.games) throw new Error("game server is unavailable");
-        const record = currentRecord();
-        return pushOnlineMoves(record.id, record.myColor, record.seatSecret);
-      },
-      getPendingMoves: () => readPendingMoves(currentRecord().id),
-      markDelivered: (rev, response, source) => markMovesDelivered(currentRecord().id, rev, response, source),
-      onMovePending: () => {
-        if (state.controls) state.controls.setNotice(state.connectivity?.isOffline
-          ? "onlineYouAreOffline"
-          : "onlineMovePending");
-      },
-      scheduler: (ms, fn) => session.schedule(ms, fn),
-      onEvent: (event) => {
-        if (event.type === "disconnected" && state.rendezvous) state.rendezvous.connectionLost();
-        if (event.type === "reconnected" && state.rendezvous) state.rendezvous.connectionRestored();
-        if (state.controls) state.controls.handle(event);
-        opponentBar.handleEvent(event);
-        trackRematch(event);
-        if (event.type === "rematch-agreed") startRematch();
-        if (event.type === "rematch-ready") handleRematchReady(event);
-        if (event.type === "rematch-start") handleRematchStart(event);
-      }
-    });
-    remote.peerName = peerName || "Opponent";
-    return remote;
-  }
-
-  function leaveAndContinueLater(remote) {
-    if (remote && typeof remote.flushOutbox === "function") remote.flushOutbox();
-    if (state.controls) state.controls.setNotice("onlineLeaveContinued");
-  }
-
-  /** Controls and opponent bar for a remote: the one place that builds OnlineControls (REVIEW §3.3). */
-  function mountControls(remote, { opponentName, myColor, playerName }) {
-    if (state.controls) state.controls.dispose();
-    state.remote = remote;
-    state.controls = new OnlineControls({
-      container: center,
-      i18n,
-      remote,
-      onCopyResume: copyResumeLink,
-      onLeaveLater: () => leaveAndContinueLater(remote)
-    });
-    opponentBar.show({
-      name: opponentName,
-      color: opposite(myColor),
-      playerName,
-      playerColor: myColor,
-      actions: state.controls.root
-    });
-  }
-
-  /** Mount a stored game (record: id, ruleset, myColor, log, macs) and restore the session onto it. */
-  function mountGame(record, remote, { opponentName, myName }) {
-    state.gameId = record.id;
-    mountControls(remote, { opponentName, myColor: record.myColor, playerName: myName });
-    setGameHash(record.id, { locationRef, historyRef });
-    session.restore({ ruleset: record.ruleset, humanColor: record.myColor, log: record.log, macs: record.macs, opponent: remote });
-    onGameStarted();
-  }
-
-  function installRemoteControls(remote, { peerName, myColor, playerName = state.name }) {
-    mountControls(remote, { opponentName: peerName, myColor, playerName });
-  }
-
-  // One chat controller per game: a reconnect re-attaches the new channel and keeps the conversation (REVIEW §2.5).
-  function startPeerChat(channels, peerName) {
-    if (!state.chat) state.chat = new PeerChatController({ panel, i18n, doc });
-    state.chat.start({ channel: channels.chat, peerName });
-    state.chat.setPresence(opponentBar.connectionState);
-  }
-
-  function createOfflineRemote(record) {
-    const { id: gameId, myColor, seatSecret } = record;
-    const outbox = new MoveOutbox({
-      send: () => { throw new Error("peer is not connected"); },
-      push: (steps) => {
-        if (!state.games) throw new Error("game server is unavailable");
-        return pushOnlineMoves(gameId, myColor, seatSecret);
-      },
-      pending: () => readPendingMoves(gameId),
-      delivered: (rev, response, source) => markMovesDelivered(gameId, rev, response, source),
-      onPending: () => {
-        if (state.controls) state.controls.setNotice(state.connectivity?.isOffline
-          ? "onlineYouAreOffline"
-          : "onlineMovePending");
-      },
-      schedule: (ms, fn) => session.schedule(ms, fn)
-    });
-    return {
-      kind: "remote",
-      peerName: record.opponentName || "Opponent",
-      attach() {},
-      onGameStart() {},
-      onTurnStart() {},
-      onLocalMove({ from, to }) {
-        const rev = session.state.revision;
-        const saveAndQueue = (mac) => {
-          if (mac) store.setMoveMac(gameId, rev, mac);
-          outbox.sendMove({ rev, from, to, mac }, {});
-        };
-        Promise.resolve(makeMoveMac(seatSecret, gameId, rev, from, to)).then(saveAndQueue, () => saveAndQueue(""));
-      },
-      flushOutbox: () => outbox.flush(),
-      dispose: () => outbox.close(),
-      resign() {
-        session.finish("computer", "resign");
-      },
-      offerDraw() {},
-      answerDraw() {},
-      offerRematch() {},
-      answerRematch() {}
-    };
-  }
-
-  async function copyResumeLink() {
-    if (!state.gameId) return null;
-    const record = store.get(state.gameId);
-    if (!record) return null;
-    let secret = record.seatSecret;
-    if (!secret) {
-      secret = randomSecret();
-      store.save({ ...record, seatSecret: secret });
-    }
-    const url = buildResumeUrl({ id: state.gameId, secret }, locationRef);
-    try {
-      if (!clipboard || typeof clipboard.writeText !== "function") throw new Error("no clipboard");
-      await clipboard.writeText(url);
-      return { copied: true, url };
-    } catch {
-      return { copied: false, url };
-    }
-  }
-
-  function startRematch() {
-    if (state.rematchSetup) return;
-    const overlay = gameEl.querySelector("#game-over");
-    if (overlay) overlay.remove();
-    resetRematch();
-    opponentBar.resetConnection();
-    state.controls.setNotice("");
-    state.controls.showIdle();
-    const nextColor = opposite(session.humanColor);
-    session.configure({ humanColor: nextColor });
-    const setup = {
-      color: nextColor,
-      id: nextColor === "white" ? randomGameId() : null,
-      seatSecret: randomSecret(),
-      seatHash: null,
-      peerHash: null,
-      creating: false
-    };
-    state.rematchSetup = setup;
-    inviteSecretHash(setup.seatSecret).then((seatHash) => {
-      if (state.rematchSetup !== setup) return;
-      setup.seatHash = seatHash;
-      state.remote.sendRematchReady({ seatHash, gameId: setup.id || undefined });
-      maybeCreateRematchRoom(setup);
-    }).catch((error) => {
-      console.warn("Could not prepare rematch:", error);
-      if (state.controls) state.controls.setNotice("onlineResumeOffline");
-    });
-  }
-
-  function handleRematchReady(event) {
-    const setup = state.rematchSetup;
-    if (!setup || !/^[A-Za-z0-9_-]{16,128}$/.test(event.seatHash || "")) return;
-    setup.peerHash = event.seatHash;
-    if (setup.color === "black" && !setup.id && /^[A-Za-z0-9_-]{8,64}$/.test(event.gameId || "")) {
-      setup.id = event.gameId;
-    }
-    maybeCreateRematchRoom(setup);
-  }
-
-  function maybeCreateRematchRoom(setup) {
-    if (state.rematchSetup !== setup || setup.color !== "white" || setup.creating || !setup.id || !setup.seatHash || !setup.peerHash) return;
-    setup.creating = true;
-    (async () => {
-      const context = await ensureGameContext();
-      state.games = createGamesClient(context);
-      await state.games.create({
-        id: setup.id,
-        ruleset: session.ruleset,
-        mode: "live",
-        seats: {
-          white: { name: state.name, secret: setup.seatSecret, cert: context.identity.cert },
-          black: { name: state.remote?.peerName || "Opponent", secretHash: setup.peerHash }
-        }
-      });
-      state.remote.sendRematchStart(setup.id);
-      finishRematch(setup, context);
-    })().catch((error) => {
-      setup.creating = false;
-      console.warn("Could not create rematch room:", error);
-      if (state.controls) state.controls.setNotice("onlineResumeOffline");
-    });
-  }
-
-  function handleRematchStart(event) {
-    const setup = state.rematchSetup;
-    if (!setup || setup.color !== "black" || !/^[A-Za-z0-9_-]{8,64}$/.test(event.gameId || "")) return;
-    if (setup.id && setup.id !== event.gameId) return;
-    setup.id = event.gameId;
-    if (state.gameContext) {
-      finishRematch(setup, state.gameContext);
-      return;
-    }
-    ensureGameContext().then((context) => finishRematch(setup, context)).catch((error) => {
-      console.warn("Could not start rematch room:", error);
-      if (state.controls) state.controls.setNotice("onlineResumeOffline");
-    });
-  }
-
-  function finishRematch(setup, context) {
-    if (state.rematchSetup !== setup || !setup.id || !setup.seatHash) return;
-    state.gameId = setup.id;
-    // A rematch is a new game: it gets a fresh conversation.
-    if (state.chat) state.chat.dispose();
-    state.chat = null;
-    session.start();
-    const record = store.save({
-      id: setup.id,
-      mode: "live",
-      ruleset: session.ruleset,
-      myColor: setup.color,
-      myName: state.name,
-      opponentName: state.remote?.peerName || "Opponent",
-      seatSecret: setup.seatSecret,
-      log: [],
-      macs: [],
-      rev: 0,
-      notation: session.state.toNotation(),
-      outbox: [],
-      serverRev: 0,
-      status: "playing",
-      result: null
-    }, { myTurn: setup.color === "white" }).record;
-    state.rematchSetup = null;
-    setGameHash(record.id, { locationRef, historyRef });
-    state.games = createGamesClient(context);
-    startRendezvous(record, setup.color, context);
   }
 
   /** Create the server room this browser waits in: seat, invite secret hash, and log all live on the room. */
