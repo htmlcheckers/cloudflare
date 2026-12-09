@@ -97,6 +97,29 @@ test("computer game checkpoints resume locally through Continue and #game URL", 
   linkedApp.dispose();
 });
 
+test("each new computer game gets its own record (REVIEW §3.4)", async () => {
+  const { dom, storage } = boot();
+  const { createApp } = await import("../public/assets/js/app.js");
+  const doc = dom.window.document;
+  const app = createApp({
+    config: { version: "test", llmEndpoint: null },
+    doc,
+    storage,
+    scheduler: manualScheduler(),
+    reload: () => {},
+    createAudio: () => ({ play: async () => {} })
+  });
+  click(dom, doc.getElementById("vs-computer"));
+  click(dom, doc.getElementById("start-computer"));
+  const store = createGameStore({ storage });
+  const first = store.getLastGame();
+  app.session.start();
+  const second = store.getLastGame();
+  assert.notEqual(second.id, first.id);
+  assert.ok(store.get(first.id), "the first game's record is kept");
+  app.dispose();
+});
+
 test("drag preview stays clean through chained captures", () => {
   const dom = new JSDOM("<div id=\"game\"></div>", { pretendToBeVisual: true });
   globalThis.document = dom.window.document;

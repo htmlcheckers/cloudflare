@@ -84,12 +84,18 @@ export function createApp({
       if (online && online.onCheckpoint) online.onCheckpoint(entry);
     }
   });
-  bus.on("game:started", ({ snapshot }) => {
+  bus.on("game:started", ({ snapshot, resumed = false }) => {
     if (!snapshot || snapshot.opponentKind !== "computer") {
       computerGameId = null;
       return;
     }
-    computerGameId = computerGameId || newComputerGameId();
+    if (resumed && computerGameId) {
+      // The record already exists; re-saving it here would reset the persona name and the result.
+      setGameHash(computerGameId, { locationRef, historyRef });
+      return;
+    }
+    // A new game always gets its own record, so it cannot overwrite the previous one.
+    computerGameId = newComputerGameId();
     gameStore.save({
       id: computerGameId,
       opponentKind: "computer",
