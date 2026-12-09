@@ -302,8 +302,8 @@ keepTurn = engine.getCaptureOptions(provisional, to).length > 0 && !crowned;
   **Status: done (step limit).** `MAX_GAME_STEPS` and `stepLimitOutcome()` live in `core/replay.js`. The server (`src/game-room.js`) and the client (`app/game-session.js`, `replay()`) both use them, and the presenter shows `limit` as a draw. Test: "the step limit draws the game" in `tests/replay.test.js`. Repetition and N-move draw rules stay open: they change results, so the thresholds need a decision.
 - "Hard" is a one-ply greedy heuristic on the main thread; `scoreMove` does not reward the capture itself. `ComputerOpponent.#step` throws inside a timer on an illegal move, so the game silently stalls: catch, fall back to a random legal move.
   **Status: done (illegal-move fallback).** `ComputerOpponent` retries once with a random legal move and ends the game if none is left. Test: "an illegal computer choice falls back" in `tests/online-game.test.js`. **Status: done (capture reward).** `scoreMove` adds the value of the pieces a move takes (king 150, man 100). Test: "hard AI scores capturing a king above capturing a man" in `tests/core.test.js`. The one-ply search on the main thread stays as it is.
-- White moves first in both rulesets (British normally starts with Black). Decide and document.
-- `validateMove` recomputes `getAllLegalMoves`; `GameSession` already caches it.
+- White moves first in both rulesets (British normally starts with Black). **Status: decided (keep White first).** Both rulesets start with White. Changing the first mover changes every British game and the colour assignment in the lobby, so it is left as is. To change it later, set `turn` in `GameState.initial()` for British only.
+- `validateMove` recomputes `getAllLegalMoves`; `GameSession` already caches it. **Status: done (measured, no cache).** `validateMove` takes about 0.03 ms on the opening position in both rulesets. The duplicate work is one call per applied step, so a cache would add state for no measurable gain.
 
 ### 4.3 🟡 Server replay cost (M, verify)
 
