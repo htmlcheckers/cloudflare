@@ -326,6 +326,8 @@ Alternative: a single `Lobby` Durable Object (SQLite) with `publish(room, name, 
 
 I recommend the Lobby DO, but it is your call. **Decision: keep the mesh.** Fix 2.1 (done) and the 3.4 hidden-tab bullet (done).
 
+**Known limit of the kept mesh (accepted, not fixed):** a listing is removed from the server room at claim time, but peers keep showing it until the publisher's next refresh, so a claimed game can stay visible for up to 30 s. Clicking it gets `taken`, which shows `onlineGameTaken` ("this game was just taken"), and no seat is double-booked. The Lobby DO option above removes this window. Revisit if the mesh stays.
+
 A second, optional step: Durable Object WebSocket hibernation for room presence and signalling would remove the polling latency of section 2 entirely. The "no WebSocket anywhere" test is a self-imposed rule; revisit it with the privacy change above.
 
 ---
