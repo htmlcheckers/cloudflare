@@ -1,16 +1,16 @@
 import { createConnectivity } from "./app/connectivity.js";
 import { isReplayable, reconcile } from "./app/resume.js";
-import { inviteSecretHash } from "./net/games-client.js";
-import { GameRendezvous } from "./net/game-rendezvous.js";
 import { sanitizeName } from "./net/protocol.js";
 import { createGameStore } from "./services/game-store.js";
 import { clearGameHash } from "./services/game-url.js";
 import { clearInviteHash, createPendingInviteStore, inviteErrorKey, parseJoinRoute } from "./online/invite.js";
-import { clock, randomGameId, randomSecret } from "./online/util.js";
 import { createSessionOps } from "./online/session.js";
 import { createRematchOps } from "./online/rematch.js";
 import { createRemoteOps } from "./online/remote.js";
 import { createMountOps } from "./online/mount.js";
+import { createRendezvousOps } from "./online/rendezvous.js";
+import { createHostingOps } from "./online/hosting.js";
+import { createJoinOps } from "./online/joining.js";
 import { LobbyView } from "./ui/lobby-view.js";
 import { OpponentBar } from "./ui/opponent-bar.js";
 
@@ -155,61 +155,6 @@ export function createOnline({
     }
   };
 
-  async function joinRoomInvite(route) {
-    if (session.status === "playing") throw new Error("game-in-progress");
-    view.setNotice("onlineInviteConnecting");
-    const context = await ensureGameContext();
-    state.games = createGamesClient(context);
-    const seatSecret = randomSecret();
-    const joined = await state.games.join(route.id, {
-      inviteSecret: route.secret,
-      seatSecret,
-      name: state.name,
-      cert: context.identity.cert
-    });
-    const seat = joined.seat;
-    if (seat !== "white" && seat !== "black") throw new Error("invalid-seat");
-    const snapshot = await state.games.sync(route.id, {
-      seat,
-      secret: seatSecret,
-      haveRev: 0,
-      presence: { cert: context.identity.cert }
-    });
-    const snapshotSteps = snapshot.log || snapshot.tail || [];
-    const log = snapshotSteps.map((step) => Array.isArray(step) ? [step[0], step[1]] : [step.from, step.to]);
-    const macs = snapshot.macs || snapshotSteps.map((step) => step.mac || "");
-    const record = store.save({
-      id: route.id,
-      mode: snapshot.mode || "live",
-      ruleset: snapshot.ruleset || joined.game?.ruleset || "british",
-      myColor: seat,
-      myName: state.name,
-      opponentName: snapshot.peer?.name || "Opponent",
-      seatSecret,
-      log,
-      macs,
-      rev: snapshot.rev || log.length,
-      notation: snapshot.notation || "",
-      outbox: [],
-      serverRev: snapshot.rev || 0,
-      status: snapshot.status === "over" ? "over" : "playing",
-      result: snapshot.result || null
-    }).record;
-
-    await state.games.sync(route.id, {
-      seat, secret: seatSecret, haveRev: record.rev, confirmSync: true,
-      presence: { cert: context.identity.cert }
-    });
-
-    resetRematch();
-    view.hide();
-    const remote = createOfflineRemote(record);
-    mountGame(record, remote, { opponentName: record.opponentName, myName: record.myName });
-    pendingInvite.clear();
-    startRendezvous(record, seat, context, snapshot);
-    return { ok: true, id: record.id };
-  }
-
   const actions = {
     onResumeGame(id) {
       view.hide();
@@ -313,7 +258,9 @@ export function createOnline({
   });
   const { resetRematch, trackRematch, startRematch, handleRematchReady, handleRematchStart } = createRematchOps({
     state, session, store, opponentBar, gameEl, i18n, presenter, locationRef, historyRef,
-    ensureGameContext, createGamesClient, startRendezvous
+    ensureGameContext, createGamesClient,
+    // Late-bound: the rendezvous needs the remote factory, which needs rematch.
+    startRendezvous: (...args) => rendezvous.startRendezvous(...args)
   });
   const { createRemoteOpponent, createOfflineRemote, startPeerChat } = createRemoteOps({
     state, store, session, opponentBar, panel, doc, i18n,
@@ -321,6 +268,20 @@ export function createOnline({
   });
   const { mountControls, mountGame, installRemoteControls } = createMountOps({
     state, store, session, center, i18n, opponentBar, locationRef, historyRef, clipboard, onGameStarted
+  });
+
+  const rendezvous = createRendezvousOps({
+    state, session, store, opponentBar, view, rendezvousOptions,
+    createRemoteOpponent, installRemoteControls, startPeerChat
+  });
+  const { startRendezvous, freezeOnConflict } = rendezvous;
+  const { createHostedRoom, cancelHosted } = createHostingOps({
+    state, store, view, locationRef, historyRef, ensureGameContext, createGamesClient,
+    createOfflineRemote, mountGame, startRendezvous, onGameCancelled
+  });
+  const { joinRoomInvite, claimRoomListing } = createJoinOps({
+    state, session, store, view, pendingInvite, ensureGameContext, createGamesClient,
+    createOfflineRemote, mountGame, startRendezvous, resetRematch
   });
 
   async function refreshMyGames() {
@@ -405,202 +366,6 @@ export function createOnline({
       if (doc.visibilityState === "hidden") flushOnLeave();
     };
     doc.addEventListener("visibilitychange", state.flushVisibilityHandler);
-  }
-
-  /** Create the server room this browser waits in: seat, invite secret hash, and log all live on the room. */
-  async function createHostedRoom({ ruleset, color }) {
-    const context = await ensureGameContext();
-    state.games = createGamesClient(context);
-    const id = randomGameId();
-    const inviteSecret = randomSecret();
-    const seatSecret = randomSecret();
-    const inviteHash = await inviteSecretHash(inviteSecret);
-    await state.games.create({
-      id,
-      ruleset,
-      mode: "live",
-      inviteSecretHash: inviteHash,
-      seats: {
-        [color]: { name: state.name, secret: seatSecret, cert: context.identity.cert }
-      }
-    });
-    await state.games.sync(id, {
-      seat: color, secret: seatSecret, haveRev: 0, confirmSync: true,
-      presence: { cert: context.identity.cert }
-    });
-    const saved = store.save({
-      id,
-      mode: "live",
-      ruleset,
-      myColor: color,
-      myName: state.name,
-      opponentName: "Opponent",
-      seatSecret,
-      log: [],
-      macs: [],
-      rev: 0,
-      notation: "",
-      outbox: [],
-      serverRev: 0,
-      status: "playing"
-    }, { myTurn: color === "white" }).record;
-    const remote = createOfflineRemote(saved);
-    mountGame({ id, ruleset, myColor: color, log: [], macs: [] }, remote, { opponentName: "Opponent", myName: state.name });
-    startRendezvous(saved, color, context);
-    return { id, inviteSecret };
-  }
-
-  /** Take the hosted game off the lobby and clear its waiting view (cancel, timeout, or start). */
-  async function withdrawHosted() {
-    const listingId = state.hostId;
-    state.hostId = null;
-    state.hostRoom = false;
-    try {
-      if (listingId && state.node) await state.node.withdraw(listingId);
-    } finally {
-      view.setWaiting(false);
-    }
-  }
-
-  /**
-   * Cancel the invite this browser waits in (REVIEW §3.2). The server deletes the room only while nobody
-   * has joined and no move was played (409 otherwise, and the game stays). Then the local copy, its
-   * link and its rendezvous go, and the app leaves the game.
-   */
-  async function cancelHosted() {
-    if (!state.hostRoom) return withdrawHosted();
-    const id = state.gameId;
-    const record = store.get(id);
-    if (record) {
-      try {
-        await state.games.cancel(id, { seat: record.myColor, secret: record.seatSecret });
-      } catch (error) {
-        if (error.status !== 404) throw error; // already gone on the server (expired): clear it here
-      }
-    }
-    store.remove(id);
-    if (state.rendezvous) state.rendezvous.stop();
-    clearGameHash({ locationRef, historyRef });
-    await withdrawHosted().catch(() => {});
-    onGameCancelled();
-  }
-
-  /** A public listing names its room and claim secret; claiming it takes the seat on the server. */
-  function claimRoomListing(listing) {
-    return joinRoomInvite({ id: listing.room, secret: listing.claim });
-  }
-
-  /**
-   * RESUMABLE_GAMES_PLAN §7 Conflict: stop the live link and move intake, overwrite nothing,
-   * push nothing. The player sees the notice; the game stays on screen.
-   */
-  function freezeOnConflict() {
-    if (state.rendezvous) state.rendezvous.stop();
-    session.freeze("conflict");
-    if (state.controls) state.controls.setNotice("onlineResumeConflict");
-  }
-
-  function applyRendezvousSnapshot(snapshot) {
-    if (snapshot.status === "playing" && state.hostRoom) {
-      // The opponent has taken the seat: close the lobby, as a mesh game start does.
-      withdrawHosted().catch(() => {});
-      view.hide();
-    }
-    if (snapshot.status === "over") {
-      if (session.status === "playing") {
-        const result = snapshot.result || {};
-        session.finish(result.winnerColor == null ? null : result.winnerColor === session.humanColor ? "player" : "computer", result.reason || "over");
-      }
-      return;
-    }
-
-    for (const step of snapshot.tail || []) {
-      const currentRev = session.snapshot().rev;
-      if (step.rev <= currentRev) {
-        // A step already held must be the same move; a different one is a conflict (§7).
-        const held = session.log[step.rev - 1];
-        if (!held || held[0] !== step.from || held[1] !== step.to) return freezeOnConflict();
-        continue;
-      }
-      // A gap of more than one turn is not composable (§7 "more than one turn missing").
-      if (step.rev !== currentRev + 1) return freezeOnConflict();
-      const applied = session.applyOpponentMove(step.from, step.to, step.mac || "");
-      if (!applied.valid) return freezeOnConflict();
-    }
-
-    const currentRev = session.snapshot().rev;
-    if (snapshot.rev > currentRev) return;
-    if (snapshot.rev === currentRev && snapshot.notation && snapshot.notation !== session.state.toNotation()) {
-      return freezeOnConflict();
-    }
-    const record = state.gameId && store.get(state.gameId);
-    if (record && snapshot.rev > record.serverRev) {
-      store.save({ ...record, serverRev: snapshot.rev });
-    }
-  }
-
-  function startRendezvous(record, seat, context, snapshot = null, initialNotice = "") {
-    if (state.rendezvous) state.rendezvous.stop();
-    const rendezvous = new GameRendezvous({
-      ...rendezvousOptions,
-      games: state.games,
-      suite: context.suite,
-      identity: context.identity,
-      connector: context.connector,
-      id: record.id,
-      seat,
-      secret: record.seatSecret,
-      clock: { now: () => context.client.now(), after: (ms, fn) => clock.after(ms, fn) },
-      getHaveRev: () => session.snapshot().rev,
-      onSnapshot: applyRendezvousSnapshot,
-      onStatus: (status) => {
-        // The room is gone: take a still-listed public invite off the lobby so nobody claims it.
-        if (status === "expired" && state.hostId) withdrawHosted().catch((error) => console.warn("Withdraw failed:", error));
-        const presence = {
-          "waiting-opponent": "disconnected",
-          "connecting-peer": "reconnecting",
-          connected: "connected",
-          expired: "disconnected"
-        }[status];
-        if (presence) opponentBar.setPresence(presence);
-        if (!state.controls) return;
-        if (status === "waiting-opponent" && initialNotice) return;
-        const notice = {
-          "waiting-opponent": "onlineResumeWaiting",
-          "connecting-peer": "onlineResumeConnecting",
-          connected: "",
-          offline: "onlineResumeOffline",
-          expired: "onlineInviteExpired"
-        }[status];
-        if (notice !== undefined) state.controls.setNotice(notice);
-      },
-      onConnected: ({ channels, peer }) => {
-        if (session.status !== "playing") {
-          channels.close();
-          return;
-        }
-        const peerName = peer.name || record.opponentName || "Opponent";
-        const remote = createRemoteOpponent({
-          channel: channels.game,
-          peerName,
-          getRecord: () => store.get(state.gameId)
-        });
-        installRemoteControls(remote, {
-          peerName,
-          myColor: record.myColor,
-          playerName: record.myName || state.name
-        });
-        session.replaceOpponent(remote);
-        remote.flushOutbox();
-        startPeerChat(channels, peerName);
-      },
-      onError: (error) => {
-        console.warn("Game rendezvous failed:", error);
-        if (state.hideIp && state.controls) state.controls.setNotice("onlineRelayFailed");
-      }
-    });
-    state.rendezvous = rendezvous;
-    rendezvous.start(snapshot).catch((error) => console.warn("Game rendezvous failed:", error));
   }
 
   bus.on("game:over", ({ winnerColor, reason } = {}) => {
