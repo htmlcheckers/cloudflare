@@ -387,7 +387,8 @@ export class GameRoom {
     room.drawOffer = null;
     room.synced = { [body.seat]: room.rev };
     room.seats[body.seat].lastSeenAt = now;
-    room.status = outcome || body.status === "over" ? "over" : "playing";
+    // A host pushing into an open invite keeps the room waiting, so a joiner can still take the seat.
+    room.status = outcome || body.status === "over" ? "over" : room.status === "waiting" ? "waiting" : "playing";
     room.result = outcome || (room.status === "over" && body.result && typeof body.result === "object" ? body.result : null);
 
     const saved = await this.#save(room, now);
