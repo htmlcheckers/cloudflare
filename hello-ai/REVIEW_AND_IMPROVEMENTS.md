@@ -410,6 +410,8 @@ Every `#sync` runs `#save(room)`: `JSON.stringify` of the whole room (log, macs,
 - A multi-peer flow where the answerer sees two stale offers and answers only the latest (2.6).
 - A deterministic simulation of reconnect (fake clock plus fake RTC with scripted drops), not real timers: `game-rendezvous.test.js` mixes both and is the likeliest source of future flakiness. The mesh-sim flake goes away if you adopt the Lobby DO.
 
+**Status: partly done.** Already covered before this step: skewed clock (`game-rendezvous.test.js`, ±10 min peers), British crowning (`core.test.js`), the 404 expiry path (`game-rendezvous.test.js`), the ping-timeout push (`online-game.test.js`), the corrupt record (`ui.smoke.test.js`, `game-url.test.js`), chat history across reconnect (`online-ui.test.js`), and the two-stale-offers case (`game-rendezvous.test.js`). Added: cancel makes the invite answer 404 (S8 in `games.test.js`), and a rematch offer cut off by a drop is not agreed (`online-game.test.js`). Still open: the fake-clock reconnect simulation with scripted drops for rendezvous, and the hosting/resume safety-net test; `game-rendezvous.test.js` still uses real timers in places.
+
 ---
 
 ## 8. UI and accessibility (old items still open)

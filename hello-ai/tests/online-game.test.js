@@ -247,6 +247,28 @@ test("rematch needs both sides", async () => {
   assert.ok(black.events.some((e) => e.type === "rematch-agreed"));
 });
 
+test("a rematch offer cut off by a drop is not agreed, and a new game starts with no pending offer (REVIEW §7.3)", async () => {
+  const first = makePair("british");
+  first.white.session.start(); first.black.session.start();
+  await settle();
+  first.white.remote.offerRematch();
+  await settle();
+  assert.ok(first.black.events.some((e) => e.type === "rematch-offer"));
+  first.channels[0].close();
+  await settle();
+  assert.ok(!first.black.events.some((e) => e.type === "rematch-agreed"));
+  assert.ok(!first.white.events.some((e) => e.type === "rematch-agreed"));
+  assert.equal(first.white.remote.rematchOffered, true, "the offer stays pending until the game is restarted");
+
+  const second = makePair("british");
+  second.white.session.start(); second.black.session.start();
+  await settle();
+  assert.equal(second.white.remote.rematchOffered, false);
+  second.black.remote.answerRematch(true);
+  await settle();
+  assert.ok(!second.white.events.some((e) => e.type === "rematch-agreed"), "an answer without an offer agrees nothing");
+});
+
 test("disconnect: the game stays open, with no automatic win", async () => {
   const { white, black, channels } = makePair("british");
   white.session.start(); black.session.start();

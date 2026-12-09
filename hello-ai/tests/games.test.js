@@ -238,6 +238,8 @@ test("S8 the creator cancels a waiting invite that nobody joined; a joined or mo
   const state = gameStates.get(cancelled);
   assert.equal(await state.storage.get("game"), undefined);
   assert.equal(await state.storage.getAlarm(), null);
+  const afterCancel = await postRoom(room, "sync", { seat: "white", secret: hostSecret, haveRev: 0 });
+  assert.equal(afterCancel.status, 404, "a cancelled invite no longer answers as an open room");
 
   const joinedId = "s8joined001";
   const joinedRoom = await roomFor(env, joinedId);
