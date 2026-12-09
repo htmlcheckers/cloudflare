@@ -242,6 +242,8 @@ setGameHash(...); session.restore(...); onGameStarted();
 
 (in `joinRoomInvite`, `createHostedRoom`, `resume.renderRecord`, `installRemoteControls`). Also two copies of the connector/ICE setup (`ensureNode`, `ensureGameContext`).
 
+**Status:** the four copies are now `mountControls` and `mountGame` in `online.js`. Still open: the module split into separate files, and the connector/ICE copies.
+
 Suggested split:
 
 ```

@@ -391,26 +391,7 @@ export function createOnline({
     resetRematch();
     view.hide();
     const remote = createOfflineRemote(record);
-    state.remote = remote;
-    state.gameId = record.id;
-    if (state.controls) state.controls.dispose();
-    state.controls = new OnlineControls({
-      container: center,
-      i18n,
-      remote,
-      onCopyResume: copyResumeLink,
-      onLeaveLater: () => leaveAndContinueLater(remote)
-    });
-    opponentBar.show({
-      name: record.opponentName,
-      color: opposite(record.myColor),
-      playerName: record.myName,
-      playerColor: record.myColor,
-      actions: state.controls.root
-    });
-    setGameHash(record.id, { locationRef, historyRef });
-    session.restore({ ruleset: record.ruleset, humanColor: record.myColor, log: record.log, macs: record.macs, opponent: remote });
-    onGameStarted();
+    mountGame(record, remote, { opponentName: record.opponentName, myName: record.myName });
     clearPendingInvite();
     startRendezvous(record, seat, context, snapshot);
     return { ok: true, id: record.id };
@@ -718,7 +699,8 @@ export function createOnline({
     if (state.controls) state.controls.setNotice("onlineLeaveContinued");
   }
 
-  function installRemoteControls(remote, { peerName, myColor, playerName = state.name }) {
+  /** Controls and opponent bar for a remote: the one place that builds OnlineControls (REVIEW §3.3). */
+  function mountControls(remote, { opponentName, myColor, playerName }) {
     if (state.controls) state.controls.dispose();
     state.remote = remote;
     state.controls = new OnlineControls({
@@ -729,12 +711,25 @@ export function createOnline({
       onLeaveLater: () => leaveAndContinueLater(remote)
     });
     opponentBar.show({
-      name: peerName,
+      name: opponentName,
       color: opposite(myColor),
       playerName,
       playerColor: myColor,
       actions: state.controls.root
     });
+  }
+
+  /** Mount a stored game (record: id, ruleset, myColor, log, macs) and restore the session onto it. */
+  function mountGame(record, remote, { opponentName, myName }) {
+    state.gameId = record.id;
+    mountControls(remote, { opponentName, myColor: record.myColor, playerName: myName });
+    setGameHash(record.id, { locationRef, historyRef });
+    session.restore({ ruleset: record.ruleset, humanColor: record.myColor, log: record.log, macs: record.macs, opponent: remote });
+    onGameStarted();
+  }
+
+  function installRemoteControls(remote, { peerName, myColor, playerName = state.name }) {
+    mountControls(remote, { opponentName: peerName, myColor, playerName });
   }
 
   // One chat controller per game: a reconnect re-attaches the new channel and keeps the conversation (REVIEW §2.5).
@@ -953,26 +948,7 @@ export function createOnline({
       status: "playing"
     }, { myTurn: color === "white" }).record;
     const remote = createOfflineRemote(saved);
-    state.remote = remote;
-    state.gameId = id;
-    if (state.controls) state.controls.dispose();
-    state.controls = new OnlineControls({
-      container: center,
-      i18n,
-      remote,
-      onCopyResume: copyResumeLink,
-      onLeaveLater: () => leaveAndContinueLater(remote)
-    });
-    opponentBar.show({
-      name: "Opponent",
-      color: opposite(color),
-      playerName: state.name,
-      playerColor: color,
-      actions: state.controls.root
-    });
-    setGameHash(id, { locationRef, historyRef });
-    session.restore({ ruleset, humanColor: color, log: [], macs: [], opponent: remote });
-    onGameStarted();
+    mountGame({ id, ruleset, myColor: color, log: [], macs: [] }, remote, { opponentName: "Opponent", myName: state.name });
     startRendezvous(saved, color, context);
     return { id, inviteSecret };
   }
@@ -1262,26 +1238,7 @@ export function createOnline({
       }
       const renderRecord = (saved) => {
         const remote = createOfflineRemote(saved);
-        state.remote = remote;
-        state.gameId = saved.id;
-        if (state.controls) state.controls.dispose();
-        state.controls = new OnlineControls({
-          container: center,
-          i18n,
-          remote,
-          onCopyResume: copyResumeLink,
-          onLeaveLater: () => leaveAndContinueLater(remote)
-        });
-        opponentBar.show({
-          name: saved.opponentName,
-          color: opposite(saved.myColor),
-          playerName: saved.myName || state.name,
-          playerColor: saved.myColor,
-          actions: state.controls.root
-        });
-        setGameHash(saved.id, { locationRef, historyRef });
-        session.restore({ ruleset: saved.ruleset, humanColor: saved.myColor, log: saved.log, macs: saved.macs, opponent: remote });
-        onGameStarted();
+        mountGame(saved, remote, { opponentName: saved.opponentName, myName: saved.myName || state.name });
       };
 
       // Paint the local checkpoint before any sign-in or network request.
