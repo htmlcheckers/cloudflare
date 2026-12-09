@@ -1,5 +1,5 @@
 import { GameState } from "../public/assets/js/core/game-state.js";
-import { applyStep, evaluateOutcome, replay } from "../public/assets/js/core/replay.js";
+import { applyStep, evaluateOutcome, MAX_GAME_STEPS, replay, stepLimitOutcome } from "../public/assets/js/core/replay.js";
 import { RulesEngine } from "../public/assets/js/core/rules-engine.js";
 import { isRuleset } from "../public/assets/js/core/rulesets.js";
 import { fromB64u, sha256Bytes, toB64u } from "../public/assets/js/net/crypto-suite.js";
@@ -7,7 +7,7 @@ import { sanitizeName } from "../public/assets/js/net/protocol.js";
 
 const encoder = new TextEncoder();
 
-export const MAX_LOG_STEPS = 1000;
+export const MAX_LOG_STEPS = MAX_GAME_STEPS;
 export const MAX_RECORD_BYTES = 64 * 1024;
 export const MAX_MAILBOX = 20;
 export const MAILBOX_TTL_MS = 2 * 60 * 1000;
@@ -373,9 +373,7 @@ export class GameRoom {
       if (!applied.keepTurn) {
         outcome = evaluateOutcome(engine, state);
       }
-      if (!outcome && addedLog.length >= MAX_LOG_STEPS) {
-        outcome = { winnerColor: null, reason: "limit" };
-      }
+      if (!outcome) outcome = stepLimitOutcome(addedLog.length);
     }
 
     room.log = addedLog;

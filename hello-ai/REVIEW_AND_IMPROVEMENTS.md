@@ -299,6 +299,7 @@ keepTurn = engine.getCaptureOptions(provisional, to).length > 0 && !crowned;
 ### 4.2 🟠 Still open from the old review
 
 - No draw rules (repetition, N moves without capture or man move). The client plays on while the server ends a game at 1000 steps with reason `limit`; the client's replay has no such rule, so a very long game desyncs. Add the rule to `core/` once and use it in both.
+  **Status: done (step limit).** `MAX_GAME_STEPS` and `stepLimitOutcome()` live in `core/replay.js`. The server (`src/game-room.js`) and the client (`app/game-session.js`, `replay()`) both use them, and the presenter shows `limit` as a draw. Test: "the step limit draws the game" in `tests/replay.test.js`. Repetition and N-move draw rules stay open: they change results, so the thresholds need a decision.
 - "Hard" is a one-ply greedy heuristic on the main thread; `scoreMove` does not reward the capture itself. `ComputerOpponent.#step` throws inside a timer on an illegal move, so the game silently stalls: catch, fall back to a random legal move.
   **Status: done (illegal-move fallback).** `ComputerOpponent` retries once with a random legal move and ends the game if none is left. Test: "an illegal computer choice falls back" in `tests/online-game.test.js`. The other bullets stay open.
 - White moves first in both rulesets (British normally starts with Black). Decide and document.

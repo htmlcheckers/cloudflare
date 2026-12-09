@@ -85,6 +85,14 @@ export function evaluateOutcome(engine, state) {
   return null;
 }
 
+/** Longest game the server accepts. Reaching it ends the game as a draw (`reason: "limit"`). */
+export const MAX_GAME_STEPS = 1000;
+
+/** `{ winnerColor: null, reason: "limit" }` once `stepCount` reaches MAX_GAME_STEPS, else null. */
+export function stepLimitOutcome(stepCount) {
+  return stepCount >= MAX_GAME_STEPS ? { winnerColor: null, reason: "limit" } : null;
+}
+
 /**
  * Replay a full step log `[[from, to], ...]` from the initial position of
  * `ruleset`. Throws if any step is malformed, illegal, or follows game over.
@@ -112,6 +120,7 @@ export function replay(ruleset = DEFAULT_RULESET, log = []) {
       turnsPlayed += 1;
       outcome = evaluateOutcome(engine, state);
     }
+    if (!outcome) outcome = stepLimitOutcome(i + 1);
     history.push({
       color: result.color,
       from: move.from,

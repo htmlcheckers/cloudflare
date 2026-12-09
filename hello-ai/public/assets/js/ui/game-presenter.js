@@ -176,7 +176,7 @@ export class GamePresenter {
         "div",
         { class: "game-over-card" },
         el("h2", { id: "game-over-title" }, t("gameOver")),
-        el("p", {}, winnerColor ? t(winnerColor === "white" ? "whiteWins" : "blackWins") : t(reason === "draw" ? "drawGame" : "gameAborted")),
+        el("p", {}, winnerColor ? t(winnerColor === "white" ? "whiteWins" : "blackWins") : t(reason === "draw" || reason === "limit" ? "drawGame" : "gameAborted")),
         el("p", { class: "game-over-score" }, `${persona ? `${persona.firstName} · ` : ""}${t("player")} ${Number(score.player) || 0} · ${t("computer")} ${Number(score.computer) || 0}`),
         noticeEl,
         el("div", { class: "game-over-actions" }, rematchButton, restartButton)
