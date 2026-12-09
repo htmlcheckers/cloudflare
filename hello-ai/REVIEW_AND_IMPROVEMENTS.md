@@ -32,7 +32,7 @@ Top 12 actions, in order:
 | 9 | 🟠 | ~~Peer chat is wiped on every reconnect (2.5)~~ **done** | S |
 | 10 | 🟠 | ~~Layering tests are vacuous on Windows (7.1)~~ **done** | S |
 | 11 | 🟠 | ~~Privacy notice and AI badge still missing (6.4)~~ **done** | S |
-| 12 | 🟠 | Decide the lobby question; then split `online.js` (5, 3.3) | L |
+| 12 | 🟠 | Lobby: keep the mesh (decided, §5); split `online.js` (3.3) | L |
 
 ---
 
@@ -264,6 +264,7 @@ Do this after 2.2 and 3.2, because those two change the same code.
 
   **Status: done (first bullet).** The explicit option is dropped in `joinRoomInvite`; `store.save` derives `myTurn` from the notation. Test: "myTurn is derived from the notation when the caller does not pass it" in `tests/game-store.test.js`. The remaining bullets below are still open.
 - Public host in a hidden tab: `OnlineNode.setVisible(false)` stops the node after 120 s, `this.games.clear()` wipes the hosted listing, and `start()` later creates a **new identity**. The UI still says "Waiting", but the listing is gone. Do not pause while `games.size > 0`, or republish when the node returns online and `state.hostId` is set.
+  **Status: done (no pause while hosting).** `setVisible(false)` re-checks every `hiddenLeaveMs` and does not stop the node while `games` is non-empty. Test: "a hidden tab keeps the node up while it hosts a game" in `tests/net-primitives.test.js`. The other bullets below are still open.
 - `flushOnLeave` also runs on every `visibilitychange: hidden`. Harmless when moves are acked, but it contradicts peer-first for a move sent a moment before the tab switch. Run it on `pagehide` only, plus `visibilitychange` when the channel is not open.
 - `app.js`: `computerGameId` is never cleared after a game ends, so the next computer game reuses and overwrites the previous record. After `resume`, the handler re-saves `opponentName: "Computer"` and `result: null`, losing the persona name. Create a new id on a non-resumed `game:started`.
 - `game:over` handler: the local record is deleted 60 s after confirming even if the peer never confirmed. A peer that was offline and returns after that finds no result delivered (unless the final move was pushed). Keep the local record until the server says `peerConfirmed`, up to the server's 24 h, then drop.
@@ -321,7 +322,7 @@ Alternative: a single `Lobby` Durable Object (SQLite) with `publish(room, name, 
 | Server cost | Greeter + join requests | Polling while the lobby is open |
 | Privacy | Names gossiped to peers | Names visible to server and lobby viewers |
 
-I recommend the Lobby DO, but it is your call. If you keep the mesh, at least fix 2.1 and 3.4.
+I recommend the Lobby DO, but it is your call. **Decision: keep the mesh.** Fix 2.1 (done) and the 3.4 hidden-tab bullet (done).
 
 A second, optional step: Durable Object WebSocket hibernation for room presence and signalling would remove the polling latency of section 2 entirely. The "no WebSocket anywhere" test is a self-imposed rule; revisit it with the privacy change above.
 

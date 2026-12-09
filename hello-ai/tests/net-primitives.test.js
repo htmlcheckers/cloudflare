@@ -141,3 +141,21 @@ test("quick match takes room listings only through the room join", async () => {
   assert.deepEqual(game, { color: "black" });
   assert.equal(joined[0], roomListing);
 });
+
+test("a hidden tab keeps the node up while it hosts a game (REVIEW §3.4)", () => {
+  const timers = [];
+  const clock = { now: () => 0, after: (ms, fn) => { const t = { fn, live: true }; timers.push(t); return () => { t.live = false; }; } };
+  const runDue = () => timers.splice(0).filter((t) => t.live).forEach((t) => t.fn());
+  const node = new OnlineNode({ suite: {}, api: {}, connectors: {}, clock });
+  let stopped = 0;
+  Object.assign(node, { state: "online", games: new Map([["g1", {}]]), stop() { stopped += 1; } });
+  node.cfg.hiddenLeaveMs = 120000;
+  node.setVisible(false);
+  runDue();
+  assert.equal(stopped, 0, "a hosted game keeps the node running");
+  assert.ok(node.hiddenTimer, "the check re-arms while the game is hosted");
+  node.games.clear();
+  runDue();
+  assert.equal(stopped, 1, "without a hosted game the hidden node pauses as before");
+  assert.equal(node.pausedByHidden, true);
+});

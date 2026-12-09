@@ -148,12 +148,18 @@ export class OnlineNode {
         this.start().catch(() => {});
       }
     } else if (!this.hiddenTimer && this.state !== "stopped" && this.state !== "idle") {
-      this.hiddenTimer = this.clock.after(this.cfg.hiddenLeaveMs, () => {
-        this.hiddenTimer = null;
-        this.pausedByHidden = true;
-        this.stop();
-      });
+      this.#armHiddenTimer();
     }
+  }
+
+  #armHiddenTimer() {
+    this.hiddenTimer = this.clock.after(this.cfg.hiddenLeaveMs, () => {
+      this.hiddenTimer = null;
+      // stop() clears the hosted listing and a return would mint a new identity, so a hosted game keeps the node up.
+      if (this.games.size > 0) return this.#armHiddenTimer();
+      this.pausedByHidden = true;
+      this.stop();
+    });
   }
 
   // --- bootstrap and upkeep ----------------------------------------------------
