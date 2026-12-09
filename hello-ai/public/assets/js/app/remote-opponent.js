@@ -110,6 +110,11 @@ export class RemoteOpponent {
     this.selfOffline = Boolean(offline);
   }
 
+  /** True while the peer channel is still open and can carry moves. */
+  isChannelOpen() {
+    return this.channel.readyState === "open";
+  }
+
   setConnectivityOffline(offline) {
     this.setSelfOffline(offline);
   }

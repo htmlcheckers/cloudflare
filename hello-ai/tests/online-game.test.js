@@ -343,6 +343,13 @@ test("probe() declares a silent peer lost after probeMs instead of waiting for d
   channels.forEach((c) => c.close());
 });
 
+test("isChannelOpen() follows the channel state (REVIEW §3.4)", async () => {
+  const { white, channels } = makePair();
+  assert.equal(white.remote.isChannelOpen(), true);
+  channels[0].close();
+  assert.equal(white.remote.isChannelOpen(), false);
+});
+
 test("probe() keeps a responsive peer alive", async () => {
   let t = 0;
   const { white, black } = makePair("british", { remote: { now: () => t, pingMs: 10000, deadMs: 25000, probeMs: 3000 } });

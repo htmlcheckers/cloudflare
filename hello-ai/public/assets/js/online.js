@@ -364,8 +364,14 @@ export function createOnline({
     win.addEventListener("pagehide", state.pagehideHandler);
   }
   if (doc && typeof doc.addEventListener === "function") {
+    // A hidden tab keeps an open channel alive, so the server copy is only pushed when the channel is gone.
     state.flushVisibilityHandler = () => {
-      if (doc.visibilityState === "hidden") flushOnLeave();
+      if (doc.visibilityState !== "hidden") return;
+      if (state.remote && typeof state.remote.isChannelOpen === "function" && state.remote.isChannelOpen()) {
+        store.flush();
+        return;
+      }
+      flushOnLeave();
     };
     doc.addEventListener("visibilitychange", state.flushVisibilityHandler);
   }

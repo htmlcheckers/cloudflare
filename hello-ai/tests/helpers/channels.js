@@ -1,6 +1,9 @@
 /** Two connected in-memory channels with asynchronous, ordered delivery. */
 export function channelPair({ drop = () => false } = {}) {
-  const make = () => ({ onmessage: null, onclose: null, closed: false, peer: null, sent: [] });
+  const make = () => ({
+    onmessage: null, onclose: null, closed: false, peer: null, sent: [],
+    get readyState() { return this.closed ? "closed" : "open"; }
+  });
   const a = make();
   const b = make();
   a.peer = b;
