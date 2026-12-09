@@ -417,12 +417,12 @@ Every `#sync` runs `#save(room)`: `JSON.stringify` of the whole room (log, macs,
 ## 8. UI and accessibility (old items still open)
 
 - The board is mouse/touch only (no keyboard, no ARIA). The prompt targets people who may have disabilities.
-- `menu.js` still uses `div`s with `onclick` for `#close-menu`, `#rules-back`, `#reset-score`. Use `<button>`.
+- `menu.js` still uses `div`s with `onclick` for `#close-menu`, `#rules-back`, `#reset-score`. Use `<button>`.  **Status: done.** `#close-menu`, `#rules-back` (both menus) and `#reset-score` are `<button type="button">` with an `aria-label`, reset to their previous look in `style.css`. Test: the results check in `ui.smoke.test.js`.
 - The game-over dialog and the lobby have `role="dialog"` but no focus trap, no Escape, no inert background.
 - The chat input is locked while the bot "types" and unlocks on any bot message.
 - `Menu` does not subscribe to language changes; `LobbyView` and `OnlineControls` do not refresh on `i18n.onChange` (U12). Add the locale parity test (en vs fr key sets).
 - Fullscreen error handling overwrites `#messages`; hide the button when `document.fullscreenEnabled` is false.
-- `SoundService.play()` does not restart an already playing clip; set `currentTime = 0`.
+- `SoundService.play()` does not restart an already playing clip; set `currentTime = 0`.  **Status: done.** `play()` resets `currentTime` before playing. Test: `tests/sound.test.js`.
 
 ---
 

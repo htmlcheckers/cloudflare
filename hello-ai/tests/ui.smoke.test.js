@@ -269,6 +269,9 @@ test("options menu: highlight toggle + language; results menu migrates legacy sc
   click(dom, doc.getElementById("results"));
   assert.match(doc.getElementById("player-score").textContent, /Player\s+3/);
   assert.match(doc.getElementById("computer-score").textContent, /Computer\s+5/);
+  for (const id of ["reset-score", "rules-back"]) {
+    assert.equal(doc.getElementById(id).tagName, "BUTTON", `${id} is a button (REVIEW §8)`);
+  }
   click(dom, doc.getElementById("reset-score"));
   assert.match(doc.getElementById("player-score").textContent, /0/);
   click(dom, doc.getElementById("rules-back"));

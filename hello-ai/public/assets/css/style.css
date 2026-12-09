@@ -1116,6 +1116,19 @@ p {
 #reset-score {
   cursor: pointer;
 }
+/* the menu controls are buttons now: drop their default chrome so they look as before */
+#close-menu,
+#rules-back,
+#reset-score {
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  line-height: inherit;
+  letter-spacing: inherit;
+  text-align: inherit;
+}
 #reset-score:hover {
   color: black;
 }

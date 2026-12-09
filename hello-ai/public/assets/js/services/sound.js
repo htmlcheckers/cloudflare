@@ -29,7 +29,9 @@ export class SoundService {
     if (!this.enabled || !SOURCES[type]) return;
     try {
       if (!this.audio.has(type)) this.audio.set(type, this.createAudio(SOURCES[type]));
-      const playPromise = this.audio.get(type).play();
+      const clip = this.audio.get(type);
+      clip.currentTime = 0; // restart a clip that is still playing
+      const playPromise = clip.play();
       if (playPromise && typeof playPromise.catch === "function") {
         playPromise.catch((error) => console.debug("Audio playback was blocked:", error));
       }
