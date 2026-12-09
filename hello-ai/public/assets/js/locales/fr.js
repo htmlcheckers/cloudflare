@@ -162,7 +162,6 @@ export const fr = {
   onlineResumeOffline: "Le serveur est inaccessible. Vous pouvez continuer depuis la partie enregistrée sur cet appareil.",
   onlineResumeWaiting: "En attente de la reconnexion de votre adversaire. Les coups sont enregistrés et synchronisés dès que possible.",
   onlineResumeConnecting: "Reconnexion à votre adversaire…",
-  onlineResumeMovesPending: "Votre coup est enregistré et en attente de synchronisation.",
   onlineResumeFastForward: "Votre adversaire a joué pendant votre absence.",
   onlineResumeConflict: "Cette partie diffère de la copie du serveur. Les deux copies ont été conservées et aucun coup ne peut être joué.",
   gameFrozen: "Les coups sont suspendus tant que la partie enregistrée n’est pas résolue.",
@@ -176,6 +175,5 @@ export const fr = {
   onlineMovePending: "Coup en attente",
   onlineLeaveContinue: "Quitter et continuer plus tard",
   onlineLeaveContinued: "Votre partie est enregistrée. Elle reprendra à votre retour.",
-  onlineOpponentAwayMoveSaved: "Votre adversaire est absent. Ce coup est enregistré et sera envoyé dès que possible.",
   capturedCount: "Pièces capturées : {count}"
 };

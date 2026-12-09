@@ -162,7 +162,6 @@ export const en = {
   onlineResumeOffline: "The server could not be reached. You can continue from this device’s saved game.",
   onlineResumeWaiting: "Waiting for your opponent to reconnect. Moves are saved and synced when possible.",
   onlineResumeConnecting: "Reconnecting to your opponent…",
-  onlineResumeMovesPending: "Your move is saved and waiting to sync.",
   onlineResumeFastForward: "Your opponent moved while you were away.",
   onlineResumeConflict: "This game differs from the server copy. Both copies were kept and no moves can be played.",
   gameFrozen: "Moves are paused until the saved game is resolved.",
@@ -176,6 +175,5 @@ export const en = {
   onlineMovePending: "Move pending",
   onlineLeaveContinue: "Leave and continue later",
   onlineLeaveContinued: "Your game is saved. It will continue when you return.",
-  onlineOpponentAwayMoveSaved: "Your opponent is away. This move is saved and will be sent when possible.",
   capturedCount: "Pieces captured: {count}"
 };

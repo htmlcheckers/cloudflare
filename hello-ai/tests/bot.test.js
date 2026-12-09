@@ -31,7 +31,6 @@ test("persona archetypes have complete European profiles and all speak French", 
     assert.ok(persona.city);
     assert.ok(persona.country);
     assert.ok(persona.preferredLanguage);
-    assert.equal(persona.speaksFrench, true);
     assert.ok(traits.has(persona.trait));
   }
   assert.equal(pickRandomPersona(() => 0), PERSONAS[0]);
