@@ -70,6 +70,7 @@ export const en = {
   chatPersonaFallback: "Opponent",
   chatAiBadge: "AI",
   chatForget: "Forget me",
+  chatAiNotice: "Replies come from an AI model. Your messages and a short summary of this game are sent to an AI provider through the game server. The server does not store them.",
   onlineLobby: "Online lobby",
   onlinePlayNow: "Play now",
   onlineHostGame: "Host a game",

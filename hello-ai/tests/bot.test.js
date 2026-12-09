@@ -188,3 +188,28 @@ test("French pack lines do not mix tu and vous forms (REVIEW §6.4)", async () =
   const mixed = lines.filter((l) => tuForms.test(l) && vousForms.test(l));
   assert.deepEqual(mixed, []);
 });
+
+// REVIEW §6.4: the AI notice is shown when chat goes to the LLM endpoint, and not otherwise.
+test("chat start shows the AI notice only when an LLM endpoint is configured (REVIEW §6.4)", async () => {
+  const { ChatController } = await import("../public/assets/js/chat/chat-controller.js");
+  const { EventBus } = await import("../public/assets/js/services/event-bus.js");
+  const run = (aiNotice) => {
+    const notices = [];
+    const panel = {
+      clear() {}, activate() {}, setPending() {}, setPersona() {}, addDivider() {},
+      showThinking() {}, focusIfOpen() {}, onSubmit() {}, onForget() {},
+      addMessage(text, author) { notices.push([text, author]); }
+    };
+    const chat = new ChatController({
+      bus: new EventBus(), panel, aiNotice,
+      i18n: { language: "en", onChange() {}, t: (k) => k },
+      contextBuilder: { build: () => ({}) },
+      createBot: () => ({ name: "Lucas", recentTranscript: () => [], start: () => false, destroy() {}, startPlayerTurnTimer() {} })
+    });
+    chat.start();
+    chat.dispose?.();
+    return notices;
+  };
+  assert.deepEqual(run(true), [["chatAiNotice", "system"]]);
+  assert.deepEqual(run(false), []);
+});

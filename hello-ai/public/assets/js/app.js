@@ -203,6 +203,7 @@ export function createApp({
     bus,
     panel,
     i18n,
+    aiNotice: Boolean(config && config.llmEndpoint),
     contextBuilder,
     isActive: () => session.opponentKind === "computer",
     createBot: (options) =>

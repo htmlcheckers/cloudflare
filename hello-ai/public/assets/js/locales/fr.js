@@ -70,6 +70,7 @@ export const fr = {
   chatPersonaFallback: "Adversaire",
   chatAiBadge: "IA",
   chatForget: "Oublie-moi",
+  chatAiNotice: "Les réponses viennent d'un modèle d'IA. Vos messages et un bref résumé de cette partie sont envoyés à un fournisseur d'IA via le serveur du jeu. Le serveur ne les conserve pas.",
   onlineLobby: "Salon en ligne",
   onlinePlayNow: "Jouer maintenant",
   onlineHostGame: "Créer une partie",

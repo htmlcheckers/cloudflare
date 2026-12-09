@@ -355,8 +355,9 @@ Every `#sync` runs `#save(room)`: `JSON.stringify` of the whole room (log, macs,
 - `onlinePrivacyNotice` (EN and FR) does not mention that names, seat data and pending moves are stored on Cloudflare for up to 14 days. The wording is already written in `docs/persistence-decisions.md` §3; apply it now (G14 is not done).
   **Status: done.** Both locales carry the §3 wording (moves that could not be delivered and the chosen name, 14 days, chat not stored).
 - The companion shows a human first name and city with no "AI" badge, and `forgetPlayer()` is not reachable from the UI (old items 2.3 and U11). Add the badge and a "Forget me" button.
+  **Status: done** (`chat-ai-badge` and `chat-forget` are wired in `app.js`).
 - `player-memory.js` still claims `publicProfile()` is the only data that leaves the browser. The summary, hot messages, persona and game context also leave. Fix the comment and the notice.
-  **Status: comment fixed** (`publicProfile()` is the memory part of the context). The notice wording for the summary and hot messages is still open.
+  **Status: done.** The comment is fixed. When `llmEndpoint` is configured, the chat shows `chatAiNotice` (EN/FR) at the start of each conversation: replies come from an AI model, messages and a short game summary go to an AI provider through the server, and the server does not store them. Test: "chat start shows the AI notice only when an LLM endpoint is configured" in `tests/bot.test.js`.
 - `chat-context` sends `game.position` (full notation) and the last four moves; the prompt only uses the last move, material and score. Drop `position` and extra moves.
   **Status: done.** `position` is removed and only the last move is sent. Test: `tests/ui.smoke.test.js` asserts one move and no `position`.
 - The scripted French safety text mixes registers and has grammar errors in the most sensitive message: `"Si vous penses à vous faire du mal, appelle le 3114..."`. Also: `botWin.supportive` "quand vous veux", `botLose.nervous` "vous le mérites". The prompt says to use "vous", the pack uses "tu" in many lines. Pick one register and add a pack lint test (no mixed `vous` + `tu` forms within a line).

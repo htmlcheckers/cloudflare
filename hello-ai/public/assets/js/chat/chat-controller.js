@@ -11,8 +11,9 @@ import { PERSONAS, pickRandomPersona } from "./bot/personas.js";
  * snapshot, see app/chat-context.js) and through the typed events below.
  */
 export class ChatController {
-  constructor({ bus, panel, i18n, createBot, contextBuilder, selectPersona = pickRandomPersona, isActive = () => true }) {
+  constructor({ bus, panel, i18n, createBot, contextBuilder, selectPersona = pickRandomPersona, isActive = () => true, aiNotice = false }) {
     this.panel = panel;
+    this.aiNotice = aiNotice;
     this.i18n = i18n;
     this.createBot = createBot;
     this.contextBuilder = contextBuilder;
@@ -54,6 +55,7 @@ export class ChatController {
     this.turnAccumulator = null;
     this.panel.clear();
     this.panel.activate();
+    if (this.aiNotice) this.panel.addMessage(this.i18n.t("chatAiNotice"), "system");
     this.#setPending(true);
 
     this.persona = this.nextPersona || (this.personaChoice === "random"
