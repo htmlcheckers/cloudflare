@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { GameRoom } from "../src/game-room.js";
-import { toB64u } from "../public/assets/js/net/crypto-suite.js";
-import { makeEnv, workerFetch } from "./helpers/worker-env.js";
+import { createSuite, toB64u } from "../public/assets/js/net/crypto-suite.js";
+import { makeEnv, workerFetch, clientFor } from "./helpers/worker-env.js";
 
 async function mac(secret, gameId, rev, from, to) {
   const key = await crypto.subtle.importKey(
@@ -365,4 +365,98 @@ test("G5 wrong secrets and missing seats return 403; alarm deletes expired rooms
   await state.storage.put("game", stored);
   await gameRooms.get(id).alarm();
   assert.equal(await state.storage.get("game"), undefined);
+});
+
+test("H1 frequent polls that change nothing skip the full write; a poll after 15 s or a mailbox change still writes", async () => {
+  const { env, gameStates } = await makeEnv();
+  const id = "h1polls0001";
+  const hostSecret = "host-seat-secret-h1-123456";
+  const inviteSecret = "invite-secret-h1-123456";
+  const inviteHash = toB64u(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(inviteSecret))));
+  const room = await roomFor(env, id);
+  await postRoom(room, "create", {
+    id,
+    ruleset: "british",
+    mode: "live",
+    seats: { white: { name: "Host", secret: hostSecret } },
+    inviteSecretHash: inviteHash,
+    _now: 1000
+  });
+  const handle = gameStates.get(id);
+  let puts = 0;
+  const put = handle.storage.put;
+  handle.storage.put = async (...args) => {
+    puts += 1;
+    return put.apply(handle.storage, args);
+  };
+  const poll = (now) => postRoom(room, "sync", { seat: "white", secret: hostSecret, haveRev: 0, _now: now });
+
+  // Three polls one second apart: the first is past the 15 s window, so it writes; the next two are skipped.
+  assert.equal((await poll(20000)).status, 200);
+  assert.equal(puts, 1);
+  assert.equal((await poll(21000)).status, 200);
+  assert.equal((await poll(22000)).status, 200);
+  assert.equal(puts, 1);
+  assert.equal((await handle.storage.get("game")).seats.white.lastSeenAt, 20000);
+
+  // A poll 15 s after the last stored heartbeat writes again, which moves the stored lastSeenAt and expiry.
+  assert.equal((await poll(35000)).status, 200);
+  assert.equal(puts, 2);
+  assert.equal((await handle.storage.get("game")).seats.white.lastSeenAt, 35000);
+  assert.equal(await handle.storage.getAlarm(), 35000 + 3600 * 1000);
+
+  // Creator still polls within the window after that write: no extra write.
+  assert.equal((await poll(36000)).status, 200);
+  assert.equal(puts, 2);
+
+  // A signal sits in the mailbox. Polls skip the write until the mailbox TTL drops it,
+  // because that pruning is the state change a plain poll has to persist.
+  const guestSecret = "guest-seat-secret-h1-123456";
+  const joined = await postRoom(room, "join", { inviteSecret, seatSecret: guestSecret, name: "Guest", _now: 36400 });
+  assert.equal(joined.status, 200);
+  const sig = await postRoom(room, "signal", { seat: "black", secret: guestSecret, enc: "x".repeat(8), _now: 36500 });
+  assert.equal(sig.status, 200);
+  const putsBeforeSignalPoll = puts;
+  assert.equal((await poll(37000)).status, 200);
+  assert.equal(puts, putsBeforeSignalPoll);
+  // Two minutes later the signal expires; the poll that prunes it writes.
+  assert.equal((await poll(36500 + 2 * 60 * 1000 + 1000)).status, 200);
+  assert.equal(puts, putsBeforeSignalPoll + 1);
+  assert.equal((await handle.storage.get("game")).mailbox.length, 0);
+});
+
+test("H2 the Worker sets the room clock; a client-supplied _now in the body is ignored", async () => {
+  const { env, keys, gameStates } = await makeEnv();
+  const id = "h2clock0001";
+  const hostSecret = "host-seat-secret-h2-123456";
+  const inviteSecret = "invite-secret-h2-123456";
+  const inviteHash = toB64u(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(inviteSecret))));
+  const { client, suite } = clientFor(env, keys);
+  const identity = await suite.generateIdentity();
+  await client.session({ sp: identity.sp, ap: identity.ap });
+  const auth = { Authorization: `Bearer ${client.token}` };
+  const call = workerFetch(env, { now: () => 5000 });
+  const withAuth = (init = {}) => ({ ...init, headers: { ...auth, ...(init.headers || {}) } });
+  const created = await call("/api/games", withAuth({
+    method: "POST",
+    body: JSON.stringify({
+      id,
+      ruleset: "british",
+      mode: "live",
+      seats: { white: { name: "Host", secret: hostSecret } },
+      inviteSecretHash: inviteHash,
+      _now: 999999999999
+    })
+  }));
+  assert.equal(created.status, 200);
+  const state = gameStates.get(id);
+  assert.equal((await state.storage.get("game")).createdAt, 5000);
+
+  const polled = await call(`/api/games/${id}/sync`, withAuth({
+    method: "POST",
+    body: JSON.stringify({ seat: "white", secret: hostSecret, haveRev: 0, _now: 999999999999 })
+  }));
+  assert.equal(polled.status, 200);
+  assert.equal((await polled.json()).now, 5000);
+  assert.equal((await state.storage.get("game")).seats.white.lastSeenAt, 5000);
 });

@@ -356,6 +356,8 @@ A second, optional step: Durable Object WebSocket hibernation for room presence 
 
 Every `#sync` runs `#save(room)`: `JSON.stringify` of the whole room (log, macs, mailbox, up to 64 KB), a storage `put` of that value, and `setAlarm`. At one poll per 5 s per seat this is a large write for what is a heartbeat. Keep `lastSeenAt` in its own tiny key, write it at most every 15 to 20 s, and recompute the alarm only when expiry inputs changed. Do not trust `_now` from the body outside tests (the Worker overwrites it today; keep that, and add a test).
 
+**Status: done.** A heartbeat poll that changes nothing else (same cert, no confirm, no both-synced, no mailbox change) and falls within 15 s of the last written `lastSeenAt` now returns without `put` or `setAlarm`. Any poll after 15 s still writes and re-arms the alarm, so retention is unchanged. A separate `lastSeenAt` key was not used: the throttle gets most of the saving with less storage churn. The `_now` rule is kept: the Worker overwrites the body's `_now`. Tests: "H1 frequent polls that change nothing skip the full write" (`tests/games.test.js`, fails on HEAD) and "H2 the Worker sets the room clock" (guards the existing trust boundary; passes on HEAD too).
+
 ### 6.3 🟠 Browser hardening
 
 - `index.html` still loads Font Awesome 4.7 CSS and Font Awesome 5.0.6 JS from third parties, no SRI, no CSP, and `<meta charset>` after an inline script. You use about four icons; inline them. Add a CSP header in the Worker (`script-src 'self'`, `connect-src 'self'`, the Turnstile origin when added). Seat secrets live in `localStorage`, so XSS equals account takeover; CSP is the backstop.

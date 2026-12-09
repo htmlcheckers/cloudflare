@@ -11,6 +11,7 @@ export const MAX_LOG_STEPS = MAX_GAME_STEPS;
 export const MAX_RECORD_BYTES = 64 * 1024;
 export const MAX_MAILBOX = 20;
 export const MAILBOX_TTL_MS = 2 * 60 * 1000;
+const HEARTBEAT_WRITE_MS = 15 * 1000;
 export const ACTIVE_RETENTION_MS = 14 * 24 * 3600 * 1000;
 export const OVER_RETENTION_MS = 7 * 24 * 3600 * 1000;
 export const CONFIRMED_RETENTION_MS = 24 * 3600 * 1000;
@@ -405,12 +406,16 @@ export class GameRoom {
     const currentRev = Number.isInteger(room.rev) ? room.rev : 0;
     const signalSince = Number.isInteger(body.signalSince) && body.signalSince >= 0 ? body.signalSince : 0;
     const seat = room.seats[body.seat];
+    const previousSeen = seat.lastSeenAt;
+    const previousCert = seat.cert;
     seat.lastSeenAt = now;
     if (body.presence && typeof body.presence.cert === "string") {
       seat.cert = body.presence.cert.slice(0, 1200);
     }
 
+    const mailboxSize = Array.isArray(room.mailbox) ? room.mailbox.length : 0;
     this.#pruneMailbox(room, now);
+    const mailboxChanged = room.mailbox.length !== mailboxSize;
     const confirmedSync = body.confirmSync === true && hasSnapshot && haveRev === currentRev;
     room.synced = room.synced || {};
     if (confirmedSync) room.synced[body.seat] = haveRev;
@@ -464,6 +469,19 @@ export class GameRoom {
       room.drawOffer = null;
       room.synced = {};
     }
+    // A plain poll that only refreshes lastSeenAt does not need a full write: the
+    // stored copy is at most HEARTBEAT_WRITE_MS old, and the expiry alarm is
+    // re-armed by the next real write, so the room lives on the same schedule.
+    const heartbeatOnly =
+      !confirmedSync &&
+      !bothSynced &&
+      !mailboxChanged &&
+      seat.cert === previousCert &&
+      Number.isFinite(previousSeen) &&
+      now >= previousSeen &&
+      now - previousSeen < HEARTBEAT_WRITE_MS;
+    if (heartbeatOnly) return Response.json(response);
+
     const saved = await this.#save(room, now);
     if (!saved.ok) return Response.json({ error: saved.error }, { status: saved.status });
     return Response.json(response);
