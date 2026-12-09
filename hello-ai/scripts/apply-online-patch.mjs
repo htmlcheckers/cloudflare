@@ -17,6 +17,7 @@ export const NEW_MODULES = [
   "online/rendezvous.js",
   "online/hosting.js",
   "online/joining.js",
+  "online/resume.js",
   "app/opponent.js",
   "app/remote-opponent.js",
   "app/move-outbox.js",

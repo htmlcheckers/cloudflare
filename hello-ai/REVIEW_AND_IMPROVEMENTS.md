@@ -32,7 +32,7 @@ Top 12 actions, in order:
 | 9 | 🟠 | ~~Peer chat is wiped on every reconnect (2.5)~~ **done** | S |
 | 10 | 🟠 | ~~Layering tests are vacuous on Windows (7.1)~~ **done** | S |
 | 11 | 🟠 | ~~Privacy notice and AI badge still missing (6.4)~~ **done** | S |
-| 12 | 🟠 | Lobby: keep the mesh (decided, §5); split `online.js` (3.3) | L |
+| 12 | 🟠 | ~~Lobby: keep the mesh (decided, §5); split `online.js` (3.3)~~ **done** | L |
 
 ---
 
@@ -242,7 +242,7 @@ setGameHash(...); session.restore(...); onGameStarted();
 
 (in `joinRoomInvite`, `createHostedRoom`, `resume.renderRecord`, `installRemoteControls`). Also two copies of the connector/ICE setup (`ensureNode`, `ensureGameContext`).
 
-**Status:** the four copies are now `mountControls` and `mountGame` in `online.js`. The connector/ICE copies are now `newBootstrapClient` and `newGameConnectors`. Module split in five steps: (1) invite parsing, error keys, pending-invite storage and `clock`/`opposite` moved to `online/invite.js` and `online/util.js`, done; (2) session (bootstrap client, mesh node, games client, rendezvous context) moved to `online/session.js`, done; (3) mount, remote, rematch moved to `online/mount.js`, `online/remote.js`, `online/rematch.js`, done; (4) rendezvous, hosting, joining moved to `online/rendezvous.js`, `online/hosting.js`, `online/joining.js`, done; (5) resume and entry. Still open: step 5.
+**Status: done.** The four mount copies are `mountControls` and `mountGame`, and the connector/ICE copies are `newBootstrapClient` and `newGameConnectors`. The module split was done in five steps, each a factory with explicit dependencies: `online/invite.js` and `online/util.js`; `online/session.js`; `online/mount.js`, `online/remote.js`, `online/rematch.js`; `online/rendezvous.js`, `online/hosting.js`, `online/joining.js`; `online/resume.js`. `online.js` went from about 800 lines to 497 and keeps the `createOnline()` entry, the closure state, and the page-level listeners. The entry stays at `online.js` because `app.js` and about ten tests import it. The suggested `game-connection.js`/`game-mount.js` names were not used: `mount.js` and `remote.js` cover them. Unit tests cover the online paths (270 pass); the E2E suite does not reach them.
 
 Suggested split:
 
