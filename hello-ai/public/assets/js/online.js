@@ -14,8 +14,10 @@ import { createResumeOps } from "./online/resume.js";
 import { LobbyView } from "./ui/lobby-view.js";
 import { OpponentBar } from "./ui/opponent-bar.js";
 
-// How long a finished game stays in local storage after this seat confirmed, if the peer never confirms.
-const FINISHED_CONFIRM_GRACE_MS = 60 * 1000;
+// After this seat confirmed a finished game, ask the server again this often until the peer confirms.
+const FINISHED_CONFIRM_RETRY_MS = 5 * 60 * 1000;
+// The server keeps a confirmed room for 24 h (CONFIRMED_RETENTION_MS); no point asking longer.
+const FINISHED_CONFIRM_MAX_MS = 24 * 3600 * 1000;
 
 /**
  * Online play wiring (composition of the lobby, the mesh node and the game).
@@ -402,20 +404,28 @@ export function createOnline({
   }
 
   // The result is on screen. Confirm so the server can delete the room once both seats confirm.
-  // The local record goes when the peer confirmed, or after a grace period.
+  // The local record stays until the server reports peerConfirmed or the room is gone, up to 24 h.
   function confirmFinishedGame(record) {
     if (!state.games || !record.seatSecret || !record.myColor) return;
-    const forget = () => store.remove(record.id);
-    const timer = setTimeout(forget, FINISHED_CONFIRM_GRACE_MS);
-    state.games.confirm(record.id, { seat: record.myColor, secret: record.seatSecret }).then(
-      (result) => {
-        if (result && result.peerConfirmed) {
-          clearTimeout(timer);
-          forget();
+    const deadline = Date.now() + FINISHED_CONFIRM_MAX_MS;
+    const retry = () => {
+      if (Date.now() >= deadline) return store.remove(record.id);
+      setTimeout(attempt, FINISHED_CONFIRM_RETRY_MS);
+    };
+    const attempt = () => {
+      state.games.confirm(record.id, { seat: record.myColor, secret: record.seatSecret }).then(
+        (result) => {
+          if (result && result.peerConfirmed) store.remove(record.id);
+          else retry();
+        },
+        (error) => {
+          // 404/410: the room is already deleted, so nothing is left to wait for.
+          if (error && (error.status === 404 || error.status === 410)) store.remove(record.id);
+          else retry();
         }
-      },
-      () => {}
-    );
+      );
+    };
+    attempt();
   }
 
   const api = {

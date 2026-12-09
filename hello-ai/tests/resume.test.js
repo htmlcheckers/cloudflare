@@ -348,3 +348,56 @@ test("isReplayable rejects unknown rulesets and illegal or malformed logs (REVIE
   assert.equal(isReplayable({ ruleset: "british", log: "not-an-array" }), false);
   assert.equal(isReplayable(null), false);
 });
+
+test("a finished game stays local until the peer confirms, then is dropped (REVIEW §3.4)", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const dom = new JSDOM(`<!doctype html><body><div id="game"></div><div id="center"></div></body>`, {
+    url: "https://game.test/#game=finish-keep-01", pretendToBeVisual: true
+  });
+  const doc = dom.window.document;
+  const previousDocument = globalThis.document;
+  globalThis.document = doc;
+  const storage = createStorage(() => memoryBackend());
+  const store = createGameStore({ storage });
+  const id = "finish-keep-01";
+  const white = "white-seat-secret-123456";
+  const black = "black-seat-secret-123456";
+  store.save({
+    id, mode: "live", ruleset: "british", myColor: "white",
+    myName: "Ann", opponentName: "Bob", seatSecret: white,
+    log: [], macs: [], rev: 0, notation: "w initial", outbox: []
+  });
+  const { env } = await makeEnv();
+  await postGameRoom(env, id, "create", {
+    id, ruleset: "british", mode: "live",
+    seats: { white: { name: "Ann", secret: white }, black: { name: "Bob", secret: black } }
+  });
+  const settle = async () => { for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r)); };
+  const bus = new EventBus();
+  const session = new GameSession({ bus, scheduler: manualScheduler() });
+  const online = createOnline({
+    doc, config: {}, session, bus,
+    i18n: { language: "en", onChange() {}, t: (key) => key },
+    panel: {}, gameEl: doc.getElementById("game"), center: doc.getElementById("center"), storage,
+    fetchImpl: workerFetch(env), RTC: makeFakeRtc().FakePC,
+    locationRef: dom.window.location, historyRef: dom.window.history, gameStore: store
+  });
+  try {
+    assert.deepEqual(await online.resume(id), { ok: true, id });
+    session.finish("computer", "resign");
+    await settle();
+    assert.equal(store.get(id).status, "over");
+    t.mock.timers.tick(61 * 1000);
+    await settle();
+    assert.ok(store.get(id), "the record survives the old 60 s window while the peer has not confirmed");
+    await postGameRoom(env, id, "confirm", { seat: "black", secret: black });
+    t.mock.timers.tick(5 * 60 * 1000);
+    await settle();
+    assert.equal(store.get(id), null, "the record is dropped once the server reports peerConfirmed");
+  } finally {
+    online.stop();
+    session.dispose();
+    globalThis.document = previousDocument;
+    dom.window.close();
+  }
+});
