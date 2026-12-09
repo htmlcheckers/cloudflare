@@ -5,6 +5,7 @@ import { RemoteOpponent } from "../public/assets/js/app/remote-opponent.js";
 import { EventBus } from "../public/assets/js/services/event-bus.js";
 import { channelPair, settle } from "./helpers/channels.js";
 import { manualScheduler } from "./helpers.js";
+import { PROTOCOL_VERSION } from "../public/assets/js/net/protocol.js";
 
 function makePair(ruleset = "british", options = {}) {
   const [ca, cb] = channelPair(options.channel);
@@ -355,4 +356,30 @@ test("probe() keeps a responsive peer alive", async () => {
   assert.equal(white.remote.lost, null);
   assert.equal(white.events.filter((e) => e.type === "disconnected").length, 0);
   black.remote.dispose(); white.remote.dispose();
+});
+
+test("a hello whose log digest differs from ours is a desync (REVIEW §2.8)", async () => {
+  const { white, black, channels: [, cb] } = makePair();
+  const deliver = cb.onmessage;
+  cb.onmessage = (raw) => deliver(raw.t === "hello" ? { ...raw, digest: "00000000" } : raw);
+  white.session.start();
+  black.session.start();
+  await settle();
+  assert.equal(black.over[0]?.reason, "desync");
+});
+
+test("a peer ahead of us is checked against its digest once the sync steps arrive (REVIEW §2.8)", async () => {
+  const { black, channels: [ca, cb] } = makePair();
+  const probe = makePair().white; // only supplies a legal opening move
+  probe.session.start();
+  const pick = randomMove(probe.session);
+  black.session.start();
+  await settle();
+  ca.send({ t: "hello", v: PROTOCOL_VERSION, ruleset: "british", color: "white", name: "Ann", rev: 1, digest: "00000000", caps: ["ack", "resume"] });
+  await settle();
+  assert.equal(black.over.length, 0, "black waits for the steps before judging the digest");
+  assert.equal(cb.sent.filter((m) => m.t === "sync-request").length, 1);
+  ca.send({ t: "steps", fromRev: 0, steps: [{ from: pick.from, to: pick.to, m: "" }], more: false });
+  await settle();
+  assert.equal(black.over[0]?.reason, "desync");
 });

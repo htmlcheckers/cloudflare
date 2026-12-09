@@ -2,6 +2,18 @@ import { PROTOCOL_VERSION, parseGameMessage, sanitizeName } from "../net/protoco
 import { MoveOutbox } from "./move-outbox.js";
 
 /**
+ * A short digest of the first `length` log entries, sent in hello so both sides can
+ * tell whether their histories match (REVIEW §2.8). FNV-1a: it catches honest
+ * divergence, not a deliberate forgery; moves are already checked by the rules engine.
+ */
+function logDigest(log, length) {
+  const text = JSON.stringify(log.slice(0, length));
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+  return (hash >>> 0).toString(16);
+}
+
+/**
  * A human on the other end of a reliable, ordered channel
  * ({ send(obj), close(), onmessage, onclose }). Implements the game protocol:
  * hello, move (with revision and, at the end of a turn, the position notation),
@@ -13,6 +25,7 @@ import { MoveOutbox } from "./move-outbox.js";
  */
 export class RemoteOpponent {
   kind = "remote";
+  #pendingPeerHello = null;
 
   constructor({
     channel,
@@ -212,8 +225,9 @@ export class RemoteOpponent {
           if (msg.rev > session.state.revision) this.#send({ t: "sync-request", fromRev: session.state.revision });
           else if (msg.rev < session.state.revision) this.#sendSteps(msg.rev);
           else if (msg.notation && msg.notation !== session.state.toNotation()) return this.#problem("desync");
-          // The peer holds every move up to its revision, so those moves are delivered.
-          this.moveOutbox.acknowledgeThrough(msg.rev);
+          // The peer's moves are delivered once its log is known to match ours (see #checkPeerHello).
+          this.#pendingPeerHello = { rev: msg.rev, digest: msg.digest };
+          if (!this.#checkPeerHello()) return undefined;
         }
         this.peerName = msg.name;
         return this.onEvent({ type: "hello", name: msg.name });
@@ -275,6 +289,7 @@ export class RemoteOpponent {
       t: "hello", v: PROTOCOL_VERSION, name: this.name,
       ruleset: this.session.ruleset, color: this.session.humanColor,
       gameId: game.gameId, rev: state.revision, notation: state.toNotation(),
+      digest: logDigest(this.session.log, state.revision),
       caps: ["ack", "resume"]
     });
   }
@@ -302,7 +317,25 @@ export class RemoteOpponent {
     }
     if (msg.more) this.#send({ t: "sync-request", fromRev: session.state.revision });
     else if (this.peerCaps.has("ack") && msg.steps.length) this.#send({ t: "ack", rev: session.state.revision });
+    this.#checkPeerHello();
     return undefined;
+  }
+
+  /**
+   * Acknowledges the peer's hello revision once our log reaches it and its digest matches
+   * (REVIEW §2.8). A peer ahead of us is checked after the sync steps arrive. Returns false
+   * after reporting a desync.
+   */
+  #checkPeerHello() {
+    const pending = this.#pendingPeerHello;
+    if (!pending || this.session.state.revision < pending.rev) return true;
+    this.#pendingPeerHello = null;
+    if (pending.digest !== undefined && pending.digest !== logDigest(this.session.log, pending.rev)) {
+      this.#problem("desync");
+      return false;
+    }
+    this.moveOutbox.acknowledgeThrough(pending.rev);
+    return true;
   }
 
   #sendSteps(fromRev) {

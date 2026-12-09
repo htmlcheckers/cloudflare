@@ -175,8 +175,10 @@ Sequence: ping timeout (`lost = "timeout"`), then the channel actually closes. `
 
 - Two identities per player: `ensureNode()` (lobby) and `ensureGameContext()` each create their own `BootstrapClient`, session token, certificate and ICE cache. `state.client` and `state.gameContext` can be overwritten while `state.games` still points at the old client. Use one session per page.
 - `hello` carries `rev` + `notation` and the receiver calls `acknowledgeThrough(msg.rev)` before verifying that the peer's prefix matches ours. Divergent prefixes are only caught when revisions are equal. Put a hash of the log (or the last MAC) in `hello` and compare it before acknowledging.
+  **Status: done.** `hello` carries an optional `digest` (FNV-1a of the first `rev` log entries). The receiver acknowledges the peer's revision only once its own log has reached that revision and the digest matches; otherwise it reports `desync`. An ahead peer is checked after the sync steps arrive. Older peers without `digest` still work. Tests: "a hello whose log digest differs from ours is a desync" and "a peer ahead of us is checked against its digest once the sync steps arrive" in `tests/online-game.test.js`.
 - Server-side `#sync` returns the whole `tail` from `haveRev`; with `haveRev` always `session.snapshot().rev` that is fine, but `joinRoomInvite` and `resume` call it with `haveRev: 0` for up to 1000 steps. OK for now.
 - `Connectivity` treats two 5xx/429 responses as "you are offline" (the banner says so). A Worker outage is not the player being offline. Use a separate `server-unreachable` state, and do not let it hide the opponent's presence in `OpponentBar`.
+  **Status: done.** 408/429/5xx set a separate `server-unreachable` state (`app/connectivity.js`); the banner and opponent presence follow only browser or socket loss. Tests in `tests/connectivity.test.js`.
 - A dropped link detected by the ping needs 10 s ping + 25 s dead time in the worst case. **Done:** `deadMs` is 15 s now that `probe()` exists (`app/remote-opponent.js`).
 
 ### 2.9 Proposed shape: one connection manager
