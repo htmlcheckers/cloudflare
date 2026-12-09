@@ -172,6 +172,7 @@ export const en = {
   onlineResumeUnavailable: "Could not retrieve this saved game from the server.",
   savedGameUnreadable: "That saved game is damaged and was removed. You can start a new game.",
   onlineYouAreOffline: "You are offline. Moves you make are saved on this device and sent when you reconnect.",
+  onlineServerUnreachable: "The game server is not responding. Your moves stay on this device and are sent once it is back.",
   onlineMovePending: "Move pending",
   onlineLeaveContinue: "Leave and continue later",
   onlineLeaveContinued: "Your game is saved. It will continue when you return.",

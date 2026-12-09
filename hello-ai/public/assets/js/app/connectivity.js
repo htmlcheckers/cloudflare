@@ -52,6 +52,10 @@ export class Connectivity {
     return this.state === "offline";
   }
 
+  get isServerUnreachable() {
+    return this.state === "server-unreachable";
+  }
+
   markRequestFailure() {
     this.failures += 1;
     if (!this.getOnLine()) {
@@ -62,6 +66,18 @@ export class Connectivity {
       this.#setState("offline", "self-offline");
       return "offline";
     }
+    return this.state;
+  }
+
+  // A 408/429/5xx answer means the Worker is struggling, not that this player is offline.
+  // It gets its own state so the banner and the opponent presence are left alone (REVIEW §2.8).
+  markServerFailure() {
+    this.failures += 1;
+    if (!this.getOnLine()) {
+      this.#setState("offline", "self-offline");
+      return "offline";
+    }
+    if (this.failures >= this.failureThreshold) this.#setState("server-unreachable", "server-error");
     return this.state;
   }
 

@@ -100,7 +100,7 @@ export function createOnline({
     .then(() => fetchImpl(...args))
     .then((response) => {
       const status = Number(response && response.status) || 0;
-      if (status === 408 || status === 429 || status >= 500) state.connectivity.markRequestFailure();
+      if (status === 408 || status === 429 || status >= 500) state.connectivity.markServerFailure();
       else state.connectivity.markRequestSuccess();
       return response;
     })
@@ -115,11 +115,13 @@ export function createOnline({
     removeEventListener: (type, handler) => win?.removeEventListener?.(type, handler),
     onChange: ({ state: connectivityState }) => {
       const offline = connectivityState === "offline";
+      const unreachable = connectivityState === "server-unreachable";
       opponentBar.setSelfOffline(offline);
       if (state.remote && typeof state.remote.setSelfOffline === "function") state.remote.setSelfOffline(offline);
       if (connectivityBanner) {
-        connectivityBanner.hidden = !offline;
-        connectivityBanner.textContent = offline ? i18n.t("onlineYouAreOffline") : "";
+        connectivityBanner.hidden = !offline && !unreachable;
+        connectivityBanner.textContent = offline ? i18n.t("onlineYouAreOffline")
+          : unreachable ? i18n.t("onlineServerUnreachable") : "";
       }
       if (offline) {
         if (state.controls) state.controls.setNotice("onlineYouAreOffline");

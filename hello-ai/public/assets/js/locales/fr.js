@@ -172,6 +172,7 @@ export const fr = {
   onlineResumeUnavailable: "Impossible de récupérer cette partie depuis le serveur.",
   savedGameUnreadable: "Cette partie sauvegardée est endommagée et a été supprimée. Vous pouvez commencer une nouvelle partie.",
   onlineYouAreOffline: "Vous êtes hors ligne. Les coups joués sont enregistrés sur cet appareil et envoyés à la reconnexion.",
+  onlineServerUnreachable: "Le serveur de jeu ne répond pas. Vos coups restent sur cet appareil et sont envoyés dès son retour.",
   onlineMovePending: "Coup en attente",
   onlineLeaveContinue: "Quitter et continuer plus tard",
   onlineLeaveContinued: "Votre partie est enregistrée. Elle reprendra à votre retour.",
