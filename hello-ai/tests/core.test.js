@@ -5,6 +5,7 @@ import { RulesEngine } from "../public/assets/js/core/rules-engine.js";
 import { applyStep } from "../public/assets/js/core/replay.js";
 import { toSquareNumber } from "../public/assets/js/core/rulesets.js";
 import { chooseMove } from "../public/assets/js/core/ai/index.js";
+import { scoreMove } from "../public/assets/js/core/ai/heuristics.js";
 import { stateFrom, sq } from "./helpers.js";
 
 test("initial positions have the right material", () => {
@@ -92,4 +93,12 @@ test("AI never returns an illegal move and always captures when forced", () => {
   const forced = stateFrom("british", { "5,2": "w", "4,3": "b", "6,5": "w" }, "white");
   const move = chooseMove(engine, forced, "hard");
   assert.equal(move.capture, true);
+});
+
+test("hard AI scores capturing a king above capturing a man", () => {
+  const engine = new RulesEngine("british");
+  const move = { from: sq("british", 5, 2), to: sq("british", 3, 0), captures: [sq("british", 4, 1)] };
+  const withMan = stateFrom("british", { "5,2": "w", "4,1": "b", "7,0": "w" }, "white");
+  const withKing = stateFrom("british", { "5,2": "w", "4,1": "B", "7,0": "w" }, "white");
+  assert.equal(scoreMove(engine, withKing, move) - scoreMove(engine, withMan, move), 50);
 });

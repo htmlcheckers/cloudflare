@@ -43,12 +43,18 @@ export function scoreMove(engine, state, move) {
   const center = (boardSize - 1) / 2;
   const centerDistance = Math.abs(column - center) + Math.abs(row - center);
   const advancement = movedPiece.color === "white" ? -row : row;
+  // Reward the pieces this move takes; a king is worth more than a man.
+  const capturedValue = (move.captures || []).reduce(
+    (sum, index) => sum + (state.squares[index]?.king ? 150 : 100),
+    0
+  );
 
   return (
     advancement * 2 +
     mobility * 2 -
     centerDistance +
-    (promotes ? 80 : 0) -
+    (promotes ? 80 : 0) +
+    capturedValue -
     capturesOfMovedPiece * 100 -
     (immediateCaptures - capturesOfMovedPiece) * 10
   );
