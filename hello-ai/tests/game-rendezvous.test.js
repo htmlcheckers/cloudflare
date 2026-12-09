@@ -28,9 +28,9 @@ const waitUntil = async (condition, timeoutMs = 5000) => {
   throw new Error("timed out waiting for rendezvous");
 };
 
-async function makePeer(env, keys) {
-  const client = new BootstrapClient({ fetchImpl: workerFetch(env) });
-  const suite = createSuite({ serverPublicJwk: keys.publicJwk });
+async function makePeer(env, keys, skewMs = 0) {
+  const client = new BootstrapClient({ fetchImpl: workerFetch(env), now: () => Date.now() + skewMs });
+  const suite = createSuite({ serverPublicJwk: keys.publicJwk, now: () => client.now() });
   const { pub } = await client.keys();
   const identity = await suite.generateIdentity();
   const session = await client.session({ sp: identity.sp, ap: identity.ap });
@@ -53,7 +53,7 @@ function makeRoomSide({ dom, rtc, color, name, storage, fetchImpl, seed }) {
   const bus = new EventBus();
   const session = new GameSession({ bus, scheduler: manualScheduler() });
   const panel = {
-    clear() {}, activate() {}, setPersona() {}, setPending() {}, setPresence() {}, onSubmit() {},
+    clear() {}, activate() {}, setPersona() {}, setPending() {}, setPresence() {}, onSubmit() {}, onForget() {},
     addMessage() {}, focusIfOpen() {}
   };
   const online = createOnline({
@@ -78,8 +78,8 @@ function makeRoomSide({ dom, rtc, color, name, storage, fetchImpl, seed }) {
 
 test("room rendezvous connects at different reopen times through encrypted Worker signals", { timeout: 15000 }, async () => {
   const { env, keys } = await makeEnv();
-  const white = await makePeer(env, keys);
-  const black = await makePeer(env, keys);
+  const white = await makePeer(env, keys, 10 * 60 * 1000);
+  const black = await makePeer(env, keys, -10 * 60 * 1000);
   await white.games.create({
     id: ID,
     ruleset: "british",
@@ -97,13 +97,13 @@ test("room rendezvous connects at different reopen times through encrypted Worke
     gatherMs: 200,
     openMs: 2000
   }).game;
-  const realClock = {
-    now: () => Date.now(),
+  const clockFor = (client) => ({
+    now: () => client.now(),
     after(ms, callback) {
       const timer = setTimeout(callback, ms);
       return () => clearTimeout(timer);
     }
-  };
+  });
   const whiteConnections = [];
   const blackConnections = [];
   const whiteClient = new GameRendezvous({
@@ -114,7 +114,7 @@ test("room rendezvous connects at different reopen times through encrypted Worke
     id: ID,
     seat: "white",
     secret: WHITE_SECRET,
-    clock: realClock,
+    clock: clockFor(white.client),
     pollMs: 20,
     onConnected: (connection) => whiteConnections.push(connection)
   });
@@ -134,7 +134,7 @@ test("room rendezvous connects at different reopen times through encrypted Worke
       id: ID,
       seat: "black",
       secret: BLACK_SECRET,
-      clock: realClock,
+      clock: clockFor(black.client),
       pollMs: 20,
       onConnected: (connection) => blackConnections.push(connection)
     });
@@ -183,6 +183,40 @@ test("stopping rendezvous cancels its scheduled poll", async () => {
   assert.equal(scheduled.length, 1);
   rendezvous.stop();
   assert.equal(scheduled[0].cancelled, true);
+});
+
+test("kick() polls a lone room at once and is a no-op once connected or stopped (REVIEW §2.3)", async () => {
+  const scheduled = [];
+  const clock = {
+    now: () => 1000,
+    after(ms, callback) {
+      const entry = { ms, callback, cancelled: false };
+      scheduled.push(entry);
+      return () => { entry.cancelled = true; };
+    }
+  };
+  const rendezvous = new GameRendezvous({
+    games: { sync: async () => ({ status: "playing", signals: [] }), signal: async () => ({ n: 1 }) },
+    suite: { verifyCert: async () => null, sharedKey: async () => null },
+    identity: { cert: "certificate", id: "local-peer" },
+    connector: { offer: async () => ({ sdp: "", cancel() {} }), answer: async () => ({ sdp: "", channels: Promise.resolve({}) }) },
+    id: ID,
+    seat: "black",
+    secret: BLACK_SECRET,
+    clock
+  });
+  await rendezvous.start();
+  scheduled.length = 0; // forget start-up timers so only what kick() adds is checked
+  rendezvous.kick();
+  assert.equal(scheduled.length, 1, "kick schedules exactly one poll");
+  assert.equal(scheduled[0].ms, 0, "and it is immediate");
+  rendezvous.connectionRestored();
+  const before = scheduled.length;
+  rendezvous.kick();
+  assert.equal(scheduled.length, before, "a connected room is not polled");
+  rendezvous.stop();
+  rendezvous.kick();
+  assert.equal(scheduled.length, before, "a stopped room is not polled");
 });
 
 test("a room that answers 404 (expired invite or deleted room) stops polling and reports expired", async () => {
@@ -315,6 +349,71 @@ test("White retries an unanswered offer with a fresh connection id and stop canc
   assert.equal(cancelledOffers, 1);
   rendezvous.stop();
   assert.equal(cancelledOffers, 2);
+});
+
+test("black answers only the newest offer and cancels the answer it supersedes (REVIEW §2.6)", async () => {
+  let now = 1000;
+  const scheduled = [];
+  const clock = {
+    now: () => now,
+    after(ms, callback) {
+      const entry = { at: now + ms, callback, cancelled: false };
+      scheduled.push(entry);
+      return () => { entry.cancelled = true; };
+    }
+  };
+  const peer = { cert: "peer-certificate", lastSeenAt: now, name: "Alice" };
+  const snapshot = { status: "playing", signals: [], peer };
+  const offer = (n, cid) => ({ n, enc: JSON.stringify({ v: 1, type: "offer", cid, box: `box-${cid}` }) });
+  const answered = [];
+  const cancelled = [];
+  const rendezvous = new GameRendezvous({
+    games: {
+      async sync() { return snapshot; },
+      async signal() { return { n: 1 }; }
+    },
+    suite: {
+      verifyCert: async () => ({ id: "peer-id-1234", ap: "peer-ap" }),
+      sharedKey: async () => ({}),
+      encrypt: async () => "encrypted-answer",
+      decrypt: async (_key, box) => {
+        const cid = box.slice(4);
+        return JSON.stringify({ v: 1, type: "offer", gameId: ID, cid, from: "peer-id-1234", to: "local-peer", sdp: `sdp-${cid}` });
+      }
+    },
+    identity: { cert: "local-certificate", id: "local-peer" },
+    connector: {
+      async offer() { throw new Error("Black never offers"); },
+      async answer(_peerId, sdp) {
+        answered.push(sdp);
+        return { sdp: `answer-${sdp}`, cancel() { cancelled.push(sdp); }, channels: new Promise(() => {}) };
+      }
+    },
+    id: ID,
+    seat: "black",
+    secret: BLACK_SECRET,
+    clock,
+    pollMs: 100
+  });
+  await rendezvous.start(snapshot);
+  const pollNow = async (count) => {
+    rendezvous.kick();
+    scheduled.filter((entry) => !entry.cancelled).at(-1).callback();
+    await waitUntil(() => answered.length === count);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  };
+
+  // Two offers land in one batch (black was away): only the newer one is answered.
+  snapshot.signals = [offer(1, "offer-cid-a"), offer(2, "offer-cid-b")];
+  await pollNow(1);
+  assert.deepEqual(answered, ["sdp-offer-cid-b"]);
+
+  // A newer offer arrives while that answer is pending: the superseded answer is cancelled.
+  snapshot.signals = [...snapshot.signals, offer(3, "offer-cid-c")];
+  await pollNow(2);
+  assert.deepEqual(answered, ["sdp-offer-cid-b", "sdp-offer-cid-c"]);
+  assert.deepEqual(cancelled, ["sdp-offer-cid-b"]);
+  rendezvous.stop();
 });
 
 test("a lone room polls every 30 seconds, and a connected room schedules no polls", async () => {

@@ -30,3 +30,17 @@ test("summarize sends previousSummary and returns a string or null", async () =>
   assert.equal(await client(() => { throw new Error("net"); }).summarize({ messages: [{ role: "user", content: "a" }] }), null);
   assert.equal(await c.summarize({ messages: [] }), null);
 });
+
+test("post adds the session Bearer token supplied by the app", async () => {
+  let headers;
+  const c = new LlmClient({
+    endpoint: "/chat",
+    getAuthHeaders: async () => ({ Authorization: "Bearer test-token" }),
+    fetchImpl: async (_url, init) => {
+      headers = init.headers;
+      return ok({ reply: "ok" });
+    }
+  });
+  assert.deepEqual(await c.ask({ messages: [{ role: "user", content: "hi" }] }), { reply: "ok" });
+  assert.equal(headers.Authorization, "Bearer test-token");
+});

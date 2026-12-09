@@ -1,6 +1,24 @@
+import { replay } from "../core/replay.js";
+import { isRuleset } from "../core/rulesets.js";
+
 const stepsOf = (log) => Array.isArray(log)
   ? log.map((step) => Array.isArray(step) ? [step[0], step[1]] : [step.from, step.to])
   : [];
+
+/**
+ * True when a stored or server log can be replayed from the record's ruleset.
+ * A false result means the copy is corrupt or tampered and must not be rendered
+ * (REVIEW §3.1): replaying it would throw after the UI has already changed.
+ */
+export function isReplayable(record) {
+  if (!record || !isRuleset(record.ruleset) || !Array.isArray(record.log)) return false;
+  try {
+    replay(record.ruleset, stepsOf(record.log));
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 const sameStep = (a, b) => a[0] === b[0] && a[1] === b[1];
 const isPrefix = (prefix, whole) => prefix.length <= whole.length && prefix.every((step, i) => sameStep(step, whole[i]));

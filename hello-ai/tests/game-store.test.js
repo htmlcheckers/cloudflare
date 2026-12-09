@@ -72,6 +72,19 @@ test("save, get, index, lastGame, and reload from a fresh store instance", () =>
   assert.deepEqual(reloadedStore.list(), []);
 });
 
+test("myTurn is derived from the notation when the caller does not pass it (REVIEW §3.4)", () => {
+  const store = createGameStore({ storage: createStorage(() => memoryBackend()), now: () => 1000 });
+  const base = { mode: "live", ruleset: "british", myColor: "black", seatSecret: "sec", log: [[40, 33]], macs: ["m"], rev: 1, status: "playing" };
+
+  // White has moved; black (us) is to move.
+  store.save({ ...base, id: "joined-late", notation: "b ..../...." });
+  assert.equal(store.list().find((g) => g.id === "joined-late").myTurn, true);
+
+  // Black's own move was not last: white is to move, so black is waiting.
+  store.save({ ...base, id: "waiting", notation: "w ..../...." });
+  assert.equal(store.list().find((g) => g.id === "waiting").myTurn, false);
+});
+
 test("prune enforces 30d active TTL, 7d finished TTL, and 20-entry index cap", () => {
   const backend = memoryBackend();
   const storage = createStorage(() => backend);
@@ -168,7 +181,7 @@ test("after each move a reload restores the exact same position from storage; pa
   const i18n = { language: "en", onChange() {}, t: (k) => k };
   const panel = {
     panel: doc.createElement("section"),
-    clear() {}, activate() {}, setPersona() {}, setPending() {}, setPresence() {}, onSubmit() {},
+    clear() {}, activate() {}, setPersona() {}, setPending() {}, setPresence() {}, onSubmit() {}, onForget() {},
     addMessage() {}, clearInput() {}, focusIfOpen() {}
   };
   panel.panel.appendChild(doc.createElement("div")).className = "chat-header";

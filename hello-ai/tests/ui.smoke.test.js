@@ -97,6 +97,29 @@ test("computer game checkpoints resume locally through Continue and #game URL", 
   linkedApp.dispose();
 });
 
+test("each new computer game gets its own record (REVIEW §3.4)", async () => {
+  const { dom, storage } = boot();
+  const { createApp } = await import("../public/assets/js/app.js");
+  const doc = dom.window.document;
+  const app = createApp({
+    config: { version: "test", llmEndpoint: null },
+    doc,
+    storage,
+    scheduler: manualScheduler(),
+    reload: () => {},
+    createAudio: () => ({ play: async () => {} })
+  });
+  click(dom, doc.getElementById("vs-computer"));
+  click(dom, doc.getElementById("start-computer"));
+  const store = createGameStore({ storage });
+  const first = store.getLastGame();
+  app.session.start();
+  const second = store.getLastGame();
+  assert.notEqual(second.id, first.id);
+  assert.ok(store.get(first.id), "the first game's record is kept");
+  app.dispose();
+});
+
 test("drag preview stays clean through chained captures", () => {
   const dom = new JSDOM("<div id=\"game\"></div>", { pretendToBeVisual: true });
   globalThis.document = dom.window.document;
@@ -203,7 +226,8 @@ test("full UI flow: menu → setup → start → click-move → computer reply �
   const context = app.chat.contextBuilder.build();
   assert.equal(context.game.ruleset, "british");
   assert.equal(context.game.turn, "player");
-  assert.equal(context.game.lastMoves.length, 2);
+  assert.equal(context.game.lastMoves.length, 1);
+  assert.equal("position" in context.game, false, "full notation must not leave the browser");
   assert.equal(context.session.language, "en");
 
   // language switch updates the chat panel and the document
@@ -245,6 +269,9 @@ test("options menu: highlight toggle + language; results menu migrates legacy sc
   click(dom, doc.getElementById("results"));
   assert.match(doc.getElementById("player-score").textContent, /Player\s+3/);
   assert.match(doc.getElementById("computer-score").textContent, /Computer\s+5/);
+  for (const id of ["reset-score", "rules-back"]) {
+    assert.equal(doc.getElementById(id).tagName, "BUTTON", `${id} is a button (REVIEW §8)`);
+  }
   click(dom, doc.getElementById("reset-score"));
   assert.match(doc.getElementById("player-score").textContent, /0/);
   click(dom, doc.getElementById("rules-back"));
@@ -260,4 +287,47 @@ test("options menu: highlight toggle + language; results menu migrates legacy sc
   box.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
   assert.equal(app.presenter.forcedHighlight, false);
   app.dispose();
+});
+
+test("a corrupt saved computer game keeps the menu and is discarded on Continue (REVIEW §3.1)", async () => {
+  const backend = memoryBackend();
+  const first = boot({ storageBackend: backend });
+  const { createApp } = await import("../public/assets/js/app.js");
+  const app = createApp({
+    config: { version: "test", llmEndpoint: null },
+    doc: first.dom.window.document,
+    storage: first.storage,
+    scheduler: manualScheduler(),
+    reload: () => {},
+    createAudio: () => ({ play: async () => {} })
+  });
+  const doc = first.dom.window.document;
+  click(first.dom, doc.getElementById("vs-computer"));
+  click(first.dom, doc.getElementById("start-computer"));
+  const [from, moves] = [...app.session.getLegalMoves()][0];
+  app.session.tryMove(from, moves[0].to);
+  const store = createGameStore({ storage: first.storage });
+  const saved = store.getLastGame();
+  assert.ok(saved);
+  app.dispose();
+
+  // Tamper with the stored log so it no longer replays.
+  store.save({ ...saved, log: [[1, 1]], macs: ["m"], rev: 1 });
+
+  const resumed = boot({ storageBackend: backend });
+  const resumedDoc = resumed.dom.window.document;
+  const resumedApp = createApp({
+    config: { version: "test", llmEndpoint: null },
+    doc: resumedDoc,
+    storage: resumed.storage,
+    scheduler: manualScheduler(),
+    reload: () => {},
+    createAudio: () => ({ play: async () => {} })
+  });
+  click(resumed.dom, resumedDoc.getElementById("continue-game"));
+  assert.equal(resumedApp.session.status, "idle");
+  assert.ok(resumedDoc.getElementById("menu"), "the menu is still on screen");
+  assert.equal(createGameStore({ storage: resumed.storage }).get(saved.id), null);
+  assert.match(resumedDoc.getElementById("messages").textContent, /damaged|endommagée/);
+  resumedApp.dispose();
 });

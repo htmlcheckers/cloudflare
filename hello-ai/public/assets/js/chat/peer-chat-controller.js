@@ -17,25 +17,55 @@ export class PeerChatController {
     this.channel = null;
     this.muted = false;
     this.blocked = false;
+    this.started = false;
     this.recent = [];
   }
 
+  /**
+   * Attaches a channel for this game. One controller lives for the whole game, so a reconnect
+   * keeps the conversation: the first attach clears the panel and shows the warning, later attaches
+   * only add a "reconnected" line (REVIEW §2.5).
+   */
   start({ channel, peerName }) {
+    const first = !this.started;
+    this.started = true;
+    this.peerName = peerName;
+    this.#detachChannel();
     this.channel = channel;
-    this.panel.clear();
-    this.panel.activate();
-    this.panel.setPersona(peerName);
-    this.panel.setPending(false);
-    this.panel.onSubmit((text) => this.#send(text));
+    if (first) {
+      this.panel.clear();
+      this.panel.activate();
+      this.panel.setPersona(peerName);
+      this.panel.onSubmit((text) => this.#send(text));
+    } else if (!this.blocked) {
+      this.#notice(this.i18n.t("onlineReconnected"));
+    }
+    this.panel.setPending(this.blocked);
     channel.onmessage = (raw) => this.#receive(raw);
     channel.onclose = () => {
+      if (this.channel !== channel) return;
+      this.channel = null;
       if (!this.blocked) this.#notice(this.i18n.t("onlineOpponentLeft"));
       this.panel.setPending(true);
       this.panel.setPresence("disconnected");
     };
     this.panel.setPresence("connected");
-    this.#notice(this.i18n.t("onlineChatWarning"));
+    if (first) this.#notice(this.i18n.t("onlineChatWarning"));
     this.#mountControls();
+  }
+
+  /** The game link dropped: keep the log, stop sending until the next start(). */
+  detach() {
+    this.#detachChannel();
+    this.panel.setPending(true);
+  }
+
+  #detachChannel() {
+    if (this.channel) {
+      this.channel.onmessage = null;
+      this.channel.onclose = null;
+    }
+    this.channel = null;
   }
 
   /** Opponent link state from the game connection ("connected", "reconnecting", "disconnected"). */
@@ -44,11 +74,8 @@ export class PeerChatController {
   }
 
   dispose() {
-    if (this.channel) {
-      this.channel.onmessage = null;
-      this.channel.onclose = null;
-    }
-    this.channel = null;
+    this.#detachChannel();
+    this.started = false;
     if (this.controls) {
       this.controls.mute.remove();
       this.controls.block.remove();

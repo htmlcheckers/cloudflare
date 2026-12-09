@@ -4,6 +4,7 @@ import { serveChatBot } from "../src/chat/handler.js";
 import { buildSystem } from "../src/chat/prompt.js";
 import { sanitizeMessages, sanitizeSummary, cleanReply, isUnsafeReply } from "../src/chat/sanitize.js";
 import { CRISIS_LANGUAGES, crisisReply, detectCrisis } from "../src/chat/safety.js";
+import { issueToken } from "../src/session-auth.js";
 
 // --- original tests (unchanged behaviour) -----------------------------------
 
@@ -47,9 +48,10 @@ function fakeAi(response = "Bien joué.") {
   return { calls, run: async (model, input) => { calls.push({ model, input }); return { response }; } };
 }
 
-function post(body, { ip = nextIp(), origin = "https://app.example", method = "POST", raw } = {}) {
+function post(body, { ip = nextIp(), origin = "https://app.example", method = "POST", raw, authorization } = {}) {
   const headers = { "CF-Connecting-IP": ip, "Content-Type": "application/json" };
   if (origin) headers.Origin = origin;
+  if (authorization) headers.Authorization = authorization;
   return new Request("https://worker.test/chat", {
     method,
     headers,
@@ -68,6 +70,24 @@ test("GET no longer runs the model (405)", async () => {
   assert.equal(res.status, 405);
   assert.equal(res.headers.get("Allow"), "POST, OPTIONS");
   assert.equal(ai.calls.length, 0);
+});
+
+test("/chat requires a valid session token and rate limits by token", async () => {
+  const ai = fakeAi();
+  const secret = "chat-test-secret";
+  const issued = await issueToken({ SESSION_SECRET: secret }, "chatid01", "main-0", Date.now());
+  const authorization = `Bearer ${issued.token}`;
+  const protectedEnv = env(ai, { SESSION_SECRET: secret });
+
+  assert.equal((await serveChatBot(post(userBody("hi")), protectedEnv)).status, 401);
+  assert.equal((await serveChatBot(post(userBody("hi"), { authorization, ip: "10.0.0.88" }), protectedEnv)).status, 200);
+
+  let hit429 = false;
+  for (let i = 0; i < 65; i++) {
+    const res = await serveChatBot(post(userBody("hi"), { authorization, ip: "10.0.0.89" }), protectedEnv);
+    if (res.status === 429) hit429 = true;
+  }
+  assert.equal(hit429, true);
 });
 
 test("bad JSON, non-object bodies and empty messages are rejected", async () => {

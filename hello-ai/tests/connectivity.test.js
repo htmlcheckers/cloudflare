@@ -34,6 +34,31 @@ test("connectivity stays online until two Worker failures or a browser offline e
   connectivity.dispose();
 });
 
+test("Worker 5xx and 429 answers mark the server unreachable, not the player offline (REVIEW §2.8)", () => {
+  const changes = [];
+  const connectivity = createConnectivity({
+    getOnLine: () => true,
+    onChange: (change) => changes.push(change)
+  });
+
+  assert.equal(connectivity.markServerFailure(), "online");
+  assert.equal(connectivity.markServerFailure(), "server-unreachable");
+  assert.equal(connectivity.isServerUnreachable, true);
+  assert.equal(connectivity.isOffline, false);
+  assert.equal(changes.at(-1).kind, "server-error");
+
+  connectivity.markRequestSuccess();
+  assert.equal(connectivity.status, "online");
+  assert.equal(connectivity.isServerUnreachable, false);
+});
+
+test("a server failure while the browser is offline still reports offline", () => {
+  const connectivity = createConnectivity({ getOnLine: () => false });
+  connectivity.markServerFailure();
+  assert.equal(connectivity.markServerFailure(), "offline");
+  assert.equal(connectivity.isOffline, true);
+});
+
 test("offline opponent bar pauses countdown and shows the offline state", () => {
   const dom = new JSDOM("<!doctype html><div id='center'><div id='board-row'></div></div>");
   globalThis.document = dom.window.document;

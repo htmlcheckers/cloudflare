@@ -5,6 +5,7 @@ import { RemoteOpponent } from "../public/assets/js/app/remote-opponent.js";
 import { EventBus } from "../public/assets/js/services/event-bus.js";
 import { channelPair, settle } from "./helpers/channels.js";
 import { manualScheduler } from "./helpers.js";
+import { PROTOCOL_VERSION } from "../public/assets/js/net/protocol.js";
 
 function makePair(ruleset = "british", options = {}) {
   const [ca, cb] = channelPair(options.channel);
@@ -246,6 +247,28 @@ test("rematch needs both sides", async () => {
   assert.ok(black.events.some((e) => e.type === "rematch-agreed"));
 });
 
+test("a rematch offer cut off by a drop is not agreed, and a new game starts with no pending offer (REVIEW §7.3)", async () => {
+  const first = makePair("british");
+  first.white.session.start(); first.black.session.start();
+  await settle();
+  first.white.remote.offerRematch();
+  await settle();
+  assert.ok(first.black.events.some((e) => e.type === "rematch-offer"));
+  first.channels[0].close();
+  await settle();
+  assert.ok(!first.black.events.some((e) => e.type === "rematch-agreed"));
+  assert.ok(!first.white.events.some((e) => e.type === "rematch-agreed"));
+  assert.equal(first.white.remote.rematchOffered, true, "the offer stays pending until the game is restarted");
+
+  const second = makePair("british");
+  second.white.session.start(); second.black.session.start();
+  await settle();
+  assert.equal(second.white.remote.rematchOffered, false);
+  second.black.remote.answerRematch(true);
+  await settle();
+  assert.ok(!second.white.events.some((e) => e.type === "rematch-agreed"), "an answer without an offer agrees nothing");
+});
+
 test("disconnect: the game stays open, with no automatic win", async () => {
   const { white, black, channels } = makePair("british");
   white.session.start(); black.session.start();
@@ -283,4 +306,109 @@ test("ComputerOpponent games are unchanged and finish() works for them", async (
   assert.equal(session.finish("player", "resign"), false, "only once");
   assert.equal(session.status, "over");
   assert.equal(scheduler.pending, 0);
+});
+
+test("an illegal computer choice falls back to a random legal move instead of stalling (REVIEW §4.2)", async () => {
+  const bus = new EventBus();
+  const scheduler = manualScheduler();
+  const session = new GameSession({ bus, scheduler });
+  session.configure({ ruleset: "british", humanColor: "black" });
+  session.start();
+  assert.equal(session.isHumanTurn(), false, "the computer (White) moves first");
+  const calls = [];
+  const real = session.applyOpponentMove.bind(session);
+  session.applyOpponentMove = (from, to, mac) => {
+    calls.push({ from, to });
+    return calls.length === 1 ? { valid: false, error: "forced" } : real(from, to, mac);
+  };
+  assert.doesNotThrow(() => scheduler.runNext());
+  assert.equal(calls.length, 2, "one bad choice, then one fallback");
+  assert.equal(session.status, "playing");
+  assert.equal(session.isHumanTurn(), true, "the fallback move was played");
+});
+
+test("a ping timeout followed by a closed channel still pushes the pending tail (REVIEW §2.4)", async () => {
+  let t = 0;
+  const { white, black, channels } = makePair("british", { remote: { now: () => t, pingMs: 1000, deadMs: 2500 } });
+  white.session.start(); black.session.start();
+  await settle();
+  const pushes = [];
+  white.remote.moveOutbox.pushPending = () => pushes.push("pushed");
+  t = 10000;
+  white.scheduler.runNext();
+  assert.equal(white.remote.lost, "timeout");
+  assert.equal(pushes.length, 0, "a timeout alone does not write to the server");
+  channels[1].close(); // the peer closes, so white's onclose fires
+  await settle();
+  assert.equal(white.remote.lost, "closed");
+  assert.equal(pushes.length, 1, "the close after the timeout pushes the tail");
+  assert.equal(white.events.filter((e) => e.type === "disconnected").length, 1, "the upgrade emits no second disconnected event");
+  black.remote.dispose();
+});
+
+test("probe() declares a silent peer lost after probeMs instead of waiting for deadMs (REVIEW §2.3)", async () => {
+  let t = 0;
+  // The peer's end drops every message, so no pong can come back.
+  const { white, black, channels } = makePair("british", {
+    channel: { drop: () => true },
+    remote: { now: () => t, pingMs: 10000, deadMs: 25000, probeMs: 3000 }
+  });
+  white.session.start(); black.session.start();
+  await settle();
+  t = 1000;
+  white.remote.probe();
+  assert.equal(white.remote.lost, null, "not lost before probeMs elapses");
+  t = 4000;
+  for (let i = 0; i < 20 && white.remote.lost === null; i++) white.scheduler.runNext(); // reach the probe deadline
+  assert.equal(white.remote.lost, "timeout");
+  assert.ok(white.events.some((e) => e.type === "disconnected" && e.kind === "timeout"));
+  channels.forEach((c) => c.close());
+});
+
+test("isChannelOpen() follows the channel state (REVIEW §3.4)", async () => {
+  const { white, channels } = makePair();
+  assert.equal(white.remote.isChannelOpen(), true);
+  channels[0].close();
+  assert.equal(white.remote.isChannelOpen(), false);
+});
+
+test("probe() keeps a responsive peer alive", async () => {
+  let t = 0;
+  const { white, black } = makePair("british", { remote: { now: () => t, pingMs: 10000, deadMs: 25000, probeMs: 3000 } });
+  white.session.start(); black.session.start();
+  await settle();
+  t = 1000;
+  white.remote.probe();
+  await settle(); // the peer answers with a pong
+  t = 4000;
+  for (let i = 0; i < 20; i++) white.scheduler.runNext(); // timers fire, but the pong refreshed lastSeen
+  assert.equal(white.remote.lost, null);
+  assert.equal(white.events.filter((e) => e.type === "disconnected").length, 0);
+  black.remote.dispose(); white.remote.dispose();
+});
+
+test("a hello whose log digest differs from ours is a desync (REVIEW §2.8)", async () => {
+  const { white, black, channels: [, cb] } = makePair();
+  const deliver = cb.onmessage;
+  cb.onmessage = (raw) => deliver(raw.t === "hello" ? { ...raw, digest: "00000000" } : raw);
+  white.session.start();
+  black.session.start();
+  await settle();
+  assert.equal(black.over[0]?.reason, "desync");
+});
+
+test("a peer ahead of us is checked against its digest once the sync steps arrive (REVIEW §2.8)", async () => {
+  const { black, channels: [ca, cb] } = makePair();
+  const probe = makePair().white; // only supplies a legal opening move
+  probe.session.start();
+  const pick = randomMove(probe.session);
+  black.session.start();
+  await settle();
+  ca.send({ t: "hello", v: PROTOCOL_VERSION, ruleset: "british", color: "white", name: "Ann", rev: 1, digest: "00000000", caps: ["ack", "resume"] });
+  await settle();
+  assert.equal(black.over.length, 0, "black waits for the steps before judging the digest");
+  assert.equal(cb.sent.filter((m) => m.t === "sync-request").length, 1);
+  ca.send({ t: "steps", fromRev: 0, steps: [{ from: pick.from, to: pick.to, m: "" }], more: false });
+  await settle();
+  assert.equal(black.over[0]?.reason, "desync");
 });

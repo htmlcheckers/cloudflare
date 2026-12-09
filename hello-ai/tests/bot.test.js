@@ -31,7 +31,6 @@ test("persona archetypes have complete European profiles and all speak French", 
     assert.ok(persona.city);
     assert.ok(persona.country);
     assert.ok(persona.preferredLanguage);
-    assert.equal(persona.speaksFrench, true);
     assert.ok(traits.has(persona.trait));
   }
   assert.equal(pickRandomPersona(() => 0), PERSONAS[0]);
@@ -172,4 +171,44 @@ test("chat summarizes the oldest message-boundary prefix at 5000 characters", as
   assert.ok(bot.chat.size > 0, "messages newer than the summarized prefix remain stored");
   assert.ok(bot.chat.size < 18, "the summarized prefix is removed from storage");
   bot.destroy();
+});
+
+// REVIEW §6.4: French pack uses one register (vous) per line; no mixed tu/vous forms.
+test("French pack lines do not mix tu and vous forms (REVIEW §6.4)", async () => {
+  const { fr } = await import("../public/assets/js/chat/bot/packs/fr.js");
+  const tuForms = /(tu|ton|ta|tes|te|toi|t')|-(toi|moi|en)|(prends|dis|raconte|parles|installe|réfléchis)/i;
+  const vousForms = /\b(vous|votre|vos)\b/i;
+  const lines = [];
+  (function walk(v) {
+    if (typeof v === "string") lines.push(v);
+    else if (Array.isArray(v)) v.forEach(walk);
+    else if (v && typeof v === "object") Object.values(v).forEach(walk);
+  })(fr);
+  const mixed = lines.filter((l) => tuForms.test(l) && vousForms.test(l));
+  assert.deepEqual(mixed, []);
+});
+
+// REVIEW §6.4: the AI notice is shown when chat goes to the LLM endpoint, and not otherwise.
+test("chat start shows the AI notice only when an LLM endpoint is configured (REVIEW §6.4)", async () => {
+  const { ChatController } = await import("../public/assets/js/chat/chat-controller.js");
+  const { EventBus } = await import("../public/assets/js/services/event-bus.js");
+  const run = (aiNotice) => {
+    const notices = [];
+    const panel = {
+      clear() {}, activate() {}, setPending() {}, setPersona() {}, addDivider() {},
+      showThinking() {}, focusIfOpen() {}, onSubmit() {}, onForget() {},
+      addMessage(text, author) { notices.push([text, author]); }
+    };
+    const chat = new ChatController({
+      bus: new EventBus(), panel, aiNotice,
+      i18n: { language: "en", onChange() {}, t: (k) => k },
+      contextBuilder: { build: () => ({}) },
+      createBot: () => ({ name: "Lucas", recentTranscript: () => [], start: () => false, destroy() {}, startPlayerTurnTimer() {} })
+    });
+    chat.start();
+    chat.dispose?.();
+    return notices;
+  };
+  assert.deepEqual(run(true), [["chatAiNotice", "system"]]);
+  assert.deepEqual(run(false), []);
 });

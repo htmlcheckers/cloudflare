@@ -8,6 +8,16 @@ import { join } from "node:path";
 
 export const NEW_MODULES = [
   "online.js",
+  "online/util.js",
+  "online/invite.js",
+  "online/session.js",
+  "online/mount.js",
+  "online/remote.js",
+  "online/rematch.js",
+  "online/rendezvous.js",
+  "online/hosting.js",
+  "online/joining.js",
+  "online/resume.js",
   "app/opponent.js",
   "app/remote-opponent.js",
   "app/move-outbox.js",

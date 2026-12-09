@@ -6,12 +6,14 @@ const PRESENCE_KEYS = {
 };
 
 export class ChatPanel {
-  constructor({ center, toggleButton, panel, log, personaLabel, form, input, sendButton, i18n, matchMedia = globalThis.matchMedia }) {
+  constructor({ center, toggleButton, panel, log, personaLabel, aiBadge = null, forgetButton = null, form, input, sendButton, i18n, matchMedia = globalThis.matchMedia }) {
     this.center = center;
     this.toggleButton = toggleButton;
     this.panel = panel;
     this.log = log;
     this.personaLabel = personaLabel;
+    this.aiBadge = aiBadge;
+    this.forgetButton = forgetButton;
     this.form = form;
     this.input = input;
     this.sendButton = sendButton;
@@ -29,6 +31,7 @@ export class ChatPanel {
     this.mobileOverlay = mediaQuery("(max-width: 600px) and (max-height: 720px)");
 
     toggleButton.addEventListener("click", () => this.toggle());
+    forgetButton?.addEventListener("click", () => this.forgetHandler?.());
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       const text = this.input.value.trim();
@@ -51,6 +54,10 @@ export class ChatPanel {
     this.submitHandler = handler;
   }
 
+  onForget(handler) {
+    this.forgetHandler = handler;
+  }
+
   /** Called when a game (and therefore a conversation) starts. */
   activate() {
     this.active = true;
@@ -66,6 +73,8 @@ export class ChatPanel {
 
   setPersona(name) {
     this.personaLabel.textContent = name || this.i18n.t("chatPersonaFallback");
+    // The companion is a bot: always say so next to its name (REVIEW §6.4).
+    if (this.aiBadge) this.aiBadge.textContent = this.i18n.t("chatAiBadge");
   }
 
   setPending(pending) {
@@ -149,6 +158,8 @@ export class ChatPanel {
     if (label) label.textContent = t("chatInputLabel");
     this.input.setAttribute("placeholder", t("chatPlaceholder"));
     this.sendButton.textContent = t("chatSend");
+    if (this.aiBadge) this.aiBadge.textContent = t("chatAiBadge");
+    if (this.forgetButton) this.forgetButton.textContent = t("chatForget");
     this.toggleButton.setAttribute("aria-label", t(this.panel.hidden ? "chatShow" : "chatHide"));
     const thinking = this.thinking;
     if (thinking) thinking.textContent = t("chatThinking");

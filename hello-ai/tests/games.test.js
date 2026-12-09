@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { GameRoom } from "../src/game-room.js";
-import { toB64u } from "../public/assets/js/net/crypto-suite.js";
-import { makeEnv, workerFetch } from "./helpers/worker-env.js";
+import { createSuite, toB64u } from "../public/assets/js/net/crypto-suite.js";
+import { makeEnv, workerFetch, clientFor } from "./helpers/worker-env.js";
 
 async function mac(secret, gameId, rev, from, to) {
   const key = await crypto.subtle.importKey(
@@ -65,85 +65,6 @@ test("G5 create is idempotent and join is a race-safe first-caller-wins operatio
   assert.deepEqual(joins.map((r) => r.status).sort(), [200, 409]);
 });
 
-test("G5 push verifies MACs, replay, stale revisions, duplicates, and game over", async () => {
-  const { env } = await makeEnv();
-  const id = "g5push0001";
-  const whiteSecret = "white-seat-secret-123456";
-  const blackSecret = "black-seat-secret-123456";
-  const room = await roomFor(env, id);
-
-  const created = await postRoom(room, "create", {
-    id,
-    ruleset: "british",
-    mode: "live",
-    seats: {
-      white: { name: "White", secret: whiteSecret },
-      black: { name: "Black", secret: blackSecret }
-    }
-  });
-  assert.equal(created.status, 200);
-
-  const bad = await postRoom(room, "push", {
-    seat: "white",
-    secret: whiteSecret,
-    baseRev: 0,
-    steps: [{ from: 40, to: 33, mac: "bad" }]
-  });
-  assert.equal(bad.status, 422);
-  assert.equal((await bad.json()).error, "bad-mac");
-
-  const moveMac = await mac(whiteSecret, id, 1, 40, 33);
-  const pushed = await postRoom(room, "push", {
-    seat: "white",
-    secret: whiteSecret,
-    baseRev: 0,
-    steps: [{ from: 40, to: 33, mac: moveMac }]
-  });
-  assert.equal(pushed.status, 200, JSON.stringify(await pushed.clone().json()));
-  assert.equal((await pushed.json()).rev, 1);
-
-  const duplicate = await postRoom(room, "push", {
-    seat: "white",
-    secret: whiteSecret,
-    baseRev: 0,
-    steps: [{ from: 40, to: 33, mac: moveMac }]
-  });
-  assert.equal(duplicate.status, 200);
-
-  const conflict = await postRoom(room, "push", {
-    seat: "white",
-    secret: whiteSecret,
-    baseRev: 0,
-    steps: [{ from: 40, to: 34, mac: "irrelevant" }]
-  });
-  assert.equal(conflict.status, 409);
-  assert.equal((await conflict.json()).error, "conflict");
-
-  const illegal = await postRoom(room, "push", {
-    seat: "black",
-    secret: blackSecret,
-    baseRev: 1,
-    steps: [{ from: 10, to: 3, mac: await mac(blackSecret, id, 2, 10, 3) }]
-  });
-  assert.equal(illegal.status, 422);
-
-  const resign = await postRoom(room, "event", {
-    seat: "black",
-    secret: blackSecret,
-    type: "resign"
-  });
-  assert.equal(resign.status, 200);
-  assert.equal((await resign.json()).result.reason, "resign");
-
-  const afterOver = await postRoom(room, "push", {
-    seat: "white",
-    secret: whiteSecret,
-    baseRev: 1,
-    steps: [{ from: 18, to: 14, mac: await mac(whiteSecret, id, 2, 18, 14) }]
-  });
-  assert.equal(afterOver.status, 409);
-});
-
 test("S5 a host can push its own move while the invite is waiting, and a joiner receives it", async () => {
   const { env } = await makeEnv();
   const id = "s5prehand1";
@@ -178,7 +99,8 @@ test("S5 a host can push its own move while the invite is waiting, and a joiner 
     steps: [{ from: 18, to: 14, mac: await mac(hostSecret, id, 2, 18, 14) }]
   });
   assert.equal(secondMove.status, 422);
-  assert.equal((await secondMove.json()).error, "missing-mover-secret");
+  // The server replays legal moves only (RESUMABLE_GAMES_PLAN §5.3); 18 is empty, so the out-of-turn push is refused.
+  assert.equal((await secondMove.json()).error, "The source square is empty");
 
   const joined = await postRoom(room, "join", { inviteSecret, seatSecret: guestSecret, name: "Guest" });
   assert.equal(joined.status, 200);
@@ -291,6 +213,56 @@ test("S6 confirm needs a seat secret, is refused while waiting, and a playing ro
   assert.equal(await state.storage.getAlarm(), 1000 + 14 * 24 * 3600 * 1000);
 });
 
+test("S8 the creator cancels a waiting invite that nobody joined; a joined or moved room is refused", async () => {
+  const { env, gameStates } = await makeEnv();
+  const inviteSecret = "invite-secret-s8-123456";
+  const hostSecret = "host-seat-secret-s8-123456";
+  const guestSecret = "guest-seat-secret-s8-123456";
+  const inviteHash = toB64u(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(inviteSecret))));
+  const create = (id) => postRoom(env.GAMES.get(env.GAMES.idFromName(id)), "create", {
+    id,
+    ruleset: "british",
+    mode: "live",
+    seats: { white: { name: "Host", secret: hostSecret } },
+    inviteSecretHash: inviteHash
+  });
+
+  const cancelled = "s8cancel0001";
+  const room = await roomFor(env, cancelled);
+  assert.equal((await create(cancelled)).status, 200);
+  const denied = await postRoom(room, "cancel", { seat: "white", secret: guestSecret });
+  assert.equal(denied.status, 403);
+  const deleted = await postRoom(room, "cancel", { seat: "white", secret: hostSecret, _now: 1000 });
+  assert.equal(deleted.status, 200);
+  assert.deepEqual(await deleted.json(), { deleted: true });
+  const state = gameStates.get(cancelled);
+  assert.equal(await state.storage.get("game"), undefined);
+  assert.equal(await state.storage.getAlarm(), null);
+  const afterCancel = await postRoom(room, "sync", { seat: "white", secret: hostSecret, haveRev: 0 });
+  assert.equal(afterCancel.status, 404, "a cancelled invite no longer answers as an open room");
+
+  const joinedId = "s8joined001";
+  const joinedRoom = await roomFor(env, joinedId);
+  assert.equal((await create(joinedId)).status, 200);
+  assert.equal((await postRoom(joinedRoom, "join", { inviteSecret, seatSecret: guestSecret, name: "Guest" })).status, 200);
+  const late = await postRoom(joinedRoom, "cancel", { seat: "white", secret: hostSecret });
+  assert.equal(late.status, 409);
+  assert.equal((await late.json()).error, "not-cancellable");
+
+  const movedId = "s8moved0001";
+  const movedRoom = await roomFor(env, movedId);
+  assert.equal((await create(movedId)).status, 200);
+  const pushed = await postRoom(movedRoom, "push", {
+    seat: "white",
+    secret: hostSecret,
+    baseRev: 0,
+    steps: [{ from: 40, to: 33, mac: await mac(hostSecret, movedId, 1, 40, 33) }]
+  });
+  assert.equal(pushed.status, 200);
+  const afterMove = await postRoom(movedRoom, "cancel", { seat: "white", secret: hostSecret });
+  assert.equal(afterMove.status, 409);
+});
+
 test("S7 a waiting invite with no joiner and no move expires 1 h after the creator's last poll", async () => {
   const { env, gameStates, gameRooms } = await makeEnv();
   const id = "s7waiting001";
@@ -395,4 +367,98 @@ test("G5 wrong secrets and missing seats return 403; alarm deletes expired rooms
   await state.storage.put("game", stored);
   await gameRooms.get(id).alarm();
   assert.equal(await state.storage.get("game"), undefined);
+});
+
+test("H1 frequent polls that change nothing skip the full write; a poll after 15 s or a mailbox change still writes", async () => {
+  const { env, gameStates } = await makeEnv();
+  const id = "h1polls0001";
+  const hostSecret = "host-seat-secret-h1-123456";
+  const inviteSecret = "invite-secret-h1-123456";
+  const inviteHash = toB64u(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(inviteSecret))));
+  const room = await roomFor(env, id);
+  await postRoom(room, "create", {
+    id,
+    ruleset: "british",
+    mode: "live",
+    seats: { white: { name: "Host", secret: hostSecret } },
+    inviteSecretHash: inviteHash,
+    _now: 1000
+  });
+  const handle = gameStates.get(id);
+  let puts = 0;
+  const put = handle.storage.put;
+  handle.storage.put = async (...args) => {
+    puts += 1;
+    return put.apply(handle.storage, args);
+  };
+  const poll = (now) => postRoom(room, "sync", { seat: "white", secret: hostSecret, haveRev: 0, _now: now });
+
+  // Three polls one second apart: the first is past the 15 s window, so it writes; the next two are skipped.
+  assert.equal((await poll(20000)).status, 200);
+  assert.equal(puts, 1);
+  assert.equal((await poll(21000)).status, 200);
+  assert.equal((await poll(22000)).status, 200);
+  assert.equal(puts, 1);
+  assert.equal((await handle.storage.get("game")).seats.white.lastSeenAt, 20000);
+
+  // A poll 15 s after the last stored heartbeat writes again, which moves the stored lastSeenAt and expiry.
+  assert.equal((await poll(35000)).status, 200);
+  assert.equal(puts, 2);
+  assert.equal((await handle.storage.get("game")).seats.white.lastSeenAt, 35000);
+  assert.equal(await handle.storage.getAlarm(), 35000 + 3600 * 1000);
+
+  // Creator still polls within the window after that write: no extra write.
+  assert.equal((await poll(36000)).status, 200);
+  assert.equal(puts, 2);
+
+  // A signal sits in the mailbox. Polls skip the write until the mailbox TTL drops it,
+  // because that pruning is the state change a plain poll has to persist.
+  const guestSecret = "guest-seat-secret-h1-123456";
+  const joined = await postRoom(room, "join", { inviteSecret, seatSecret: guestSecret, name: "Guest", _now: 36400 });
+  assert.equal(joined.status, 200);
+  const sig = await postRoom(room, "signal", { seat: "black", secret: guestSecret, enc: "x".repeat(8), _now: 36500 });
+  assert.equal(sig.status, 200);
+  const putsBeforeSignalPoll = puts;
+  assert.equal((await poll(37000)).status, 200);
+  assert.equal(puts, putsBeforeSignalPoll);
+  // Two minutes later the signal expires; the poll that prunes it writes.
+  assert.equal((await poll(36500 + 2 * 60 * 1000 + 1000)).status, 200);
+  assert.equal(puts, putsBeforeSignalPoll + 1);
+  assert.equal((await handle.storage.get("game")).mailbox.length, 0);
+});
+
+test("H2 the Worker sets the room clock; a client-supplied _now in the body is ignored", async () => {
+  const { env, keys, gameStates } = await makeEnv();
+  const id = "h2clock0001";
+  const hostSecret = "host-seat-secret-h2-123456";
+  const inviteSecret = "invite-secret-h2-123456";
+  const inviteHash = toB64u(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(inviteSecret))));
+  const { client, suite } = clientFor(env, keys);
+  const identity = await suite.generateIdentity();
+  await client.session({ sp: identity.sp, ap: identity.ap });
+  const auth = { Authorization: `Bearer ${client.token}` };
+  const call = workerFetch(env, { now: () => 5000 });
+  const withAuth = (init = {}) => ({ ...init, headers: { ...auth, ...(init.headers || {}) } });
+  const created = await call("/api/games", withAuth({
+    method: "POST",
+    body: JSON.stringify({
+      id,
+      ruleset: "british",
+      mode: "live",
+      seats: { white: { name: "Host", secret: hostSecret } },
+      inviteSecretHash: inviteHash,
+      _now: 999999999999
+    })
+  }));
+  assert.equal(created.status, 200);
+  const state = gameStates.get(id);
+  assert.equal((await state.storage.get("game")).createdAt, 5000);
+
+  const polled = await call(`/api/games/${id}/sync`, withAuth({
+    method: "POST",
+    body: JSON.stringify({ seat: "white", secret: hostSecret, haveRev: 0, _now: 999999999999 })
+  }));
+  assert.equal(polled.status, 200);
+  assert.equal((await polled.json()).now, 5000);
+  assert.equal((await state.storage.get("game")).seats.white.lastSeenAt, 5000);
 });

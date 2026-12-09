@@ -5,13 +5,19 @@
 const ICE_SERVERS = [{ urls: "stun:stun.cloudflare.com:3478" }];
 
 export class BootstrapClient {
-  constructor({ fetchImpl, base = "", getTurnstileToken = null, turnForMesh = false }) {
+  constructor({ fetchImpl, base = "", getTurnstileToken = null, turnForMesh = false, now = Date.now }) {
     this.fetchImpl = fetchImpl || ((...args) => globalThis.fetch(...args));
     this.base = base;
     this.getTurnstileToken = getTurnstileToken;
     this.turnForMesh = turnForMesh;
+    this.localNow = now;
+    this.serverOffset = 0;
     this.token = null;
     this.iceEntry = null;
+  }
+
+  now() {
+    return this.localNow() + this.serverOffset;
   }
 
   async request(path, { method = "POST", body, auth = true, timeoutMs = 0, keepalive = false } = {}) {
@@ -21,6 +27,7 @@ export class BootstrapClient {
     if (auth && this.token) headers.Authorization = `Bearer ${this.token}`;
     const controller = timeoutMs > 0 && typeof globalThis.AbortController === "function" ? new globalThis.AbortController() : null;
     if (timeoutMs > 0 && !controller) throw new Error("AbortController is unavailable");
+    const requestStartedAt = this.localNow();
     const init = {
       method,
       headers,
@@ -48,6 +55,11 @@ export class BootstrapClient {
           throw invalid;
         }
         data = {};
+      }
+      if (res.ok && Number.isFinite(data && data.now)) {
+        const requestFinishedAt = this.localNow();
+        const midpoint = requestStartedAt + (requestFinishedAt - requestStartedAt) / 2;
+        this.serverOffset = data.now - midpoint;
       }
       if (!res.ok) {
         const code = data && typeof data.error === "string" ? data.error : `http ${res.status}`;

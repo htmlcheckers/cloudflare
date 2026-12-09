@@ -2,6 +2,18 @@ import { PROTOCOL_VERSION, parseGameMessage, sanitizeName } from "../net/protoco
 import { MoveOutbox } from "./move-outbox.js";
 
 /**
+ * A short digest of the first `length` log entries, sent in hello so both sides can
+ * tell whether their histories match (REVIEW §2.8). FNV-1a: it catches honest
+ * divergence, not a deliberate forgery; moves are already checked by the rules engine.
+ */
+function logDigest(log, length) {
+  const text = JSON.stringify(log.slice(0, length));
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+  return (hash >>> 0).toString(16);
+}
+
+/**
  * A human on the other end of a reliable, ordered channel
  * ({ send(obj), close(), onmessage, onclose }). Implements the game protocol:
  * hello, move (with revision and, at the end of a turn, the position notation),
@@ -13,13 +25,15 @@ import { MoveOutbox } from "./move-outbox.js";
  */
 export class RemoteOpponent {
   kind = "remote";
+  #pendingPeerHello = null;
 
   constructor({
     channel,
     name = "Player",
     onEvent = () => {},
     pingMs = 10000,
-    deadMs = 25000,
+    deadMs = 15000,
+    probeMs = 3000,
     now = Date.now,
     game = null,
     moveMac = null,
@@ -34,6 +48,7 @@ export class RemoteOpponent {
     this.onEvent = onEvent;
     this.pingMs = pingMs;
     this.deadMs = deadMs;
+    this.probeMs = probeMs;
     this.now = now;
     this.game = game;
     this.moveMac = moveMac;
@@ -50,6 +65,7 @@ export class RemoteOpponent {
     this.rematchPeer = false;
     this.pingCount = 0;
     this.cancelPing = null;
+    this.cancelProbe = null;
     this.moveOutbox = new MoveOutbox({
       send: (message) => this.channel.send(message),
       push: pushMoves,
@@ -94,6 +110,11 @@ export class RemoteOpponent {
     this.selfOffline = Boolean(offline);
   }
 
+  /** True while the peer channel is still open and can carry moves. */
+  isChannelOpen() {
+    return this.channel.readyState === "open";
+  }
+
   setConnectivityOffline(offline) {
     this.setSelfOffline(offline);
   }
@@ -116,6 +137,8 @@ export class RemoteOpponent {
   dispose() {
     if (this.cancelPing) this.cancelPing();
     this.cancelPing = null;
+    if (this.cancelProbe) this.cancelProbe();
+    this.cancelProbe = null;
     this.moveOutbox.close();
     this.channel.onmessage = null;
     this.channel.onclose = null;
@@ -155,6 +178,14 @@ export class RemoteOpponent {
       this.rematchOffered = true;
       this.#checkRematch();
     }
+  }
+
+  sendRematchReady({ seatHash, gameId } = {}) {
+    this.#send({ t: "rematch", action: "ready", seatHash, ...(gameId ? { gameId } : {}) });
+  }
+
+  sendRematchStart(gameId) {
+    this.#send({ t: "rematch", action: "start", gameId });
   }
 
   // --- internals -----------------------------------------------------------
@@ -199,8 +230,9 @@ export class RemoteOpponent {
           if (msg.rev > session.state.revision) this.#send({ t: "sync-request", fromRev: session.state.revision });
           else if (msg.rev < session.state.revision) this.#sendSteps(msg.rev);
           else if (msg.notation && msg.notation !== session.state.toNotation()) return this.#problem("desync");
-          // The peer holds every move up to its revision, so those moves are delivered.
-          this.moveOutbox.acknowledgeThrough(msg.rev);
+          // The peer's moves are delivered once its log is known to match ours (see #checkPeerHello).
+          this.#pendingPeerHello = { rev: msg.rev, digest: msg.digest };
+          if (!this.#checkPeerHello()) return undefined;
         }
         this.peerName = msg.name;
         return this.onEvent({ type: "hello", name: msg.name });
@@ -241,6 +273,8 @@ export class RemoteOpponent {
         this.drawOffered = false;
         return this.onEvent({ type: "draw-declined" });
       case "rematch":
+        if (msg.action === "ready") return this.onEvent({ type: "rematch-ready", seatHash: msg.seatHash, gameId: msg.gameId });
+        if (msg.action === "start") return this.onEvent({ type: "rematch-start", gameId: msg.gameId });
         if (msg.action === "offer" || msg.action === "accept") {
           this.rematchPeer = true;
           if (msg.action === "offer") this.onEvent({ type: "rematch-offer" });
@@ -260,6 +294,7 @@ export class RemoteOpponent {
       t: "hello", v: PROTOCOL_VERSION, name: this.name,
       ruleset: this.session.ruleset, color: this.session.humanColor,
       gameId: game.gameId, rev: state.revision, notation: state.toNotation(),
+      digest: logDigest(this.session.log, state.revision),
       caps: ["ack", "resume"]
     });
   }
@@ -287,7 +322,25 @@ export class RemoteOpponent {
     }
     if (msg.more) this.#send({ t: "sync-request", fromRev: session.state.revision });
     else if (this.peerCaps.has("ack") && msg.steps.length) this.#send({ t: "ack", rev: session.state.revision });
+    this.#checkPeerHello();
     return undefined;
+  }
+
+  /**
+   * Acknowledges the peer's hello revision once our log reaches it and its digest matches
+   * (REVIEW §2.8). A peer ahead of us is checked after the sync steps arrive. Returns false
+   * after reporting a desync.
+   */
+  #checkPeerHello() {
+    const pending = this.#pendingPeerHello;
+    if (!pending || this.session.state.revision < pending.rev) return true;
+    this.#pendingPeerHello = null;
+    if (pending.digest !== undefined && pending.digest !== logDigest(this.session.log, pending.rev)) {
+      this.#problem("desync");
+      return false;
+    }
+    this.moveOutbox.acknowledgeThrough(pending.rev);
+    return true;
   }
 
   #sendSteps(fromRev) {
@@ -304,6 +357,21 @@ export class RemoteOpponent {
     if (this.session) this.session.finish(null, reason);
   }
 
+  /**
+   * Checks the channel right away, e.g. after a phone wakes or the tab becomes visible again (REVIEW §2.3).
+   * Sends a ping; if nothing arrives within probeMs the link is declared lost without waiting for deadMs.
+   */
+  probe() {
+    if (!this.started || this.lost) return;
+    const sentAt = this.now();
+    this.#send({ t: "ping", n: ++this.pingCount });
+    if (this.cancelProbe) this.cancelProbe();
+    this.cancelProbe = this.session.schedule(this.probeMs, () => {
+      this.cancelProbe = null;
+      if (this.lastSeen < sentAt) this.#lose("timeout");
+    });
+  }
+
   #schedulePing() {
     if (this.cancelPing) this.cancelPing();
     this.cancelPing = this.session.schedule(this.pingMs, () => {
@@ -314,10 +382,14 @@ export class RemoteOpponent {
   }
 
   #lose(kind) {
-    if (this.lost) return;
+    // A ping timeout may be followed by the channel actually closing (REVIEW §2.4).
+    // That upgrade must still push the queued tail, so it is not dropped as a duplicate.
+    const upgrade = this.lost === "timeout" && kind === "closed";
+    if (this.lost && !upgrade) return;
     this.lost = kind;
     // A closed channel means P2P delivery has failed: only now is the queued tail written to the server.
     if (kind === "closed") this.moveOutbox.pushPending();
-    this.onEvent({ type: "disconnected", kind });
+    // The timeout already announced the loss; the upgrade adds no new event for the UI.
+    if (!upgrade) this.onEvent({ type: "disconnected", kind });
   }
 }

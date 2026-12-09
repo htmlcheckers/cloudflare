@@ -6,6 +6,7 @@ import { I18n } from "./services/i18n.js";
 import { SoundService } from "./services/sound.js";
 import { ScoreBoard } from "./services/scores.js";
 import { GameSession } from "./app/game-session.js";
+import { isReplayable } from "./app/resume.js";
 import { createChatContextBuilder } from "./app/chat-context.js";
 import { BoardView } from "./ui/board-view.js";
 import { GamePresenter } from "./ui/game-presenter.js";
@@ -83,12 +84,18 @@ export function createApp({
       if (online && online.onCheckpoint) online.onCheckpoint(entry);
     }
   });
-  bus.on("game:started", ({ snapshot }) => {
+  bus.on("game:started", ({ snapshot, resumed = false }) => {
     if (!snapshot || snapshot.opponentKind !== "computer") {
       computerGameId = null;
       return;
     }
-    computerGameId = computerGameId || newComputerGameId();
+    if (resumed && computerGameId) {
+      // The record already exists; re-saving it here would reset the persona name and the result.
+      setGameHash(computerGameId, { locationRef, historyRef });
+      return;
+    }
+    // A new game always gets its own record, so it cannot overwrite the previous one.
+    computerGameId = newComputerGameId();
     gameStore.save({
       id: computerGameId,
       opponentKind: "computer",
@@ -115,6 +122,33 @@ export function createApp({
   });
   let chat = null;
   let menu = null;
+
+  /**
+   * Restore a saved computer game. A corrupt or tampered record is discarded and
+   * reported, and the menu stays available (REVIEW §3.1), instead of leaving a blank screen.
+   */
+  const restoreComputerGame = (record) => {
+    if (!isReplayable(record)) {
+      gameStore.remove(record.id);
+      if (computerGameId === record.id) computerGameId = null;
+      clearGameHash({ locationRef, historyRef });
+      const messages = byId("messages");
+      if (messages) messages.textContent = i18n.t("savedGameUnreadable");
+      return false;
+    }
+    computerGameId = record.id;
+    chat.setResumePersona(record.persona || getMostRecentConversationPersona(storage, PERSONAS));
+    session.restore({
+      ruleset: record.ruleset,
+      humanColor: record.myColor,
+      difficulty: record.difficulty,
+      log: record.log,
+      macs: record.macs
+    });
+    menu.isOpen = false;
+    menu.hiddenMenu();
+    return true;
+  };
 
   // --- board ---
   const gameEl = byId("game");
@@ -164,6 +198,8 @@ export function createApp({
     panel: byId("computer-chat"),
     log: byId("chat-log"),
     personaLabel: byId("chat-persona"),
+    aiBadge: byId("chat-ai-badge"),
+    forgetButton: byId("chat-forget"),
     form: byId("chat-form"),
     input: byId("chat-input"),
     sendButton: byId("chat-send"),
@@ -173,13 +209,20 @@ export function createApp({
     bus,
     panel,
     i18n,
+    aiNotice: Boolean(config && config.llmEndpoint),
     contextBuilder,
     isActive: () => session.opponentKind === "computer",
     createBot: (options) =>
       new CompanionBot({
         ...options,
         memory,
-        llm: config && config.llmEndpoint ? { endpoint: config.llmEndpoint } : null
+        llm: config && config.llmEndpoint ? {
+          endpoint: config.llmEndpoint,
+          getAuthHeaders: async () => {
+            const token = await online?.ensureChatSession?.();
+            return token ? { Authorization: `Bearer ${token}` } : {};
+          }
+        } : null
       })
   });
   bus.on("game:started", ({ snapshot, resumed = false }) => {
@@ -198,7 +241,8 @@ export function createApp({
     ? createOnlineImpl({
         doc, config, session, bus, i18n, panel, gameEl, center: byId("center"), storage, presenter,
         locationRef, historyRef, gameStore,
-        onGameStarted: () => { menu.clearMenu(); menu.isOpen = false; menu.hiddenMenu(); }
+        onGameStarted: () => { menu.clearMenu(); menu.isOpen = false; menu.hiddenMenu(); },
+        onGameCancelled: restart
       })
     : null;
 
@@ -223,20 +267,11 @@ export function createApp({
     onContinue: () => {
       const record = gameStore && gameStore.getLastGame();
       if (!record) return;
-      menu.clearMenu();
       if (record.opponentKind === "computer") {
-        computerGameId = record.id;
-        chat.setResumePersona(record.persona || getMostRecentConversationPersona(storage, PERSONAS));
-        session.restore({
-          ruleset: record.ruleset,
-          humanColor: record.myColor,
-          difficulty: record.difficulty,
-          log: record.log,
-          macs: record.macs
-        });
-        menu.isOpen = false;
-        menu.hiddenMenu();
+        // Restore first: on failure the menu stays open and the record is discarded.
+        if (restoreComputerGame(record)) menu.clearMenu();
       } else {
+        menu.clearMenu();
         if (online) online.resume(record.id, { secret: record.seatSecret });
       }
     },
@@ -252,18 +287,7 @@ export function createApp({
   } else if (initialRoute && initialRoute.kind === "game") {
     const savedGame = gameStore.get(initialRoute.id);
     if (savedGame && savedGame.opponentKind === "computer") {
-      computerGameId = savedGame.id;
-      chat.setResumePersona(savedGame.persona || getMostRecentConversationPersona(storage, PERSONAS));
-      session.restore({
-        ruleset: savedGame.ruleset,
-        humanColor: savedGame.myColor,
-        difficulty: savedGame.difficulty,
-        log: savedGame.log,
-        macs: savedGame.macs
-      });
-      menu.clearMenu();
-      menu.isOpen = false;
-      menu.hiddenMenu();
+      if (restoreComputerGame(savedGame)) menu.clearMenu();
     } else if (online) {
       Promise.resolve(online.resume(initialRoute.id, { secret: initialRoute.secret })).catch(() => {});
     }

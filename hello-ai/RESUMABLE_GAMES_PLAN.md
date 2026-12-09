@@ -185,14 +185,14 @@ sequenceDiagram
     Note over A: outbox entry cleared (no server write)
   else channel closed, send error, or no ack after one P2P resend
     Note over A: move stays in outbox, UI: "Bob is not connected, your move is saved"
-    A->>R: POST /push {baseRev, steps: [Bob's latest turn if missing, own pending turn]}
+    A->>R: POST /push {baseRev, steps: complete signed local log}
     R-->>A: 200 {rev, notation} or 409 {rev, tail}
     Note over A: 200 approves: outbox cleared. 409: verify with §7
   end
 ```
 
 - New P2P message `ack {rev}`; `move` gains optional `m` (mac). Because `parseGameMessage` returns `null` for unknown types and `RemoteOpponent` then aborts with `bad-message`, **bump `PROTOCOL_VERSION` to 2**, advertise `caps: ["ack","resume"]` in `hello`, send `ack` only when the peer advertised it, and make unknown message types ignorable instead of fatal. Document the rolling-deploy behaviour in the changelog.
-- `push` carries **only** the opponent's most recent turn (if the server lacks it, with its MAC) followed by the sender's own pending turn. It never carries older history: the server already has, or can fetch, the rest of the log.
+- `push` carries the complete local log with any available MACs. The room replaces its stored snapshot regardless of revision and checks that the moves replay legally; peers compare logs and MACs and detect divergence themselves. Once both seats confirm the same revision, the room clears the persisted log and keeps only room metadata and credentials.
 - The pushed state is the replayed log; the server returns `rev` and `notation` so the client can verify.
 - Retries: exponential backoff 2 s, 5 s, 15 s, 30 s, then every 60 s while the page is visible; retries are idempotent (§5.3). If the push also fails, the step stays in `outbox` (requirement 3).
 
@@ -204,13 +204,13 @@ All routes need the existing **session Bearer token** (rate limiting, Turnstile)
 |---|---|---|
 | `POST /api/games` | Create a game. Match creation: `{ id, ruleset, mode, seats: {white:{name,secret}, black:{name,secret}} }`. Invite creation: one seat plus `inviteSecretHash`, status `waiting`. Idempotent by `id`. | `{ id }` |
 | `POST /api/games/:id/join` | Take the open seat with the invite secret; first caller wins, second gets 409 `taken` (replaces today's lobby "taken" race). | `{ seat, game }` |
-| `POST /api/games/:id/push` | Append steps `{baseRev, steps:[{from,to,mac}]}`, shaped as in §5.2 (opponent's latest turn if missing, then the sender's own pending turn). Accepted only when `baseRev` equals the server's `rev`; the server validates each step with the engine, checks the MAC with the mover seat's secret, updates `rev`, `notation`, `turn`, `lastMoveAt`. Steps already present (same rev, from, to, mac) are accepted silently (idempotent). Any other shape is a conflict. | `200 {rev, notation, status}`; `409 {rev, tail}` if `baseRev` is behind or ahead; `422 {rejectedAt, error}` |
+| `POST /api/games/:id/push` | Replace the room snapshot with the complete local log `{baseRev, steps:[{from,to,mac?}]}`. `baseRev` is retained for compatibility but does not choose which snapshot wins. The server replays legal moves, then stores its revision, notation, turn, status, result, and available MACs. Clients compare logs and MACs and detect divergence. | `200 {rev, notation, status}`; `422 {rejectedAt, error}` |
 | `POST /api/games/:id/sync` | Poll and heartbeat: `{ haveRev, presence?:{cert}, signalSince }`. Updates `lastSeenAt`. | `{ rev, tail (steps after haveRev), status, result, peer:{lastSeenAt, cert?}, signals[] }` |
 | `POST /api/games/:id/signal` | Store an encrypted SDP signal for the other seat (same ECDH/AES-GCM suite as the mesh; the server cannot read it). | `{ n }` |
 | `POST /api/games/:id/event` | `resign`, `draw-offer/accept/decline`, `claim-abandon`. The server decides `claim-abandon` from `lastSeenAt`/`lastMoveAt`, never from the client's clock. | `{status, result}` |
 | `POST /api/games/summary` | Up to 10 `{id, seat, secret}`; returns `{id, rev, turn, status, result, peerLastSeenAt}` each, for the lobby list. | array |
 
-Rate limits (suggested, via the existing `limited()` helper): `games` 60/min/IP, `sync` 30/min/IP, `summary` 10/min/IP. Body limit 48 KB (existing `MAX_BODY`). Errors never include secrets.
+Rate limits (suggested, via the existing `limited()` helper): `games` 60/min/IP, `sync` 30/min/IP, `summary` 10/min/IP. Body limit 128 KB to allow a complete signed log snapshot. Errors never include secrets.
 
 ### 5.4 Shared pure rules code
 
@@ -238,11 +238,11 @@ Rate limits (suggested, via the existing `limited()` helper): `games` 60/min/IP,
 1. Mover applies the move: checkpoint, then send over P2P with `ack` tracking. Nothing is written to the server.
 2. `ack` within 3 s: the move is delivered; it leaves `outbox`. No server write.
 0. Before the room's first handshake (no channel has ever opened), each move is pushed at once instead (decision Q1; `GAME_ROOM_PLAN.md` S5). After the first handshake, steps 1 to 5 apply.
-3. No `ack` after 3 s, the channel is not `open`, or `send` throws: resend once over P2P. If there is still no `ack`, the move stays in `outbox` and the mover **pushes only that pending turn** (with the opponent's latest turn if the server lacks it, §5.2). UI notice in the opponent bar: "Bob is not connected. Your move is saved; Bob will see it when they come back." (`onlineOpponentAwayMoveSaved`).
+3. No `ack` after 3 s, the channel is not `open`, or `send` throws: resend once over P2P. If there is still no `ack`, the move stays in `outbox` and the mover pushes the complete signed local log. UI notice in the opponent bar: "Bob is not connected. Your move is saved; Bob will see it when they come back." (`onlineOpponentAwayMoveSaved`).
 4. Once the push is accepted (200), the move counts as approved and the game may continue. The opponent may now play even though the mover is gone: when Bob's device reads the server state (poll or resume), it applies the mover's turn as accepted drift (§7) and plays its own turn. Bob's own turn is then delivered the same way (P2P first, else push).
 5. The game runs in **async mode** while a side is away: the board stays interactive on the player's turn, and the room is polled with backoff while the tab is visible (5 s growing to 30 s; 60 s when hidden). Polling reads the server; it does not write to it.
 6. When Bob returns (by URL or lobby), he reconciles (§7) and sees the move highlighted via `LastMoveView`.
-7. Leaving the page during a live game: `pagehide` pushes only the local player's undelivered own move, with `fetch(..., { keepalive: true })`, and only when P2P has not delivered it. Nothing else is pushed on leave.
+7. Leaving the page during a live game: `pagehide` best-effort pushes the complete signed local log with `fetch(..., { keepalive: true })`.
 8. Game over is not pushed: both browsers derive the result from the same log (§7).
 
 ### 6.3 Player disconnected (requirement 3)
@@ -392,7 +392,7 @@ Format as in the existing plan. Every step: run `npm test` before and after, add
 ### G7. Move transport: acks, outbox, server fallback (requirements 2, 3)
 - **Files:** `net/protocol.js` (v2: `ack`, `m`, `caps`, `sync-request`/`steps`, tolerant unknown types), `app/move-outbox.js` (new, pure, injected scheduler), `app/remote-opponent.js`, tests (`online-game.test.js` additions with `channelPair({ drop })`).
 - **Do:** implement §5.2 and §6.3 `resumeSync()` (sync and rendezvous before any push); `hello` with `gameId`, `rev`, `notation`, `seatHash`, `caps`.
-- **Done when:** dropping `ack`s causes one P2P resend and then at most one server push of the pending turn only; killing the channel mid-move keeps the move in `outbox` and pushes it; a push of older history is refused; a drift that is not the opponent's latest turn shows the conflict error and freezes the board; duplicates are harmless; old-protocol peers get a clear `config-mismatch`.
+- **Done when:** dropping `ack`s causes one P2P resend and then at most one server snapshot push; killing the channel mid-move keeps the move in `outbox` and pushes the complete local log; clients detect divergent snapshots and freeze the board; old-protocol peers get a clear `config-mismatch`.
 - **Rollback:** revert (protocol version negotiation keeps old behaviour if `caps` is missing).
 
 ### G8. Resume engine (requirement 4.3)

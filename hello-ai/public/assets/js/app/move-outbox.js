@@ -12,6 +12,7 @@ export class MoveOutbox {
     pending = () => [],
     delivered = () => {},
     onPending = () => {},
+    onConflict = () => {},
     schedule = (ms, fn) => {
       const id = setTimeout(fn, ms);
       return () => clearTimeout(id);
@@ -26,6 +27,7 @@ export class MoveOutbox {
     this.readPending = pending;
     this.delivered = delivered;
     this.onPending = onPending;
+    this.onConflict = onConflict;
     this.schedule = schedule;
     this.ackMs = ackMs;
     this.retryMs = retryMs;
@@ -87,7 +89,7 @@ export class MoveOutbox {
     return true;
   }
 
-  /** Write the queued tail to the server. Called only when P2P delivery has failed. */
+  /** Write the current signed local snapshot when P2P delivery has failed. */
   pushPending() {
     if (this.closed) return Promise.resolve(false);
     const steps = this.readPending();
@@ -113,7 +115,12 @@ export class MoveOutbox {
         this.#clearRetryIfIdle();
         return true;
       })
-      .catch(() => {
+      .catch((error) => {
+        // 409 conflict/ahead: the copies differ and only a player's choice can settle it. No retry.
+        if (error && error.kind === "conflict") {
+          this.onConflict(error);
+          return false;
+        }
         this.onPending({ count: this.readPending().length, reason: "push-failed" });
         this.#scheduleRetry();
         return false;

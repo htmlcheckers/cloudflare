@@ -3,11 +3,18 @@
 
 <head>
     <script>
-        window.APP_VERSION = "0.50";
+        window.APP_VERSION = "0.60";
         window.llm_url = "/chat";//"http://127.0.0.1:8787";
 
         // Cache busting without top-level await: every module URL is mapped to a
         // versioned URL. Modules themselves use plain relative imports.
+        // Browsers without import-map support (Safari before 16.4) cannot load the modules.
+        if (!(HTMLScriptElement.supports && HTMLScriptElement.supports("importmap"))) {
+            document.addEventListener("DOMContentLoaded", () => {
+                document.getElementById("browser-unsupported").hidden = false;
+            });
+        }
+
         (function () {
             const version = encodeURIComponent(window.APP_VERSION);
             const base = "./assets/js/";
@@ -29,6 +36,16 @@
             "chat/chat-controller.js",
             "config.js",
             "online.js",
+            "online/util.js",
+            "online/invite.js",
+            "online/session.js",
+            "online/mount.js",
+            "online/remote.js",
+            "online/rematch.js",
+            "online/rendezvous.js",
+            "online/hosting.js",
+            "online/joining.js",
+            "online/resume.js",
             "app/opponent.js",
             "app/remote-opponent.js",
             "app/move-outbox.js",
@@ -87,7 +104,6 @@
     <meta charset="UTF-8">
     <meta http-equiv="X-UA-Compatible" content="IE=edge">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/4.7.0/css/font-awesome.min.css">
     <link rel="shortcut icon" type="image/x-icon" href="favicon.ico?">
     <link data-versioned="assets/css/style.css" rel="stylesheet">
     <link data-versioned="assets/css/last-move.css" rel="stylesheet">
@@ -117,6 +133,8 @@
                 <span class="chat-header-side">
                     <span id="chat-presence" data-connection="" hidden></span>
                     <span id="chat-persona"></span>
+                    <span id="chat-ai-badge" class="chat-ai-badge"></span>
+                    <button id="chat-forget" type="button" class="chat-forget"></button>
                 </span>
             </header>
             <div id="chat-log" role="log" aria-live="polite" aria-relevant="additions"></div>
@@ -126,9 +144,12 @@
                 <button id="chat-send" type="submit">Send</button>
             </form>
         </section>
+        <div id="browser-unsupported" hidden style="padding:24px;color:#fff;text-align:center">
+            This browser is too old to run the game. Please update it (Safari 16.4 or later).<br>
+            Ce navigateur est trop ancien pour ce jeu. Merci de le mettre à jour (Safari 16.4 ou plus récent).
+        </div>
         <div id="app-version"></div>
     </div>
-    <script defer src="https://use.fontawesome.com/releases/v5.0.6/js/all.js"></script>
     <script>
         document.querySelectorAll("[data-versioned]").forEach((element) => {
             const path = element.dataset.versioned;

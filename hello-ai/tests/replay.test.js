@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { GameSession } from "../public/assets/js/app/game-session.js";
 import { GameState } from "../public/assets/js/core/game-state.js";
-import { applyStep, evaluateOutcome, replay } from "../public/assets/js/core/replay.js";
+import { applyStep, evaluateOutcome, MAX_GAME_STEPS, replay, stepLimitOutcome } from "../public/assets/js/core/replay.js";
 import { RulesEngine } from "../public/assets/js/core/rules-engine.js";
 import { EventBus } from "../public/assets/js/services/event-bus.js";
 import { createStorage } from "../public/assets/js/services/storage.js";
@@ -185,4 +185,10 @@ test("random-game equivalence: GameSession and replay() produce identical state 
       session.dispose();
     }
   }
+});
+
+test("the step limit draws the game at MAX_GAME_STEPS, the same bound the server uses (REVIEW §4.2)", () => {
+  assert.equal(MAX_GAME_STEPS, 1000);
+  assert.equal(stepLimitOutcome(MAX_GAME_STEPS - 1), null);
+  assert.deepEqual(stepLimitOutcome(MAX_GAME_STEPS), { winnerColor: null, reason: "limit" });
 });

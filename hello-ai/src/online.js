@@ -2,6 +2,8 @@ import { BootstrapStore } from "./bootstrap-store.js";
 import { GameRoom } from "./game-room.js";
 import { handleGamesRoutes } from "./games.js";
 import { getIceServers } from "./ice.js";
+import { issueToken, readToken } from "./session-auth.js";
+import { limited } from "./rate-limit.js";
 import { assertIceCandidates } from "../public/assets/js/net/sdp.js";
 import { createCertSigner, fromB64u, peerIdOf, toB64u, CERT_LIFETIME_MS } from "../public/assets/js/net/crypto-suite.js";
 
@@ -13,20 +15,19 @@ import { createCertSigner, fromB64u, peerIdOf, toB64u, CERT_LIFETIME_MS } from "
  */
 
 const encoder = new TextEncoder();
-const SESSION_TTL_MS = 3600 * 1000;
-const MAX_BODY = 48 * 1024;
-const hits = new Map(); // best-effort limiter per isolate; use the RATE_LIMITER binding in production
+const MAX_BODY = 128 * 1024;
 const signers = new Map();
 
 function corsFor(request, env) {
   const origin = request.headers.get("Origin") || "";
   const allowed = (env.ALLOWED_ORIGINS || "").split(",").map((s) => s.trim()).filter(Boolean);
-  const any = allowed.length === 0 || allowed.includes("*");
-  const ok = any || allowed.includes(origin);
+  const any = allowed.includes("*");
+  const sameOrigin = Boolean(origin) && origin === new URL(request.url).origin;
+  const ok = any || allowed.includes(origin) || (allowed.length === 0 && sameOrigin);
   return {
     ok,
     headers: {
-      "Access-Control-Allow-Origin": any ? "*" : ok ? origin : allowed[0],
+      ...(any ? { "Access-Control-Allow-Origin": "*" } : ok && origin ? { "Access-Control-Allow-Origin": origin } : {}),
       "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
       "Access-Control-Allow-Headers": "Content-Type, Authorization",
       Vary: "Origin"
@@ -36,42 +37,6 @@ function corsFor(request, env) {
 
 const jsonResponse = (cors, body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json", "Cache-Control": "no-store" } });
-
-async function limited(request, env, bucket, perMinute, now) {
-  const ip = request.headers.get("CF-Connecting-IP") || "unknown";
-  if (env.RATE_LIMITER && typeof env.RATE_LIMITER.limit === "function") {
-    const { success } = await env.RATE_LIMITER.limit({ key: `${bucket}:${ip}` });
-    return !success;
-  }
-  const key = `${bucket}:${ip}`;
-  const recent = (hits.get(key) || []).filter((t) => now - t < 60000);
-  if (recent.length >= perMinute) return true;
-  recent.push(now);
-  hits.set(key, recent);
-  if (hits.size > 5000) hits.clear();
-  return false;
-}
-
-async function hmac(secret, text) {
-  const key = await crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
-  return toB64u(new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(text))));
-}
-
-async function issueToken(env, id, shard, now) {
-  const exp = now + SESSION_TTL_MS;
-  const body = `${id}.${shard}.${exp}`;
-  return { token: `${body}.${await hmac(env.SESSION_SECRET, body)}`, exp };
-}
-
-async function readToken(env, request, now) {
-  const header = request.headers.get("Authorization") || "";
-  const token = header.startsWith("Bearer ") ? header.slice(7) : "";
-  const parts = token.split(".");
-  if (parts.length !== 4 || !env.SESSION_SECRET) return null;
-  const [id, shard, exp, sig] = parts;
-  if (Number(exp) <= now || (await hmac(env.SESSION_SECRET, `${id}.${shard}.${exp}`)) !== sig) return null;
-  return { id, shard };
-}
 
 async function readJson(request) {
   const text = await request.text();
@@ -161,7 +126,7 @@ export async function handleOnline(request, env, deps = {}) {
       if (!env.CERT_PUBLIC_KEY) return jsonResponse(cors, { error: "unavailable" }, 503);
       try {
         const pub = JSON.parse(env.CERT_PUBLIC_KEY);
-        return jsonResponse(cors, { kid: env.CERT_KEY_ID || "1", pub });
+        return jsonResponse(cors, { kid: env.CERT_KEY_ID || "1", pub, now });
       } catch {
         return jsonResponse(cors, { error: "unavailable" }, 503);
       }
@@ -179,16 +144,16 @@ export async function handleOnline(request, env, deps = {}) {
       const id = await peerIdOf(body.sp, body.ap);
       const cert = await signer.sign({ v: 1, id, sp: body.sp, ap: body.ap, shard, iat: now, exp: now + CERT_LIFETIME_MS });
       const { token, exp } = await issueToken(env, id, shard, now);
-      return jsonResponse(cors, { token, expiresAt: exp, cert, shard });
+      return jsonResponse(cors, { token, expiresAt: exp, cert, shard, now });
     }
 
     // everything below needs a session
     const session = await readToken(env, request, now);
     if (!session) return jsonResponse(cors, { error: "unauthorized" }, 401);
-    if (await limited(request, env, "api", 240, now)) return jsonResponse(cors, { error: "slow-down" }, 429);
+    if (await limited(request, env, "api", 240, now, session.id)) return jsonResponse(cors, { error: "slow-down" }, 429);
 
     if (path === "/api/turn" && request.method === "POST") {
-      if (await limited(request, env, "turn", 10, now)) return jsonResponse(cors, { error: "slow-down" }, 429);
+      if (await limited(request, env, "turn", 10, now, session.id)) return jsonResponse(cors, { error: "slow-down" }, 429);
       return jsonResponse(cors, await getIceServers(env, { fetch: fetchImpl, now: deps.now || Date.now }));
     }
 
@@ -206,7 +171,7 @@ export async function handleOnline(request, env, deps = {}) {
     }
 
     if (path === "/api/games" || path.startsWith("/api/games/")) {
-      const handled = await handleGamesRoutes(request, env, { path, cors, jsonResponse, limited, readJson, now });
+      const handled = await handleGamesRoutes(request, env, { path, cors, jsonResponse, limited, readJson, now, session });
       if (handled) return handled;
     }
     return jsonResponse(cors, { error: "not-found" }, 404);

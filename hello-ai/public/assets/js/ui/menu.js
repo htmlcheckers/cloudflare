@@ -1,4 +1,4 @@
-import { el } from "./dom.js";
+import { el, icon } from "./dom.js";
 import { PERSONAS } from "../chat/bot/personas.js";
 
 /**
@@ -60,9 +60,9 @@ export class Menu {
 
   #closeButton() {
     return el(
-      "div",
-      { id: "close-menu", onclick: () => this.closeMenu() },
-      el("i", { class: "far fa-times-circle" })
+      "button",
+      { id: "close-menu", type: "button", "aria-label": this.#t("back"), onclick: () => this.closeMenu() },
+      icon("times")
     );
   }
 
@@ -204,7 +204,7 @@ export class Menu {
           }
         }
       },
-      el("i", { class: "fa fa-cog", "aria-hidden": "true" })
+      icon("cog")
     );
     this.gameEl.appendChild(smallMenu);
     const menu = this.doc.getElementById("menu");
@@ -282,8 +282,8 @@ export class Menu {
       el("p", {}, this.#t("endOfGameText")),
       el(
         "div",
-        { class: "submenu", id: "rules-back", onclick: this.#click(() => this.#backToMenu()) },
-        el("i", { class: "fa fa-backward", "aria-hidden": "true" })
+        { class: "submenu", id: "rules-back", type: "button", "aria-label": this.#t("back"), onclick: this.#click(() => this.#backToMenu()) },
+        icon("backward")
       )
     );
   }
@@ -304,10 +304,11 @@ export class Menu {
       playerLine,
       computerLine,
       el(
-        "div",
+        "button",
         {
           class: "submenu results-menu",
           id: "reset-score",
+          type: "button",
           onclick: this.#click(() => {
             this.scores.reset();
             playerLine.textContent = `${this.#t("player")} 0`;
@@ -317,9 +318,9 @@ export class Menu {
         this.#t("resetScore")
       ),
       el(
-        "div",
-        { class: "submenu results-menu", id: "rules-back", onclick: this.#click(() => this.#backToMenu()) },
-        el("i", { class: "fa fa-backward", "aria-hidden": "true" })
+        "button",
+        { class: "submenu results-menu", id: "rules-back", type: "button", "aria-label": this.#t("back"), onclick: this.#click(() => this.#backToMenu()) },
+        icon("backward")
       )
     );
   }

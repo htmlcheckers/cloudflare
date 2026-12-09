@@ -1,5 +1,5 @@
 import { GameState } from "../core/game-state.js";
-import { applyStep, evaluateOutcome as evaluateStateOutcome, replay } from "../core/replay.js";
+import { applyStep, evaluateOutcome as evaluateStateOutcome, replay, stepLimitOutcome } from "../core/replay.js";
 import { RulesEngine } from "../core/rules-engine.js";
 import {
   DEFAULT_RULESET,
@@ -21,7 +21,7 @@ import { ComputerOpponent } from "./opponent.js";
  *  game:frozen     { reason }  a sync conflict stopped move intake (see freeze)
  *  game:over       { winner, winnerColor, reason }
  *                    winner is null for a draw or an aborted game;
- *                    reason: pieces | no-moves | resign | abandon | draw | desync | illegal-move
+ *                    reason: pieces | no-moves | resign | abandon | draw | limit | desync | illegal-move
  *
  * `by` / `turn` / `winner` are roles ("player" | "computer"), never CSS classes.
  */
@@ -428,7 +428,7 @@ export class GameSession {
       revision: this.state.revision
     });
 
-    if (!keepTurn && this.#checkGameOver()) {
+    if (this.#checkGameOver(keepTurn)) {
       return { valid: true, captures, capture, keepTurn };
     }
     this.bus.emit("game:turn", this.#turnPayload(keepTurn));
@@ -436,8 +436,9 @@ export class GameSession {
     return { valid: true, captures, capture, keepTurn };
   }
 
-  #checkGameOver() {
-    const outcome = evaluateStateOutcome(this.engine, this.state);
+  #checkGameOver(continuing) {
+    const outcome =
+      (continuing ? null : evaluateStateOutcome(this.engine, this.state)) ?? stepLimitOutcome(this.log.length);
     if (!outcome) return false;
 
     this.status = "over";

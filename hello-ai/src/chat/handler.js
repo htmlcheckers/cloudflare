@@ -3,9 +3,11 @@ import {
     LIMITS, cleanHistoric, cleanReply, isUnsafeReply, sanitizeMessages, sanitizeSummary
 } from './sanitize.js';
 import { crisisReply, detectCrisis } from './safety.js';
+import { readToken } from '../session-auth.js';
+import { limited } from '../rate-limit.js';
 
 const MAX_BODY_BYTES = 32 * 1024;
-const DEFAULT_AI_TIMEOUT_MS = 12_000;   // override with env.AI_TIMEOUT_MS
+const DEFAULT_AI_TIMEOUT_MS = 8_000;   // override with env.AI_TIMEOUT_MS
 const CHAT_MAX_TOKENS = 160;      // ~40 words, with headroom
 const SUMMARY_MAX_TOKENS = 700;   // ~1500 characters
 
@@ -69,7 +71,7 @@ export async function serveChatBot(request, env) {
     const origin = resolveOrigin(request, env);
     const cors = {
         'Access-Control-Allow-Methods': 'POST, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type',
+        'Access-Control-Allow-Headers': 'Content-Type, Authorization',
         'Access-Control-Max-Age': '600',
         'Vary': 'Origin'
     };
@@ -82,6 +84,15 @@ export async function serveChatBot(request, env) {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
     if (!origin.ok) return respond({ error: 'origin' }, 403);
     if (request.method !== 'POST') return respond({ error: 'method' }, 405, { Allow: 'POST, OPTIONS' });
+
+    let session = null;
+    if (env.SESSION_SECRET) {
+        session = await readToken(env, request, Date.now());
+        if (!session) return respond({ error: 'unauthorized' }, 401);
+        if (await limited(request, env, 'chat', 60, Date.now(), session.id)) {
+            return respond({ error: 'slow-down' }, 429);
+        }
+    }
 
     const raw = await readBodyText(request, MAX_BODY_BYTES);
     if (raw === null) return respond({ error: 'too large' }, 413);

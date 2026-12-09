@@ -5,8 +5,10 @@ import { GameSession } from "../public/assets/js/app/game-session.js";
 import { EventBus } from "../public/assets/js/services/event-bus.js";
 import { createOnline } from "../public/assets/js/online.js";
 import { LobbyView } from "../public/assets/js/ui/lobby-view.js";
+import { RECORD_PREFIX } from "../public/assets/js/services/game-store.js";
 import { OpponentBar } from "../public/assets/js/ui/opponent-bar.js";
 import { ChatPanel } from "../public/assets/js/ui/chat-panel.js";
+import { I18n } from "../public/assets/js/services/i18n.js";
 import { Toolbar } from "../public/assets/js/ui/toolbar.js";
 import { PeerChatController } from "../public/assets/js/chat/peer-chat-controller.js";
 import { makeEnv, workerFetch } from "./helpers/worker-env.js";
@@ -90,7 +92,7 @@ test("lobby view renders listings, hides my own game and reports choices", () =>
   view.setHideIpAvailable(true);
   assert.equal(root.querySelector(".lobby-hide-ip").hidden, false);
   view.setHideIp(true);
-  assert.equal(root.querySelector("#lobby-hide-ip").checked, true, "relay-only mode can default on once TURN is available");
+  assert.equal(root.querySelector("#lobby-hide-ip").checked, true, "Hide my IP can be turned on once TURN is confirmed");
   root.querySelector("#lobby-hide-ip").checked = false;
   root.querySelector("#lobby-hide-ip").dispatchEvent(new dom.window.Event("change"));
   assert.equal(calls.at(-1)[0], "onHideIp");
@@ -388,8 +390,37 @@ test("peer chat: validates, filters links, rate limits, mutes and blocks", async
   assert.equal(panel.panel.querySelector(".chat-mute"), null, "disposing chat removes its controls");
 });
 
+test("peer chat survives a reconnect: the log is kept and a reconnected line is added (REVIEW §2.5)", async () => {
+  const [mine, theirs] = channelPair();
+  const panel = fakePanel(doc.createElement("div"));
+  const chat = new PeerChatController({ panel, i18n, doc, randomId: () => "id2" });
+  chat.start({ channel: mine, peerName: "Bob" });
+  panel.submit("before the drop");
+  await settle();
+  const logged = panel.log.length;
+  // The link drops and comes back on a new channel.
+  chat.detach();
+  const [mine2, theirs2] = channelPair();
+  const got = [];
+  theirs2.onmessage = (m) => got.push(m);
+  chat.start({ channel: mine2, peerName: "Bob" });
+  assert.ok(panel.log.some((l) => l.text === "before the drop"), "earlier lines are kept");
+  assert.equal(panel.log.length, logged + 1, "only a reconnected line is added");
+  assert.equal(panel.log.at(-1).text, "onlineReconnected");
+  panel.submit("after the reconnect");
+  await settle();
+  assert.deepEqual(got, [{ t: "msg", id: "id2", text: "after the reconnect" }]);
+  chat.dispose();
+});
+
 test("two browsers: host in the lobby, join from the list, play, resign, rematch with swapped colours", { timeout: 60000 }, async () => {
-  const { env } = await makeEnv({ ICE_PROVIDER: "metered", METERED_APP: "game", METERED_API_KEY: "test-key" });
+  const { env } = await makeEnv({
+    ICE_PROVIDER: "metered",
+    METERED_APP: "game",
+    METERED_API_KEY: "test-key",
+    API_RATE_LIMITER: { limit: async () => ({ success: true }) },
+    SYNC_RATE_LIMITER: { limit: async () => ({ success: true }) }
+  });
   const deps = { fetch: async () => ({ ok: true, json: async () => [{ urls: "turn:relay.metered.example", username: "u", credential: "p" }] }) };
   const rtc = makeFakeRtc();
   const fast = {
@@ -400,9 +431,13 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
   // record the game-room events each browser posts, so the test can see the resignation reach the server
   const serverFetch = workerFetch(env, deps);
   const posted = [];
+  const gameRequests = [];
   const recording = async (url, init = {}) => {
     const res = await serverFetch(url, init);
     if (/\/event$/.test(String(url))) posted.push({ body: JSON.parse(init.body), status: res.status });
+    if (String(url).includes("/api/games") && init.body) {
+      gameRequests.push({ url: String(url), body: JSON.parse(init.body), status: res.status });
+    }
     return res;
   };
   const make = (suffix, name) => {
@@ -422,7 +457,7 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
       clipboard: { writeText: async () => {} },
       onGameStarted: () => { started++; },
       nodeOptions: fast,
-      rendezvousOptions: { pollMs: 100 }
+      rendezvousOptions: { pollMs: 1500 }
     });
     return { bus, session, gameEl, center, panel, online, started: () => started };
   };
@@ -432,11 +467,11 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
   try {
     A.online.open();
     await until(() => /onlineStatusSeed|onlineStatusOnline/.test(A.gameEl.querySelector(".lobby-status")?.textContent || ""), 5000, "A lobby ready");
-    await until(() => A.gameEl.querySelector("#lobby-hide-ip")?.checked, 5000, "A defaults to relay-only when TURN is available");
+    await until(() => A.gameEl.querySelector("#lobby-hide-ip") && !A.gameEl.querySelector("#lobby-hide-ip").checked, 5000, "A starts with direct ICE (Hide my IP is opt-in)");
     await new Promise((r) => setTimeout(r, 300));
     B.online.open();
     await until(() => /onlineStatusOnline/.test(B.gameEl.querySelector(".lobby-status")?.textContent || ""), 10000, "B connected");
-    await until(() => B.gameEl.querySelector("#lobby-hide-ip")?.checked, 5000, "B defaults to relay-only when TURN is available");
+    await until(() => B.gameEl.querySelector("#lobby-hide-ip") && !B.gameEl.querySelector("#lobby-hide-ip").checked, 5000, "B starts with direct ICE (Hide my IP is opt-in)");
 
     A.gameEl.querySelector("#lobby-ruleset").value = "british";
     A.gameEl.querySelector("#lobby-color").value = "white";
@@ -447,7 +482,7 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
     B.gameEl.querySelector(".lobby-join").click();
 
     await until(() => A.session.status === "playing" && B.session.status === "playing", 10000, "both games started");
-    assert.ok(rtc.created.filter((pc) => pc.channels.length === 2).every((pc) => pc.config.iceTransportPolicy === "relay"), "game connections default to relay-only");
+    assert.ok(rtc.created.filter((pc) => pc.channels.length === 2).every((pc) => pc.config.iceTransportPolicy === "all"), "game connections default to direct ICE");
     assert.ok(rtc.created.filter((pc) => pc.channels.length === 1).every((pc) => pc.config.iceTransportPolicy === "all"), "mesh connections stay direct-capable");
     assert.equal(A.session.opponentKind, "remote");
     assert.equal(A.session.ruleset, "british");
@@ -460,6 +495,7 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
     assert.equal(A.center.querySelector(".opponent-player-name").textContent, "Ann");
     assert.equal(A.center.querySelector(".opponent-other-player .opponent-name").textContent, "Bob");
     assert.ok(A.center.querySelector("#online-resign"));
+    const originalGameId = A.online.gameStore.list().find((game) => game.status === "playing").id;
 
     const [from, moves] = [...A.session.getLegalMoves()][0];
     assert.equal(A.session.tryMove(from, moves[0].to).valid, true);
@@ -491,11 +527,121 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
     await until(() => A.session.status === "playing" && B.session.status === "playing", 5000, "rematch started");
     assert.equal(A.session.humanColor, "black");
     assert.equal(B.session.humanColor, "white");
+    await until(() => {
+      const a = A.online.gameStore.list().find((game) => game.status === "playing" && game.id !== originalGameId);
+      const b = B.online.gameStore.list().find((game) => game.status === "playing" && game.id !== originalGameId);
+      return a && b && a.id === b.id;
+    }, 5000, "both rematch records saved");
+    const rematchIndexA = A.online.gameStore.list().find((game) => game.status === "playing" && game.id !== originalGameId);
+    assert.ok(rematchIndexA, `A rematch missing; original=${originalGameId}; games=${JSON.stringify(A.online.gameStore.list())}`);
+    const rematchA = A.online.gameStore.get(rematchIndexA.id);
+    const rematchB = B.online.gameStore.get(rematchIndexA.id);
+    assert.ok(rematchA, `A rematch record missing; id=${rematchIndexA.id}`);
+    assert.ok(rematchB, `B rematch record missing; id=${rematchIndexA.id}; games=${JSON.stringify(B.online.gameStore.list())}`);
+    assert.ok(rematchA.seatSecret.length >= 16, "first player has a resumable seat secret");
+    assert.ok(rematchB.seatSecret.length >= 16, "second player has a resumable seat secret");
+    await until(() => gameRequests.some((request) => request.url.endsWith("/api/games") && request.body.id === rematchA.id && request.status === 200), 5000, "new rematch room created");
+    assert.ok(gameRequests.some((request) => request.url.endsWith(`/api/games/${rematchA.id}/sync`) && request.status === 200), "rematch credentials authenticate with the new room");
+    await until(() => rtc.created.filter((pc) => pc.channels.length === 2).length >= 4, 5000, "rematch rendezvous connects");
   } finally {
     A.online.stop(); B.online.stop();
     A.session.dispose(); B.session.dispose();
     for (const x of [A, B]) x.gameEl.replaceChildren();
   }
+});
+
+test("cancelling a hosted invite deletes the server room and clears the local game (REVIEW §3.2)", { timeout: 30000 }, async () => {
+  const { env, gameStates } = await makeEnv({});
+  const serverFetch = workerFetch(env, {});
+  const rtc = makeFakeRtc();
+  const fast = {
+    greeter: { epochMs: 400, tickMs: 80, hotMs: 30, minUptimeMs: 0 },
+    config: { maintainMs: 150, isolatedMs: 1500, retryMinMs: 250, retrySpreadMs: 250, anchorMs: 0 },
+    mesh: { digestMs: 400, shuffleMs: 250, repairMs: 120, sweepMs: 400, linkTimeoutMs: 3000, refreshMs: 2000, graftMs: 150 }
+  };
+  const bus = new EventBus();
+  const session = new GameSession({ bus, scheduler: manualScheduler() });
+  const gameEl = doc.createElement("div");
+  const center = doc.createElement("div");
+  doc.body.append(gameEl, center);
+  const store = new Map([["onlineName", "Ann"]]);
+  const locationRef = { origin: "https://game.test", pathname: "/", hash: "" };
+  let cancelled = 0;
+  const online = createOnline({
+    doc, config: {}, session, bus, i18n, panel: fakePanel(center), gameEl, center,
+    storage: { get: (k, d) => (store.has(k) ? store.get(k) : d), set: (k, v) => store.set(k, v), remove: (k) => store.delete(k) },
+    fetchImpl: serverFetch,
+    RTC: rtc.FakePC,
+    locationRef,
+    clipboard: { writeText: async () => {} },
+    onGameCancelled: () => { cancelled += 1; },
+    nodeOptions: fast,
+    rendezvousOptions: { pollMs: 100 }
+  });
+  try {
+    online.open();
+    await until(() => /onlineStatusSeed|onlineStatusOnline/.test(gameEl.querySelector(".lobby-status")?.textContent || ""), 5000, "lobby ready");
+    gameEl.querySelector("#lobby-visibility").value = "private";
+    gameEl.querySelector("#lobby-ruleset").value = "british";
+    gameEl.querySelector("#lobby-color").value = "white";
+    gameEl.querySelector("#lobby-host").click();
+    await until(() => gameEl.querySelector(".lobby-invite-url")?.value.includes("#join="), 5000, "invite link");
+    const link = gameEl.querySelector(".lobby-invite-url").value;
+    const [id] = decodeURIComponent(link.slice(link.indexOf("#join=") + "#join=".length)).split(".");
+    assert.ok(store.has(RECORD_PREFIX + id), "the hosted game is saved locally");
+    assert.ok(locationRef.hash.includes(id), "the game hash points at the hosted game");
+
+    gameEl.querySelector("#lobby-cancel").click();
+    await until(() => cancelled === 1, 5000, "cancel finished");
+
+    assert.equal(await gameStates.get(id).storage.get("game"), undefined, "the server room is deleted");
+    assert.equal(store.has(RECORD_PREFIX + id), false, "the local copy is removed");
+    assert.equal(locationRef.hash, "", "the game hash is cleared");
+    assert.equal(gameEl.querySelector(".lobby-waiting-card"), null, "the waiting card is gone");
+  } finally {
+    online.stop?.();
+    session.dispose();
+    gameEl.remove();
+    center.remove();
+  }
+});
+
+test("the companion is labelled as AI next to its name (REVIEW §6.4)", () => {
+  const badge = doc.createElement("span");
+  const personaLabel = doc.createElement("span");
+  const realI18n = new I18n({ navigatorRef: { language: "en", languages: ["en"] } });
+  const chat = new ChatPanel({
+    center: doc.createElement("div"), toggleButton: doc.createElement("button"), panel: doc.createElement("section"),
+    log: doc.createElement("div"), personaLabel, aiBadge: badge, form: doc.createElement("form"),
+    input: doc.createElement("input"), sendButton: doc.createElement("button"), i18n: realI18n,
+    matchMedia: () => ({ matches: false, addEventListener() {} })
+  });
+  chat.setPersona("Camille");
+  assert.equal(personaLabel.textContent, "Camille");
+  assert.equal(badge.textContent, "AI");
+  realI18n.setLanguage("fr");
+  assert.equal(badge.textContent, "IA");
+  // "Forget me" clears the visible conversation and calls the handler.
+  const forgetButton = doc.createElement("button");
+  let forgotten = 0;
+  const withForget = new ChatPanel({
+    center: doc.createElement("div"), toggleButton: doc.createElement("button"), panel: doc.createElement("section"),
+    log: doc.createElement("div"), personaLabel: doc.createElement("span"), forgetButton, form: doc.createElement("form"),
+    input: doc.createElement("input"), sendButton: doc.createElement("button"), i18n,
+    matchMedia: () => ({ matches: false, addEventListener() {} })
+  });
+  withForget.onForget(() => { forgotten++; });
+  forgetButton.click();
+  assert.equal(forgotten, 1);
+  assert.equal(forgetButton.textContent, "chatForget");
+  // Without a badge element (older callers) the panel still works.
+  const bare = new ChatPanel({
+    center: doc.createElement("div"), toggleButton: doc.createElement("button"), panel: doc.createElement("section"),
+    log: doc.createElement("div"), personaLabel: doc.createElement("span"), form: doc.createElement("form"),
+    input: doc.createElement("input"), sendButton: doc.createElement("button"), i18n,
+    matchMedia: () => ({ matches: false, addEventListener() {} })
+  });
+  assert.doesNotThrow(() => bare.setPersona("Camille"));
 });
 
 test("a move made before anyone joins is pushed to the server, and a later joiner sees it", { timeout: 60000 }, async () => {

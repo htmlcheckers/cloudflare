@@ -2,8 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { GameState } from "../public/assets/js/core/game-state.js";
 import { RulesEngine } from "../public/assets/js/core/rules-engine.js";
+import { applyStep } from "../public/assets/js/core/replay.js";
 import { toSquareNumber } from "../public/assets/js/core/rulesets.js";
 import { chooseMove } from "../public/assets/js/core/ai/index.js";
+import { scoreMove } from "../public/assets/js/core/ai/heuristics.js";
 import { stateFrom, sq } from "./helpers.js";
 
 test("initial positions have the right material", () => {
@@ -59,6 +61,23 @@ test("men promote on the last row and kings are flagged", () => {
   assert.equal(state.squares[sq("british", 0, 1)].king, true);
 });
 
+test("British capture ends when a man crowns, even if the new king could capture backward", () => {
+  const state = stateFrom("british", { "2,1": "w", "1,2": "b", "1,4": "b" });
+  const engine = new RulesEngine("british");
+  const result = applyStep(engine, state, {
+    from: sq("british", 2, 1),
+    to: sq("british", 0, 3)
+  });
+
+  assert.equal(result.valid, true);
+  assert.equal(result.promoted, true);
+  assert.equal(result.keepTurn, false);
+  assert.equal(state.turn, "black");
+  assert.equal(state.continuationSquare, null);
+  assert.equal(state.squares[sq("british", 0, 3)].king, true);
+  assert.ok(engine.getCaptureOptions(state, sq("british", 0, 3)).length > 0, "the available backward capture cannot extend the turn");
+});
+
 test("applyMove rejects stale revisions", () => {
   const state = GameState.initial("british");
   assert.throws(() => state.applyMove({ from: 40, to: 33, revision: 99 }), /stale/);
@@ -74,4 +93,12 @@ test("AI never returns an illegal move and always captures when forced", () => {
   const forced = stateFrom("british", { "5,2": "w", "4,3": "b", "6,5": "w" }, "white");
   const move = chooseMove(engine, forced, "hard");
   assert.equal(move.capture, true);
+});
+
+test("hard AI scores capturing a king above capturing a man", () => {
+  const engine = new RulesEngine("british");
+  const move = { from: sq("british", 5, 2), to: sq("british", 3, 0), captures: [sq("british", 4, 1)] };
+  const withMan = stateFrom("british", { "5,2": "w", "4,1": "b", "7,0": "w" }, "white");
+  const withKing = stateFrom("british", { "5,2": "w", "4,1": "B", "7,0": "w" }, "white");
+  assert.equal(scoreMove(engine, withKing, move) - scoreMove(engine, withMan, move), 50);
 });

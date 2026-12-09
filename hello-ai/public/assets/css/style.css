@@ -138,6 +138,19 @@ body {
   font-size: 12px;
 }
 
+.chat-ai-badge {
+  border: 1px solid rgba(255, 245, 227, 0.45);
+  border-radius: 4px;
+  color: rgba(255, 245, 227, 0.75);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  padding: 0 4px;
+}
+
+.chat-ai-badge:empty {
+  display: none;
+}
+
 #chat-presence {
   display: inline-flex;
   align-items: center;
@@ -1102,6 +1115,19 @@ p {
 }
 #reset-score {
   cursor: pointer;
+}
+/* the menu controls are buttons now: drop their default chrome so they look as before */
+#close-menu,
+#rules-back,
+#reset-score {
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  line-height: inherit;
+  letter-spacing: inherit;
+  text-align: inherit;
 }
 #reset-score:hover {
   color: black;

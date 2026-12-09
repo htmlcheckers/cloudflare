@@ -45,9 +45,10 @@ export function parseGameMessage(m) {
       if (m.gameId !== undefined && (typeof m.gameId !== "string" || m.gameId.length > 64)) return null;
       if (m.rev !== undefined && !isInt(m.rev, 1e9)) return null;
       if (m.notation !== undefined && (typeof m.notation !== "string" || m.notation.length > 1000)) return null;
+      if (m.digest !== undefined && (typeof m.digest !== "string" || m.digest.length > 16)) return null;
       return {
         t: "hello", v: m.v, name: sanitizeName(m.name), ruleset: m.ruleset,
-        color: m.color, gameId: m.gameId, rev: m.rev, notation: m.notation,
+        color: m.color, gameId: m.gameId, rev: m.rev, notation: m.notation, digest: m.digest,
         caps: m.caps ? [...new Set(m.caps)] : []
       };
     case "move":
@@ -67,8 +68,18 @@ export function parseGameMessage(m) {
     case "resign":
       return { t: "resign" };
     case "draw":
-    case "rematch":
       return ACTIONS.has(m.action) ? { t: m.t, action: m.action } : null;
+    case "rematch":
+      if (ACTIONS.has(m.action)) return { t: m.t, action: m.action };
+      if (m.action === "ready") {
+        if (typeof m.seatHash !== "string" || !/^[A-Za-z0-9_-]{16,128}$/.test(m.seatHash)) return null;
+        if (m.gameId !== undefined && (typeof m.gameId !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(m.gameId))) return null;
+        return { t: m.t, action: m.action, seatHash: m.seatHash, gameId: m.gameId };
+      }
+      if (m.action === "start" && typeof m.gameId === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(m.gameId)) {
+        return { t: m.t, action: m.action, gameId: m.gameId };
+      }
+      return null;
     case "ping":
     case "pong":
       return isInt(m.n, 1e9) ? { t: m.t, n: m.n } : null;
