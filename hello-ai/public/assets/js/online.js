@@ -171,11 +171,29 @@ export function createOnline({
     }
   };
 
+  /** Bootstrap API client shared by the mesh node and the rendezvous game context (REVIEW §3.3). */
+  function newBootstrapClient() {
+    return new BootstrapClient({ fetchImpl: trackedFetch, base: config.apiBase || "", getTurnstileToken, turnForMesh: config.turnForMesh === true });
+  }
+
+  /** RTC connectors for a bootstrap client: the game connector honours the hide-IP (relay-only) setting. */
+  function newGameConnectors(client) {
+    return createRtcConnectors({
+      getIceServers: (kind) => client.iceServers(kind),
+      getIceTransportPolicy: (kind) => kind === "game" && state.hideIp ? "relay" : "all",
+      onConnectionInfo: (info) => {
+        state.lastConnection = info;
+        console.info("Online ICE connection", info);
+      },
+      RTCPeerConnectionCtor: RTC
+    });
+  }
+
   async function ensureNode() {
     if (state.node && ["connecting", "seed", "online"].includes(state.node.state)) return state.node;
     if (state.nodeStarting) return state.nodeStarting;
     state.nodeStarting = (async () => {
-    const client = new BootstrapClient({ fetchImpl: trackedFetch, base: config.apiBase || "", getTurnstileToken, turnForMesh: config.turnForMesh === true });
+    const client = newBootstrapClient();
     state.client = client;
     state.turnAvailable = false;
     state.hideIp = false;
@@ -189,15 +207,7 @@ export function createOnline({
       throw error;
     }
     const suite = createSuite({ serverPublicJwk: pub, now: () => client.now() });
-    const connectors = createRtcConnectors({
-      getIceServers: (kind) => client.iceServers(kind),
-      getIceTransportPolicy: (kind) => kind === "game" && state.hideIp ? "relay" : "all",
-      onConnectionInfo: (info) => {
-        state.lastConnection = info;
-        console.info("Online ICE connection", info);
-      },
-      RTCPeerConnectionCtor: RTC
-    });
+    const connectors = newGameConnectors(client);
     const node = new OnlineNode({
       suite,
       api: client,
@@ -238,12 +248,7 @@ export function createOnline({
       await refreshRendezvousSession(state.gameContext);
       return state.gameContext;
     }
-    const client = new BootstrapClient({
-      fetchImpl: trackedFetch,
-      base: config.apiBase || "",
-      getTurnstileToken,
-      turnForMesh: config.turnForMesh === true
-    });
+    const client = newBootstrapClient();
     const { pub } = await client.keys();
     const suite = createSuite({ serverPublicJwk: pub, now: () => client.now() });
     const identity = await suite.generateIdentity();
@@ -252,15 +257,7 @@ export function createOnline({
     const certified = await suite.verifyCert(identity.cert);
     if (!certified) throw new Error("Invalid rendezvous certificate from the server");
     identity.id = certified.id;
-    const connectors = createRtcConnectors({
-      getIceServers: (kind) => client.iceServers(kind),
-      getIceTransportPolicy: (kind) => kind === "game" && state.hideIp ? "relay" : "all",
-      onConnectionInfo: (info) => {
-        state.lastConnection = info;
-        console.info("Online ICE connection", info);
-      },
-      RTCPeerConnectionCtor: RTC
-    });
+    const connectors = newGameConnectors(client);
     state.client = client;
     state.gameContext = { client, suite, identity, connector: connectors.game };
     state.games = createGamesClient(state.gameContext);
