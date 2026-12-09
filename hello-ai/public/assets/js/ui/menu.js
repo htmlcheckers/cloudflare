@@ -1,4 +1,4 @@
-import { el } from "./dom.js";
+import { el, icon } from "./dom.js";
 import { PERSONAS } from "../chat/bot/personas.js";
 
 /**
@@ -62,7 +62,7 @@ export class Menu {
     return el(
       "div",
       { id: "close-menu", onclick: () => this.closeMenu() },
-      el("i", { class: "far fa-times-circle" })
+      icon("times")
     );
   }
 
@@ -204,7 +204,7 @@ export class Menu {
           }
         }
       },
-      el("i", { class: "fa fa-cog", "aria-hidden": "true" })
+      icon("cog")
     );
     this.gameEl.appendChild(smallMenu);
     const menu = this.doc.getElementById("menu");
@@ -283,7 +283,7 @@ export class Menu {
       el(
         "div",
         { class: "submenu", id: "rules-back", onclick: this.#click(() => this.#backToMenu()) },
-        el("i", { class: "fa fa-backward", "aria-hidden": "true" })
+        icon("backward")
       )
     );
   }
@@ -319,7 +319,7 @@ export class Menu {
       el(
         "div",
         { class: "submenu results-menu", id: "rules-back", onclick: this.#click(() => this.#backToMenu()) },
-        el("i", { class: "fa fa-backward", "aria-hidden": "true" })
+        icon("backward")
       )
     );
   }

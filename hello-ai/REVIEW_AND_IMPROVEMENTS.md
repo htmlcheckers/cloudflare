@@ -362,6 +362,7 @@ Every `#sync` runs `#save(room)`: `JSON.stringify` of the whole room (log, macs,
 
 - `index.html` still loads Font Awesome 4.7 CSS and Font Awesome 5.0.6 JS from third parties, no SRI, no CSP, and `<meta charset>` after an inline script. You use about four icons; inline them. Add a CSP header in the Worker (`script-src 'self'`, `connect-src 'self'`, the Turnstile origin when added). Seat secrets live in `localStorage`, so XSS equals account takeover; CSP is the backstop.
 - The import-map cache-busting requires Safari 16.4 (verify). Older iPads show a blank page. Add a feature test (`HTMLScriptElement.supports?.("importmap")`) and a visible "browser not supported" message, or bundle with an `esbuild` target.
+  **Status: partly done.** Font Awesome is removed: the four glyphs the app uses (cog, backward, close) are inline SVG (`icon()` in `ui/dom.js`), so the CDN CSS and JS are no longer loaded and nothing is fetched from third parties. Browsers without import-map support (`HTMLScriptElement.supports("importmap")` false) show a visible "browser too old" notice in EN and FR. Still open: the CSP header. `index.html` has two inline `<script>` blocks (the import map and the entry loader), so `script-src 'self'` needs them moved to external files first; this is left for a separate change.
 
 ### 6.4 🟠 Privacy and transparency
 
