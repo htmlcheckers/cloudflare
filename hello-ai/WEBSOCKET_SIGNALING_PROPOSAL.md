@@ -233,7 +233,7 @@ Moves pushed before the first handshake (Q1) and the fallback push keep working 
 1. **W0 Decision and docs.** Record the reversal of "no WebSocket"; relax the guard in `tests/online-structure.test.js` for the new modules only; read the Cloudflare WebSocket/hibernation docs and record the limits and billing that matter.
 2. **W1 Lobby socket, in parallel with REST.** New `net/lobby-socket.js` and a Bootstrap DO socket handler; joiners use it when available; greeters keep the REST path for anyone without it.
 3. **W2 On-demand offers.** Anchors answer `req` instead of pre-generating offers; remove claim tokens from the WS path.
-4. **W3 Anchor election** (5.4: candidate records, ranking, leases, succession) and socket close rules (5.3); remove periodic re-anchor for WS clients. Split into W3a (server slot accounting and leases, tested first) and W3b (ranking and succession over gossip). W3b is split: W3b1 pure ranking in `net/election.js` (done); W3b2 candidate records: W3b2a table in `gossip.js` (done); W3b2b carries them over the mesh and switches `node.js` to ranking; W3b3 `anchor-wanted` narrowing and succession delay.
+4. **W3 Anchor election** (5.4: candidate records, ranking, leases, succession) and socket close rules (5.3); remove periodic re-anchor for WS clients. Split into W3a (server slot accounting and leases, tested first) and W3b (ranking and succession over gossip). W3b is split: W3b1 pure ranking in `net/election.js` (done); W3b2 candidate records: W3b2a table in `gossip.js` (done); W3b2b carries them over the mesh and switches `node.js` to ranking (done); W3b3 `anchor-wanted` narrowing and succession delay.
 5. **W4 Mesh brokering** (5.5): `req` step, path recording, deterministic replies.
 6. **W5 Room socket** (section 6), REST polling kept as fallback.
 7. **W6 Cleanup.** Remove REST offer pre-generation and heartbeats once the fallback usage is negligible; update `ONLINE_README.md`, the README protocol section, and the manual-test checklist.
@@ -295,5 +295,5 @@ Confirmed (revision 2):
 Refinements added while planning W3b:
 
 - Resign rule: an anchor resigns (after the 30 s grace) only when it is outside the top G **and** a non-anchor candidate ranks inside the top G. A stale candidate record from a departed anchor can otherwise push a live anchor out of the top G and cause churn, because nothing replaces the ghost.
-- A node that stops publishes a tombstone for its candidate record, so departed anchors stop counting at once. Records that expire without a tombstone age out after the presence TTL (150 s).
+- A node that stops publishes a tombstone for its candidate record, so departed anchors stop counting at once. Records that expire without a tombstone age out after the candidate TTL (`candTtlMs`, 240 s; the 300 s shape cap in `gossip.js` forbids longer).
 - Anchor `need` in candidate records is advisory. The server's `anchor-wanted`/`stand-down` stays authoritative, so a stale `need` costs at most one extra volunteer round trip.

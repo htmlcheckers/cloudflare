@@ -176,6 +176,38 @@ test("greeter duty rotates fairly and the server never exceeds its cap", async (
   assert.ok(w.stats.maxGreeters <= 3);
 });
 
+test("candidate records reach every peer; the ranked top G serve and a stopped peer is withdrawn", async () => {
+  const w = world({ seed: 13, greeterEpochMs: 20000 });
+  const N = 40;
+  for (let i = 0; i < N; i++) { await w.addNode(); await w.clock.runFor(1000); }
+  await w.clock.runFor(5 * 60 * 1000);
+  // every peer holds (nearly) every peer's candidate record
+  const known = w.nodes.map((n) => n.mesh.candidateList().length);
+  assert.ok(Math.min(...known) >= N * 0.9, `candidate coverage ${Math.min(...known)}/${N}`);
+  // peers that rank themselves inside the top G. Views differ at the margin (spec 5.4: layer 2
+  // settles it, and the server caps the real count), so check: never starved, mean near G, bounded max.
+  const G = w.nodes[0].greeter.cfg.greeters;
+  const counts = [];
+  for (let i = 0; i < 12; i++) {
+    await w.clock.runFor(20000);
+    counts.push(w.nodes.filter((n) => n.greeter.wantsToServe()).length);
+  }
+  const mean = counts.reduce((a, b) => a + b, 0) / counts.length;
+  console.log(`      serving per sample: ${counts.join(" ")} (G ${G}, mean ${mean.toFixed(2)})`);
+  assert.ok(counts.every((c) => c >= 2), `top G never starved (${counts.join(" ")})`);
+  assert.ok(mean <= G + 1, `mean serving ${mean} above G+1`);
+  assert.ok(Math.max(...counts) <= 2 * G, `crowd (${counts.join(" ")})`);
+  // a peer that stops withdraws its record (capacity 0) before its links close
+  const gone = w.nodes[5];
+  gone.stop();
+  await w.clock.runFor(10000);
+  for (const n of w.nodes) {
+    if (n === gone) continue;
+    const rec = n.mesh.candidateList().find((c) => c.id === gone.id);
+    assert.ok(!rec || rec.capacity === 0, `${n.label} still ranks the stopped peer`);
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Quick match over the lobby
 // ---------------------------------------------------------------------------

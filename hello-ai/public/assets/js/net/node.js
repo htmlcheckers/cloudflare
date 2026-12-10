@@ -1,4 +1,4 @@
-import { Greeter, shouldVolunteer } from "./greeter.js";
+import { Greeter } from "./greeter.js";
 import { Mesh } from "./mesh.js";
 import { sanitizeName } from "./protocol.js";
 import { LobbySocket } from "./lobby-socket.js";
@@ -229,12 +229,7 @@ export class OnlineNode {
           this.socket.close();
           this.socket = null;
         }
-        const epoch = Math.floor(this.clock.now() / this.greeter.cfg.epochMs);
-        const volunteer = this.visible() && this.mesh.degree >= 2 && shouldVolunteer({
-          peerId: this.identity.id, shard: this.mesh.shard, epoch,
-          population: this.greeter.population, greeters: this.greeter.cfg.greeters
-        });
-        if (volunteer && this.socket.role !== "anchor") this.socket.volunteer();
+        if (this.socket.role !== "anchor" && this.#ranksIn()) this.socket.volunteer();
         if (!this.visible() && this.socket.role === "anchor") {
           this.socket.close();
           this.socket = null;
@@ -250,6 +245,11 @@ export class OnlineNode {
     this.timers.add(tick);
   }
 
+  /** Volunteer for the lobby socket only when the candidate election ranks this peer in the top G. */
+  #ranksIn() {
+    return this.visible() && this.mesh.degree >= 2 && this.greeter.wantsToServe();
+  }
+
   #startLobbySocket() {
     if (this.socket || this.stopped || !this.visible()) return;
     const socket = new LobbySocket({
@@ -259,7 +259,7 @@ export class OnlineNode {
       connector: this.connectors.mesh,
       mesh: this.mesh,
       onMessage: (message) => {
-        if (message.t === "anchor-wanted") socket.volunteer();
+        if (message.t === "anchor-wanted" && this.#ranksIn()) socket.volunteer();
         if (message.t === "stand-down") {
           socket.close();
           if (this.socket === socket) this.socket = null;
@@ -272,7 +272,7 @@ export class OnlineNode {
     socket.connect({ degree: this.mesh.degree, capacity: this.mesh.cfg.maxDegree + this.mesh.cfg.joinerSlack - this.mesh.degree })
       .then((welcome) => {
         if (this.socket !== socket || socket.closed) return socket.close();
-        if (welcome.anchorsWanted > 0) socket.volunteer();
+        if (welcome.anchorsWanted > 0 && this.#ranksIn()) socket.volunteer();
         socket.join(2);
       })
       .catch(() => {

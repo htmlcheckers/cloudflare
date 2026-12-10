@@ -1,4 +1,4 @@
-import { Directory, PresenceTable, makePresence } from "./gossip.js";
+import { CandidateTable, Directory, PresenceTable, makeCandidate, makePresence } from "./gossip.js";
 import { SeenCache, TokenBucket } from "./limits.js";
 import { sanitizeName } from "./protocol.js";
 
@@ -10,6 +10,7 @@ export const MESH_DEFAULTS = Object.freeze({
   inRate: 30, // messages/s accepted per link
   inBurst: 60,
   presTtlMs: 150000,
+  candTtlMs: 240000, // candidate records (election input); must exceed candRefreshMs, shape cap 300 s in gossip.js
   refreshMs: 60000,
   digestMs: 45000,
   shuffleMs: 60000,
@@ -58,6 +59,9 @@ export class Mesh {
     this.shard = null;
     this.directory = null;
     this.table = null;
+    this.cands = null;
+    this.tomb = null; // signed tombstone, sent by leave()
+    this.candSeq = 0;
   }
 
   // --- lifecycle -----------------------------------------------------------
@@ -68,6 +72,7 @@ export class Mesh {
     this.shard = me.shard;
     this.directory = new Directory({ suite: this.suite, shard: me.shard, now: this.now });
     this.table = new PresenceTable({ suite: this.suite, directory: this.directory, now: this.now });
+    this.cands = new CandidateTable({ suite: this.suite, directory: this.directory, now: this.now });
     await this.directory.add(this.identity.cert);
     const c = this.cfg;
     this.#every(c.digestMs, () => this.#antiEntropy());
@@ -79,6 +84,7 @@ export class Mesh {
   leave() {
     if (this.stopped) return;
     this.stopped = true;
+    if (this.tomb) for (const ls of this.links.values()) this.#sendCand(ls, this.tomb, true);
     for (const ls of [...this.links.values(), ...this.unready]) {
       this.#rawSend(ls, { t: "bye" });
       this.#closeLink(ls);
@@ -88,6 +94,72 @@ export class Mesh {
     this.pendingLinks.forEach((p) => p.cancel && p.cancel());
     this.pendingLinks.clear();
     if (this.changeTimer) this.changeTimer();
+  }
+
+  /**
+   * Publishes this peer's candidate record (election input, see gossip.js CandidateTable).
+   * A tombstone (capacity 0, next seq) is signed now so leave() can send it synchronously.
+   * eager: push to every link now (a change); otherwise a refresh that peers pull on the digest path.
+   */
+  async publishCandidate({ cls, uptimeMs, capacity, anchor }, { eager = true } = {}) {
+    if (this.stopped || !this.cands) return null;
+    const now = this.now();
+    const seq = this.candSeq + 1;
+    this.candSeq = seq + 1;
+    const base = { suite: this.suite, identity: this.identity, now, ttlMs: this.cfg.candTtlMs, cls, uptimeMs };
+    const rec = await makeCandidate({ ...base, seq, capacity, anchor });
+    this.tomb = await makeCandidate({ ...base, seq: seq + 1, capacity: 0, anchor: false });
+    if (this.stopped) return null;
+    await this.cands.accept(rec, { trusted: true });
+    if (eager) this.#spreadCand(rec, null);
+    return rec;
+  }
+
+  /** Live candidate records this peer knows (capacity 0 means withdrawn). */
+  candidateList() {
+    return this.cands ? this.cands.candidates() : [];
+  }
+
+  #sendCand(ls, rec, raw = false) {
+    const send = (msg) => (raw ? this.#rawSend(ls, msg) : this.#send(ls, msg, 1));
+    if (!ls.sentCerts.has(rec.owner)) {
+      const entry = this.directory.get(rec.owner);
+      if (entry) {
+        send({ t: "cert", cert: entry.cert });
+        ls.sentCerts.add(rec.owner);
+      }
+    }
+    send({ t: "cand", rec });
+  }
+
+  /** Eager links only, as presence does; lazy links pick records up from the cdig digest. */
+  #spreadCand(rec, exceptId) {
+    for (const ls of this.links.values()) if (ls.id !== exceptId && ls.eager) this.#sendCand(ls, rec);
+  }
+
+  async #onCand(ls, rec) {
+    if (!rec || typeof rec.owner !== "string") return this.#strike(ls);
+    if (rec.exp <= this.now()) return undefined; // expired in transit: not a fault
+    const status = await this.cands.accept(rec);
+    if (status === "invalid") return this.#strike(ls, 3);
+    if (status === "new") this.#spreadCand(rec, ls.id);
+    return undefined;
+  }
+
+  #onCdig(ls, m) {
+    const mine = this.cands.digest().b;
+    if (!Array.isArray(m.b) || m.b.length !== mine.length) return this.#strike(ls);
+    const diff = mine.map((h, i) => (h !== m.b[i] ? i : -1)).filter((i) => i >= 0);
+    if (diff.length === 0) return undefined;
+    for (const rec of this.cands.recordsIn(diff)) this.#sendCand(ls, rec);
+    this.#send(ls, { t: "cwant", b: diff }, 2);
+    return undefined;
+  }
+
+  #onCwant(ls, m) {
+    if (!Array.isArray(m.b) || m.b.length > 16 || !m.b.every((i) => Number.isInteger(i))) return this.#strike(ls);
+    for (const rec of this.cands.recordsIn(m.b)) this.#sendCand(ls, rec);
+    return undefined;
   }
 
   #every(ms, fn) {
@@ -266,6 +338,9 @@ export class Mesh {
       case "prune": ls.eager = false; return undefined;
       case "digest": return this.#onDigest(ls, m);
       case "want": return this.#onWant(ls, m);
+      case "cand": return this.#onCand(ls, m.rec);
+      case "cdig": return this.#onCdig(ls, m);
+      case "cwant": return this.#onCwant(ls, m);
       case "shuffle": return this.#onShuffle(ls, m);
       case "sig": return this.#onSig(ls, m);
       case "bye": return this.#closeLink(ls);
@@ -300,6 +375,7 @@ export class Mesh {
     this.links.set(ls.id, ls);
     ls.sentCerts.add(ls.id);
     this.#send(ls, { t: "digest", ...this.table.digest() }, 2);
+    this.#send(ls, { t: "cdig", ...this.cands.digest() }, 2);
     this.#send(ls, { t: "shuffle", certs: this.directory.sample(8, [ls.id], this.rng) }, 2);
     // greeters keep some slack so new joiners are never turned away at the door
     if (this.links.size > this.cfg.maxDegree + (ls.tag === "joiner" ? this.cfg.joinerSlack : 0)) {
@@ -401,7 +477,9 @@ export class Mesh {
 
   #antiEntropy() {
     const ls = this.#randomLink();
-    if (ls) this.#send(ls, { t: "digest", ...this.table.digest() }, 2);
+    if (!ls) return;
+    this.#send(ls, { t: "digest", ...this.table.digest() }, 2);
+    this.#send(ls, { t: "cdig", ...this.cands.digest() }, 2);
   }
 
   #onDigest(ls, m) {
@@ -433,6 +511,7 @@ export class Mesh {
 
   #sweep() {
     if (this.table.expire()) this.#changed();
+    this.cands.expire();
   }
 
   #repair() {

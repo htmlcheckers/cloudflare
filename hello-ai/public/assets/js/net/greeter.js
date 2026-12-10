@@ -1,25 +1,4 @@
-import { fnv1a } from "./gossip.js";
-
-/** Uniform-ish value in [0, 1) derived from (peer, shard, epoch). */
-export function lotteryValue(peerId, shard, epoch) {
-  let h = fnv1a(`${peerId}|${shard}|${epoch}`);
-  h ^= h >>> 16;
-  h = Math.imul(h, 0x85ebca6b) >>> 0;
-  h ^= h >>> 13;
-  h = Math.imul(h, 0xc2b2ae35) >>> 0;
-  h ^= h >>> 16;
-  return (h >>> 0) / 4294967296;
-}
-
-/**
- * Decentralised round robin: in every epoch each eligible peer wins with
- * probability about 2G/N, so roughly 2G volunteers appear and the server keeps
- * the first G. Over many epochs every peer serves equally often.
- */
-export function shouldVolunteer({ peerId, shard, epoch, population, greeters }) {
-  const threshold = Math.min(1, (2 * greeters) / Math.max(1, population));
-  return lotteryValue(peerId, shard, epoch) < threshold;
-}
+import { rankCandidates } from "./election.js";
 
 export const GREETER_DEFAULTS = Object.freeze({
   epochMs: 5 * 60 * 1000,
@@ -27,7 +6,9 @@ export const GREETER_DEFAULTS = Object.freeze({
   hotMs: 1000,
   offers: 5,
   greeters: 3,
-  minUptimeMs: 60000
+  minUptimeMs: 60000,
+  candRefreshMs: 120000, // refresh well inside candTtlMs (mesh.js) so records do not lapse
+  cls: "unknown" // device class for election weights: desktop | unknown | mobile
 });
 
 /**
@@ -54,6 +35,8 @@ export class Greeter {
     this.population = 1;
     this.startedAt = clock.now();
     this.stats = { ticks: 0, joined: 0, epochsServed: new Set() };
+    this.announced = null; // key of the last published candidate record
+    this.announcedAt = -Infinity;
   }
 
   start() {
@@ -73,6 +56,39 @@ export class Greeter {
     this.forced = Boolean(on);
   }
 
+  /** Own candidate fields: capacity is 0 unless this peer can take joiners now (see election.js). */
+  #self(now) {
+    const ready = this.eligible() && now - this.startedAt >= this.cfg.minUptimeMs && this.mesh.degree >= 2;
+    const room = this.mesh.cfg.maxDegree + this.mesh.cfg.joinerSlack - this.mesh.degree;
+    return {
+      cls: this.cfg.cls,
+      uptimeMs: now - this.startedAt,
+      capacity: ready ? Math.max(0, Math.min(4, room)) : 0,
+      anchor: this.active,
+    };
+  }
+
+  /** Publishes the candidate record when its fields change, and at least every candRefreshMs. */
+  #announce(now) {
+    const self = this.#self(now);
+    const key = `${self.capacity}|${self.cls}`; // anchor flips do not re-gossip the record
+    if (key === this.announced && now - this.announcedAt < this.cfg.candRefreshMs) return;
+    const changed = key !== this.announced;
+    this.announced = key;
+    this.announcedAt = now;
+    this.mesh.publishCandidate(self, { eager: changed }).catch(() => {});
+  }
+
+  /** Election (election.js): true when this peer ranks inside the top G of the candidates it knows. */
+  wantsToServe(now = this.clock.now()) {
+    const self = this.#self(now);
+    if (self.capacity <= 0) return false;
+    const epoch = Math.floor(now / this.cfg.epochMs);
+    const others = this.mesh.candidateList().filter((c) => c.id !== this.peerId);
+    const ranked = rankCandidates([...others, { id: this.peerId, ...self }], { shard: this.shard, epoch });
+    return ranked.slice(0, this.cfg.greeters).some((c) => c.id === this.peerId);
+  }
+
   #schedule(ms) {
     if (this.stopped) return;
     this.cancelTick = this.clock.after(ms, () => this.tick().catch(() => {}).finally(() => this.#schedule(this.nextDelay || this.cfg.tickMs)));
@@ -90,10 +106,8 @@ export class Greeter {
     this.nextDelay = this.cfg.tickMs;
     const now = this.clock.now();
     const epoch = Math.floor(now / this.cfg.epochMs);
-    const ready = this.eligible() && now - this.startedAt >= this.cfg.minUptimeMs && this.mesh.degree >= 2;
-    const volunteer =
-      this.forced ||
-      (ready && shouldVolunteer({ peerId: this.peerId, shard: this.shard, epoch, population: this.population, greeters: this.cfg.greeters }));
+    this.#announce(now);
+    const volunteer = this.forced || this.wantsToServe(now);
     if (!volunteer) {
       if (this.active) this.#release();
       return;

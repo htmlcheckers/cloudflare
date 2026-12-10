@@ -1,4 +1,15 @@
-import { lotteryValue } from "./greeter.js";
+import { fnv1a } from "./gossip.js";
+
+/** Uniform-ish value in [0, 1) derived from (peer, shard, epoch). */
+export function lotteryValue(peerId, shard, epoch) {
+  let h = fnv1a(`${peerId}|${shard}|${epoch}`);
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b) >>> 0;
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35) >>> 0;
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
 
 /**
  * Anchor election, layer 1 (ranking). Pure functions: no DOM, no network.

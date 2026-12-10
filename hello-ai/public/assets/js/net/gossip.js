@@ -279,6 +279,18 @@ export class CandidateTable {
       .map((rec) => ({ id: rec.owner, cls: rec.cls, uptimeMs: rec.uptimeMs, capacity: rec.capacity, anchor: rec.anchor }));
   }
 
+  /** Live records whose owner falls in the given digest buckets (same bucketing as PresenceTable). */
+  recordsIn(buckets, limit = 40) {
+    const wanted = new Set(buckets);
+    const now = this.now();
+    const out = [];
+    for (const [owner, rec] of this.entries) {
+      if (rec.exp > now && wanted.has(fnv1a(owner) % BUCKETS)) out.push(rec);
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
   digest() {
     const b = Array(BUCKETS).fill(0);
     for (const [owner, rec] of this.entries) {
