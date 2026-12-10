@@ -145,7 +145,7 @@ Key: `key = -ln(u) / w`, where `u = lotteryValue(id, shard, epoch)` (the existin
 
 So a takeover normally costs one round trip plus at most a few seconds, with no coordinator choosing names.
 
-**Epoch change.** An anchor that falls outside the top G finishes its current links, then sends `resign` after a 30 s grace. Stickiness keeps this rare.
+**Epoch change.** An anchor that falls outside the top G, while a non-anchor candidate ranks inside the top G, finishes its current links, then sends `resign` after a 30 s grace. Stickiness keeps this rare. Requiring a waiting candidate stops departed-anchor records from forcing live anchors out (section 13).
 
 Device class and uptime are self-reported. They only affect ranking, and the server never uses them for auth. A Sybil with many identities can still win slots on a first-come basis; accepted for now, because anchors are blind (section 8) and the cost is a retry, not a leak. Revisit with a per-IP cap if abuse shows up.
 
@@ -284,8 +284,16 @@ Current code (as of this revision):
   - `ONLINE_README.md`, `README.md`, `RESUMABLE_GAMES_PLAN.md`, and the guard in `tests/online-structure.test.js` still say "no WebSocket" (decision W0 is not recorded yet).
   - The room socket (`/api/games/:id/ws`, `GameRoom` in `src/games.js` / `game-room.js`) has server code but no client, so W5 has not started.
 
-## 13. Open items for the owner
+## 13. Owner decisions
 
-1. Confirm the weights in 5.4 (desktop 1.0, mobile 0.3, uptime 10 min, stickiness 1.5) and the 2 s per-rank succession delay. These are starting points for the sim, not measured values.
-2. Confirm that W0 (recording the reversal of "no WebSocket" and relaxing the guard for the new modules) comes before any code change.
-3. Confirm that a per-IP cap on slots is acceptable as a later step, not part of W3.
+Confirmed (revision 2):
+
+1. Weights in 5.4 as proposed: desktop 1.0, unknown 0.6, mobile 0.3; uptime full weight after 10 min, floor 0.1; capacity cap 4; stickiness 1.5 for current anchors. Succession delay 2 s per rank. These are starting points, tuned by the sim (section 10).
+2. W0 comes first (done in `df217a1`, recorded in `CHANGELOG_ONLINE.md`) before any code that depends on the reversal.
+3. Per-IP cap on slots: later step, not part of W3. Until then, first-come wins within the Sybil risk accepted in 5.4.
+
+Refinements added while planning W3b:
+
+- Resign rule: an anchor resigns (after the 30 s grace) only when it is outside the top G **and** a non-anchor candidate ranks inside the top G. A stale candidate record from a departed anchor can otherwise push a live anchor out of the top G and cause churn, because nothing replaces the ghost.
+- A node that stops publishes a tombstone for its candidate record, so departed anchors stop counting at once. Records that expire without a tombstone age out after the presence TTL (150 s).
+- Anchor `need` in candidate records is advisory. The server's `anchor-wanted`/`stand-down` stays authoritative, so a stale `need` costs at most one extra volunteer round trip.
