@@ -292,3 +292,9 @@ Format: **what changed / how to verify / how to roll back**.
 - Not changed, on purpose: no candidate gossip yet, `node.js` still uses the old lottery in `greeter.js`, and `anchor-wanted` still goes to every socket.
 - Verify: `node --test tests/election.test.js` (7 pass). Regression, one file at a time: `online-structure` 5, `lobby-socket` 6, `bootstrap-leases` 5, `worker-online` 11, `phase1-u6` 2, `online-e2e` 1 pass. `mesh-sim` keeps the known 80-peer failure (7/8).
 - Roll back: delete `net/election.js` and `tests/election.test.js`, and remove the registration lines from `public/index.html` and `scripts/apply-online-patch.mjs`.
+
+## WS W3b2a - Candidate records (table only, not gossiped)
+- What changed: `net/gossip.js` gains `makeCandidate` (signed record: device class, uptime, capacity 0-4, anchor flag, TTL 150 s) and `CandidateTable` (higher seq wins, stale ignored, capacity 0 is a withdrawal, expire, `candidates()` shaped for `election.js`, digest). Same trust rules as presence.
+- Not changed, on purpose: candidates do not travel over the mesh yet, and `node.js`/`greeter.js` still use the old lottery. Those are W3b2b.
+- Verify: `node --test tests/candidates.test.js` (7 pass). Regression: `election` 7, `net-primitives` 10, `online-structure` 5, `lobby-socket` 6, `bootstrap-leases` 5, `worker-online` 11, `phase1-u6` 2, `online-e2e` 1 pass.
+- Roll back: remove the appended block at the end of `net/gossip.js` and delete `tests/candidates.test.js`.
