@@ -17,6 +17,10 @@ import { createSuite } from "../public/assets/js/net/crypto-suite.js";
 
 const encoder = new TextEncoder();
 const MAX_BODY = 128 * 1024;
+/** Lobby socket idle timeout (sent as welcome.ttl). A socket silent for this long is closed by the alarm sweep. */
+export const SOCKET_TTL_MS = 45000;
+/** An anchor slot is live while its last status is this recent (anchors report at least every 30 s). */
+const LEASE_MS = 45000;
 const signers = new Map();
 
 function corsFor(request, env) {
@@ -197,13 +201,19 @@ export class Bootstrap {
     this.store = new BootstrapStore({ greeters: Number(env && env.GREETERS) || 3 });
   }
 
+  /** Take a new hibernatable socket. It must send hello within the idle TTL or the alarm closes it. */
+  async acceptSocket(ws) {
+    this.ctx.acceptWebSocket(ws);
+    ws.serializeAttachment({ authenticated: false, seenAt: Date.now() });
+    await this.#armIdleAlarm();
+  }
+
   async fetch(request) {
     const op = new URL(request.url).pathname.slice(1);
     if (op === "ws" && request.method === "GET" && request.headers.get("Upgrade")?.toLowerCase() === "websocket") {
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
-      this.ctx.acceptWebSocket(server);
-      server.serializeAttachment({ authenticated: false });
+      await this.acceptSocket(server);
       return new Response(null, { status: 101, webSocket: client });
     }
     const body = await request.json();
@@ -233,44 +243,56 @@ export class Bootstrap {
       } catch { return ws.close(1008, "invalid certificate"); }
       if (!verified || verified.id !== auth.id || verified.shard !== auth.shard) return ws.close(1008, "invalid certificate");
       peer = {
-        authenticated: true, peerId: auth.id, cert: data.cert,
+        authenticated: true, peerId: auth.id, cert: data.cert, seenAt: Date.now(),
         role: "joiner", degree: Number.isInteger(data.degree) ? data.degree : 0,
         capacity: Number.isInteger(data.capacity) ? Math.max(0, Math.min(12, data.capacity)) : 1,
         windowAt: Date.now(), messages: 0
       };
       ws.serializeAttachment(peer);
-      const anchors = this.#socketPeers().filter((entry) => entry.peer.role === "anchor");
-      this.#send(ws, { t: "welcome", shard: auth.shard, population: this.#socketPeers().length, anchorsWanted: Math.max(0, (Number(this.env.GREETERS) || 3) - anchors.length), ttl: 45000 });
-      if (anchors.length < (Number(this.env.GREETERS) || 3)) this.#send(ws, { t: "anchor-wanted", need: (Number(this.env.GREETERS) || 3) - anchors.length });
+      const anchors = this.#liveAnchors(Date.now());
+      this.#send(ws, { t: "welcome", shard: auth.shard, population: this.#socketPeers().length, anchorsWanted: Math.max(0, this.#greeters() - anchors.length), ttl: SOCKET_TTL_MS });
+      if (anchors.length < this.#greeters()) this.#send(ws, { t: "anchor-wanted", need: this.#greeters() - anchors.length });
       return;
     }
 
     const now = Date.now();
     if (now - peer.windowAt >= 1000) { peer.windowAt = now; peer.messages = 0; }
     peer.messages++;
+    peer.seenAt = now;
+    ws.serializeAttachment(peer); // persist the window counter and idle clock
     if (peer.messages > 40) return ws.close(1008, "rate limited");
     if (data.t === "bye") return ws.close(1000, "bye");
     if (data.t === "status") {
       peer.degree = Number.isInteger(data.degree) ? Math.max(0, Math.min(16, data.degree)) : peer.degree;
       peer.capacity = Number.isInteger(data.capacity) ? Math.max(0, Math.min(12, data.capacity)) : peer.capacity;
+      if (peer.role === "anchor") peer.leaseAt = now; // renews the slot lease
       ws.serializeAttachment(peer);
       return;
     }
     if (data.t === "volunteer") {
-      const anchors = this.#socketPeers().filter((entry) => entry.ws !== ws && entry.peer.role === "anchor");
-      if (anchors.length >= (Number(this.env.GREETERS) || 3)) {
+      // expired leases are ignored here, so a stalled anchor frees its slot without an alarm
+      if (this.#liveAnchors(now, ws).length >= this.#greeters()) {
         this.#send(ws, { t: "stand-down" });
         return;
       }
       peer.role = "anchor";
+      peer.leaseAt = now;
       ws.serializeAttachment(peer);
       this.#send(ws, { t: "volunteer-accepted" });
       return;
     }
+    if (data.t === "resign") {
+      if (peer.role === "anchor") {
+        peer.role = "joiner";
+        delete peer.leaseAt;
+        ws.serializeAttachment(peer);
+      }
+      return;
+    }
     if (data.t === "join") {
       const want = Number.isInteger(data.want) ? Math.max(1, Math.min(2, data.want)) : 1;
-      const anchors = this.#socketPeers()
-        .filter((entry) => entry.ws !== ws && entry.peer.role === "anchor" && entry.peer.capacity > 0)
+      const anchors = this.#liveAnchors(now, ws)
+        .filter((entry) => entry.peer.capacity > 0)
         .sort((a, b) => b.peer.capacity - a.peer.capacity);
       for (const anchor of anchors.slice(0, want)) {
         this.#send(anchor.ws, { t: "sig", envelope: {
@@ -298,6 +320,34 @@ export class Bootstrap {
   }
 
   webSocketError(ws) { ws.close(1011, "socket error"); }
+
+  /** Idle sweep: close sockets silent for SOCKET_TTL_MS, then wake again at the earliest remaining deadline. */
+  async alarm() {
+    const now = Date.now();
+    let next = null;
+    for (const ws of this.ctx.getWebSockets()) {
+      const due = (ws.deserializeAttachment()?.seenAt || 0) + SOCKET_TTL_MS;
+      if (due <= now) {
+        try { ws.close(1001, "idle"); } catch {}
+        continue;
+      }
+      next = next === null ? due : Math.min(next, due);
+    }
+    if (next !== null) await this.ctx.storage.setAlarm(next);
+  }
+
+  async #armIdleAlarm() {
+    if ((await this.ctx.storage.getAlarm()) == null) await this.ctx.storage.setAlarm(Date.now() + SOCKET_TTL_MS);
+  }
+
+  #greeters() {
+    return Number(this.env.GREETERS) || 3;
+  }
+
+  /** Authenticated anchors whose slot lease is still live, optionally excluding one socket. */
+  #liveAnchors(now, except = null) {
+    return this.#socketPeers().filter((entry) => entry.ws !== except && entry.peer.role === "anchor" && now - (entry.peer.leaseAt || 0) < LEASE_MS);
+  }
 
   #socketPeers() {
     return this.ctx.getWebSockets().flatMap((ws) => {

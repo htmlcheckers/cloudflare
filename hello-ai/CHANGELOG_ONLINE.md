@@ -279,3 +279,9 @@ Format: **what changed / how to verify / how to roll back**.
 - Not changed, on purpose: `anchor-wanted` still goes to every socket (joiners volunteer on it, so it waits for W3b). `welcome.ttl` is still not enforced (W3a, needs an alarm).
 - Verify: `node --test tests/lobby-socket.test.js tests/online-structure.test.js tests/net-primitives.test.js tests/online-game.test.js tests/worker-online.test.js` (all pass). `tests/mesh-sim.test.js` still 7/8 (known regression from W1).
 - Roll back: revert the three edits (`node.js` epoch line, `report()` in `lobby-socket.js`, the new test file).
+
+## WS W3a - Server slots, leases and idle sweep
+- What changed: in the `Bootstrap` Durable Object, an anchor slot counts only while its lease is live (45 s, renewed by each `status` from the anchor). `volunteer` is refused with `stand-down` once `GREETERS` live anchors exist. New `resign` op frees a slot. `welcome.ttl` is enforced: each hibernatable socket has a `seenAt` timestamp (refreshed on every message), and `alarm()` closes sockets idle for `SOCKET_TTL_MS` (45 s), then re-arms for the next deadline. The per-second message counter is now persisted, so it survives between messages.
+- Not changed, on purpose: `anchor-wanted` still goes to every socket (W3b). Election ranking is still client-side (W3b). Joiners still close the lobby socket after their first link.
+- Verify: `node --test tests/bootstrap-leases.test.js` (5 pass; fails at import on the previous `src/online.js`). Regression, one file at a time: `worker-online` 11, `worker` 19, `lobby-socket` 6, `online-structure` 5, `phase1-u6` 2, `online-e2e` 1, `game-rendezvous` 11 all pass. Full per-file sweep: only the known failures remain (`g12` 1, `ui.smoke` 2, `mesh-sim` 1 80-peer case, `online-ui` hits the file time limit).
+- Roll back: revert the `src/online.js` edits and delete `tests/bootstrap-leases.test.js`. Clients keep working because `welcome.ttl` was informational before.
