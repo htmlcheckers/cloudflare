@@ -29,6 +29,7 @@ export const NEW_MODULES = [
   "net/canon.js",
   "net/crypto-suite.js",
   "net/gossip.js",
+  "net/election.js",
   "net/greeter.js",
   "net/games-client.js",
   "net/game-rendezvous.js",

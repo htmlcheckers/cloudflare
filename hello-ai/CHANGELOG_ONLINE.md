@@ -285,3 +285,10 @@ Format: **what changed / how to verify / how to roll back**.
 - Not changed, on purpose: `anchor-wanted` still goes to every socket (W3b). Election ranking is still client-side (W3b). Joiners still close the lobby socket after their first link.
 - Verify: `node --test tests/bootstrap-leases.test.js` (5 pass; fails at import on the previous `src/online.js`). Regression, one file at a time: `worker-online` 11, `worker` 19, `lobby-socket` 6, `online-structure` 5, `phase1-u6` 2, `online-e2e` 1, `game-rendezvous` 11 all pass. Full per-file sweep: only the known failures remain (`g12` 1, `ui.smoke` 2, `mesh-sim` 1 80-peer case, `online-ui` hits the file time limit).
 - Roll back: revert the `src/online.js` edits and delete `tests/bootstrap-leases.test.js`. Clients keep working because `welcome.ttl` was informational before.
+
+## WS W3b1 - Election ranking (pure, not wired)
+- What changed: new `public/assets/js/net/election.js` ranks candidate records with an exponential key per peer (weight from device class, uptime floor, capacity cap 4, anchor stickiness 1.5). The top G of each epoch win. Pure functions; no DOM or network. Registered in `public/index.html` and `scripts/apply-online-patch.mjs`.
+- Confirmed values (owner, section 13): desktop 1.0, unknown 0.6, mobile 0.3; full uptime weight after 10 min, floor 0.1; capacity cap 4; stickiness 1.5. Succession delay (2 s per rank) and the resign rule come with W3b2/W3b3.
+- Not changed, on purpose: no candidate gossip yet, `node.js` still uses the old lottery in `greeter.js`, and `anchor-wanted` still goes to every socket.
+- Verify: `node --test tests/election.test.js` (7 pass). Regression, one file at a time: `online-structure` 5, `lobby-socket` 6, `bootstrap-leases` 5, `worker-online` 11, `phase1-u6` 2, `online-e2e` 1 pass. `mesh-sim` keeps the known 80-peer failure (7/8).
+- Roll back: delete `net/election.js` and `tests/election.test.js`, and remove the registration lines from `public/index.html` and `scripts/apply-online-patch.mjs`.
