@@ -494,21 +494,34 @@ export class Mesh {
   async sendSignal(to, payload) {
     const info = this.directory.info(to);
     if (!info) throw new Error("unknown-peer");
+    if (!payload || !short(payload.cid, 32) || !["link", "game"].includes(payload.k) || !["req", "offer", "answer", "decline"].includes(payload.step)) {
+      throw new TypeError("invalid signal envelope");
+    }
     const key = await this.suite.sharedKey(this.identity, info.ap);
     const env = {
-      t: "sig",
+      v: 1, t: "sig", k: payload.k, step: payload.step,
       id: this.suite.randomId(8),
       from: this.identity.id,
       fc: this.identity.cert,
       to,
       ttl: this.cfg.sigTtl,
-      enc: await this.suite.encrypt(key, JSON.stringify(payload), `${this.identity.id}>${to}`)
+      cid: payload.cid,
+      path: Array.isArray(payload.path) ? payload.path.slice(0, 12) : [this.identity.id],
+      box: await this.suite.encrypt(key, JSON.stringify({ sdp: payload.sdp }), `${this.identity.id}|${to}|${payload.k}|${payload.step}|${payload.cid}`)
     };
     this.seenSig.seen(env.id);
     if (!this.#route(env, null)) throw new Error("no-route");
   }
 
   #route(env, arrivedFrom) {
+    const reverse = Array.isArray(env.path) && env.path.length > 1 && env.path[0] === this.identity.id;
+    if (reverse) {
+      const next = this.links.get(env.path[1]);
+      if (next && next.id !== arrivedFrom) {
+        this.#send(next, { ...env, path: env.path.slice(1), ttl: Math.max(0, env.ttl - 1) }, 0);
+        return true;
+      }
+    }
     const direct = this.links.get(env.to);
     if (direct && direct.id !== arrivedFrom) return this.#send(direct, env, 0) || true;
     const hint = this.directory.get(env.to);
@@ -517,12 +530,15 @@ export class Mesh {
     if (targets.length === 0) {
       targets = [...this.links.values()].filter((ls) => ls.id !== arrivedFrom).sort(() => this.rng() - 0.5).slice(0, 2);
     }
-    targets.forEach((ls) => this.#send(ls, env, 0));
+    const forwarded = { ...env, path: [...(Array.isArray(env.path) ? env.path : []), this.identity.id].slice(-12), ttl: arrivedFrom ? Math.max(0, env.ttl - 1) : env.ttl };
+    targets.forEach((ls) => this.#send(ls, forwarded, 0));
     return targets.length > 0;
   }
 
   async #onSig(ls, m) {
-    if (!short(m.id, 24) || !short(m.from, 32) || !short(m.to, 32) || !short(m.fc, 1200) || !short(m.enc, 24000)) {
+    if (m.v !== 1 || m.t !== "sig" || !["link", "game"].includes(m.k) || !["req", "offer", "answer", "decline"].includes(m.step) ||
+        !short(m.id, 64) || !short(m.from, 32) || !short(m.to, 32) || !short(m.fc, 1200) || !short(m.cid, 32) || !short(m.box, 24000) ||
+        (m.path !== undefined && (!Array.isArray(m.path) || m.path.length > 12 || !m.path.every((id) => short(id, 32)))) ) {
       return this.#strike(ls);
     }
     if (!Number.isInteger(m.ttl) || m.ttl < 0 || m.ttl > this.cfg.sigTtl) return this.#strike(ls);
@@ -541,11 +557,11 @@ export class Mesh {
     const key = await this.suite.sharedKey(this.identity, info.ap);
     let payload;
     try {
-      payload = JSON.parse(await this.suite.decrypt(key, m.enc, `${m.from}>${this.identity.id}`));
+      payload = JSON.parse(await this.suite.decrypt(key, m.box, `${m.from}|${this.identity.id}|${m.k}|${m.step}|${m.cid}`));
     } catch {
       return this.#strike(ls, 3);
     }
-    return this.#onSignal(info, payload);
+    return this.#onSignal(info, { ...payload, k: m.k, step: m.step, cid: m.cid, path: [this.identity.id, ...(m.path || [m.from]).slice().reverse()] });
   }
 
   async #onSignal(info, p) {
@@ -582,9 +598,9 @@ export class Mesh {
   async #onLinkSignal(info, p) {
     if (p.step === "offer") {
       const refuse = this.stopped || this.links.has(info.id) || this.links.size >= this.cfg.maxDegree || !short(p.sdp, 16384);
-      if (refuse) return this.sendSignal(info.id, { k: "link", step: "decline", cid: p.cid }).catch(() => {});
+      if (refuse) return this.sendSignal(info.id, { k: "link", step: "decline", cid: p.cid, path: p.path }).catch(() => {});
       const answer = await this.connector.answer(info.id, p.sdp);
-      await this.sendSignal(info.id, { k: "link", step: "answer", cid: p.cid, sdp: answer.sdp });
+      await this.sendSignal(info.id, { k: "link", step: "answer", cid: p.cid, sdp: answer.sdp, path: p.path });
       answer.link.then((link) => this.attachLink(link), () => {});
       return undefined;
     }

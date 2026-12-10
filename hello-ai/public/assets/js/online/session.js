@@ -56,6 +56,7 @@ export function createSessionOps({ doc, config, state, view, nodeOptions, RTC, g
       connectors,
       clock,
       name: state.name,
+      wsEnabled: config.ws === true,
       visible: () => doc.visibilityState !== "hidden",
       onListings: (listings) => view.setListings(listings.filter((l) => l.room !== undefined), node.id),
       onStatus: (status) => view.setStatus(status),

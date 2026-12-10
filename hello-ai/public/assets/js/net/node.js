@@ -1,6 +1,7 @@
-import { Greeter } from "./greeter.js";
+import { Greeter, shouldVolunteer } from "./greeter.js";
 import { Mesh } from "./mesh.js";
 import { sanitizeName } from "./protocol.js";
+import { LobbySocket } from "./lobby-socket.js";
 
 const opposite = (color) => (color === "white" ? "black" : "white");
 
@@ -25,7 +26,7 @@ export const NODE_DEFAULTS = Object.freeze({
 export class OnlineNode {
   constructor({
     suite, api, connectors, clock, name = "Player", visible = () => true, config = {}, mesh = {}, greeter = {}, rng = Math.random,
-    onListings = () => {}, onStatus = () => {}
+    onListings = () => {}, onStatus = () => {}, wsEnabled = false
   }) {
     this.suite = suite;
     this.api = api;
@@ -39,6 +40,7 @@ export class OnlineNode {
     this.rng = rng;
     this.onListings = onListings;
     this.onStatus = onStatus;
+    this.wsEnabled = wsEnabled;
     this.state = "idle"; // idle | connecting | seed | online | stopped | failed
     this.games = new Map(); // listing id -> { id, ruleset, color, visibility, secret, locked }
     this.timers = new Set();
@@ -49,6 +51,7 @@ export class OnlineNode {
     this.lowSince = null;
     this.lastAnchor = clock.now();
     this.pausedByHidden = false;
+    this.socket = null;
     this.starting = null;
   }
 
@@ -76,6 +79,10 @@ export class OnlineNode {
         onChange: (listings) => {
           this.onListings(listings);
           this.#refreshStatus();
+          if (this.socket && this.socket.role === "joiner" && this.mesh.degree > 0) {
+            this.socket.close();
+            this.socket = null;
+          }
         }
       });
       await this.mesh.start();
@@ -94,6 +101,7 @@ export class OnlineNode {
       this.stopped = false;
       await this.#bootstrap();
       this.greeter.start();
+      if (this.wsEnabled) this.#startLobbySocket();
       this.#maintain();
     } catch (error) {
       this.#setState("failed");
@@ -133,6 +141,8 @@ export class OnlineNode {
     if (this.hiddenTimer) this.hiddenTimer();
     this.hiddenTimer = null;
     if (this.greeter) this.greeter.stop();
+    if (this.socket) this.socket.close();
+    this.socket = null;
     if (this.mesh) this.mesh.leave();
     this.games.clear();
     this.#setState("stopped");
@@ -212,6 +222,24 @@ export class OnlineNode {
       const anchorDue = this.cfg.anchorMs > 0 && this.clock.now() - this.lastAnchor >= this.cfg.anchorMs * (0.7 + this.rng() * 0.6);
       if (anchorDue && !this.retryTimer) this.#bootstrap();
       if (this.mesh.degree >= 2) this.greeter.force(false);
+      if (this.socket) {
+        const capacity = Math.max(0, this.mesh.cfg.maxDegree + this.mesh.cfg.joinerSlack - this.mesh.degree);
+        this.socket.report({ degree: this.mesh.degree, capacity });
+        if (this.socket.role === "joiner" && this.mesh.degree > 0) {
+          this.socket.close();
+          this.socket = null;
+        }
+        const epoch = Math.floor(this.clock.now() / (5 * 60 * 1000));
+        const volunteer = this.visible() && this.mesh.degree >= 2 && shouldVolunteer({
+          peerId: this.identity.id, shard: this.mesh.shard, epoch,
+          population: this.greeter.population, greeters: this.greeter.cfg.greeters
+        });
+        if (volunteer && this.socket.role !== "anchor") this.socket.volunteer();
+        if (!this.visible() && this.socket.role === "anchor") {
+          this.socket.close();
+          this.socket = null;
+        }
+      } else if (this.wsEnabled && this.mesh.degree === 0 && !this.pausedByHidden) this.#startLobbySocket();
       // isolated or stuck in a tiny island for a while: go back to the server (this also heals partitions)
       if (this.mesh.degree >= 2) this.lowSince = null;
       else if (this.lowSince == null) this.lowSince = this.clock.now();
@@ -220,6 +248,37 @@ export class OnlineNode {
       this.#maintain();
     });
     this.timers.add(tick);
+  }
+
+  #startLobbySocket() {
+    if (this.socket || this.stopped || !this.visible()) return;
+    const socket = new LobbySocket({
+      api: this.api,
+      identity: this.identity,
+      suite: this.suite,
+      connector: this.connectors.mesh,
+      mesh: this.mesh,
+      onMessage: (message) => {
+        if (message.t === "anchor-wanted") socket.volunteer();
+        if (message.t === "stand-down") {
+          socket.close();
+          if (this.socket === socket) this.socket = null;
+        }
+        if (message.t === "volunteer-accepted") socket.role = "anchor";
+      },
+      onClose: () => { if (this.socket === socket) this.socket = null; }
+    });
+    this.socket = socket;
+    socket.connect({ degree: this.mesh.degree, capacity: this.mesh.cfg.maxDegree + this.mesh.cfg.joinerSlack - this.mesh.degree })
+      .then((welcome) => {
+        if (this.socket !== socket || socket.closed) return socket.close();
+        if (welcome.anchorsWanted > 0) socket.volunteer();
+        socket.join(2);
+      })
+      .catch(() => {
+        socket.close();
+        if (this.socket === socket) this.socket = null;
+      });
   }
 
   #refreshStatus() {

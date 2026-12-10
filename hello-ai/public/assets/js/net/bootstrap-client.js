@@ -132,4 +132,12 @@ export class BootstrapClient {
   leave() {
     return this.request("/api/bootstrap/leave").catch(() => {});
   }
+
+  websocketUrl(path) {
+    const base = this.base || globalThis.location?.href;
+    if (!base) throw new Error("websocket-origin-unavailable");
+    const url = new URL(path, base);
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    return url.href;
+  }
 }

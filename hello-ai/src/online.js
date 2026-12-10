@@ -6,6 +6,7 @@ import { issueToken, readToken } from "./session-auth.js";
 import { limited } from "./rate-limit.js";
 import { assertIceCandidates } from "../public/assets/js/net/sdp.js";
 import { createCertSigner, fromB64u, peerIdOf, toB64u, CERT_LIFETIME_MS } from "../public/assets/js/net/crypto-suite.js";
+import { createSuite } from "../public/assets/js/net/crypto-suite.js";
 
 /**
  * Online multiplayer, server side. Three small jobs, none of which sees moves or chat:
@@ -122,6 +123,10 @@ export async function handleOnline(request, env, deps = {}) {
   if (!ok && !originlessKeyRead) return jsonResponse(cors, { error: "origin" }, 403);
 
   try {
+    if (path === "/api/ws/lobby" && request.method === "GET" && request.headers.get("Upgrade")?.toLowerCase() === "websocket") {
+      const stub = env.BOOTSTRAP.get(env.BOOTSTRAP.idFromName(env.SHARD || "main-0"));
+      return stub.fetch(new Request("https://bootstrap/ws", request));
+    }
     if (path === "/api/keys" && request.method === "GET") {
       if (!env.CERT_PUBLIC_KEY) return jsonResponse(cors, { error: "unavailable" }, 503);
       try {
@@ -187,11 +192,20 @@ export { GameRoom };
 /** Durable Object: one per shard; a thin HTTP shell around BootstrapStore (ephemeral by design). */
 export class Bootstrap {
   constructor(state, env) {
+    this.ctx = state;
+    this.env = env || {};
     this.store = new BootstrapStore({ greeters: Number(env && env.GREETERS) || 3 });
   }
 
   async fetch(request) {
     const op = new URL(request.url).pathname.slice(1);
+    if (op === "ws" && request.method === "GET" && request.headers.get("Upgrade")?.toLowerCase() === "websocket") {
+      const pair = new WebSocketPair();
+      const [client, server] = Object.values(pair);
+      this.ctx.acceptWebSocket(server);
+      server.serializeAttachment({ authenticated: false });
+      return new Response(null, { status: 101, webSocket: client });
+    }
     const body = await request.json();
     let result;
     if (op === "join") result = this.store.join(body);
@@ -200,5 +214,99 @@ export class Bootstrap {
     else if (op === "leave") result = (this.store.leave(body.peerId), { ok: true });
     else return Response.json({ error: "not-found" }, { status: 404 });
     return Response.json(result, { status: result && result.ok === false ? 409 : 200 });
+  }
+
+  async webSocketMessage(ws, message) {
+    if (typeof message !== "string" || message.length > 26000) return ws.close(1009, "message too large");
+    let data;
+    try { data = JSON.parse(message); } catch { return ws.close(1003, "invalid JSON"); }
+    let peer = ws.deserializeAttachment() || { authenticated: false };
+    if (!peer.authenticated) {
+      if (data.t !== "hello" || data.v !== 1 || typeof data.token !== "string" || typeof data.cert !== "string" || !["joiner", "anchor"].includes(data.role)) return ws.close(1008, "hello required");
+      const request = new Request("https://socket.invalid", { headers: { Authorization: `Bearer ${data.token}` } });
+      const auth = await readToken(this.env, request);
+      if (!auth || auth.shard !== (this.env.SHARD || "main-0")) return ws.close(1008, "unauthorized");
+      let verified;
+      try {
+        const suite = createSuite({ serverPublicJwk: JSON.parse(this.env.CERT_PUBLIC_KEY || "null") });
+        verified = await suite.verifyCert(data.cert);
+      } catch { return ws.close(1008, "invalid certificate"); }
+      if (!verified || verified.id !== auth.id || verified.shard !== auth.shard) return ws.close(1008, "invalid certificate");
+      peer = {
+        authenticated: true, peerId: auth.id, cert: data.cert,
+        role: "joiner", degree: Number.isInteger(data.degree) ? data.degree : 0,
+        capacity: Number.isInteger(data.capacity) ? Math.max(0, Math.min(12, data.capacity)) : 1,
+        windowAt: Date.now(), messages: 0
+      };
+      ws.serializeAttachment(peer);
+      const anchors = this.#socketPeers().filter((entry) => entry.peer.role === "anchor");
+      this.#send(ws, { t: "welcome", shard: auth.shard, population: this.#socketPeers().length, anchorsWanted: Math.max(0, (Number(this.env.GREETERS) || 3) - anchors.length), ttl: 45000 });
+      if (anchors.length < (Number(this.env.GREETERS) || 3)) this.#send(ws, { t: "anchor-wanted", need: (Number(this.env.GREETERS) || 3) - anchors.length });
+      return;
+    }
+
+    const now = Date.now();
+    if (now - peer.windowAt >= 1000) { peer.windowAt = now; peer.messages = 0; }
+    peer.messages++;
+    if (peer.messages > 40) return ws.close(1008, "rate limited");
+    if (data.t === "bye") return ws.close(1000, "bye");
+    if (data.t === "status") {
+      peer.degree = Number.isInteger(data.degree) ? Math.max(0, Math.min(16, data.degree)) : peer.degree;
+      peer.capacity = Number.isInteger(data.capacity) ? Math.max(0, Math.min(12, data.capacity)) : peer.capacity;
+      ws.serializeAttachment(peer);
+      return;
+    }
+    if (data.t === "volunteer") {
+      const anchors = this.#socketPeers().filter((entry) => entry.ws !== ws && entry.peer.role === "anchor");
+      if (anchors.length >= (Number(this.env.GREETERS) || 3)) {
+        this.#send(ws, { t: "stand-down" });
+        return;
+      }
+      peer.role = "anchor";
+      ws.serializeAttachment(peer);
+      this.#send(ws, { t: "volunteer-accepted" });
+      return;
+    }
+    if (data.t === "join") {
+      const want = Number.isInteger(data.want) ? Math.max(1, Math.min(2, data.want)) : 1;
+      const anchors = this.#socketPeers()
+        .filter((entry) => entry.ws !== ws && entry.peer.role === "anchor" && entry.peer.capacity > 0)
+        .sort((a, b) => b.peer.capacity - a.peer.capacity);
+      for (const anchor of anchors.slice(0, want)) {
+        this.#send(anchor.ws, { t: "sig", envelope: {
+          v: 1, t: "sig", id: crypto.randomUUID(), k: "link", step: "req",
+          from: peer.peerId, to: anchor.peer.peerId, cid: crypto.randomUUID(), ttl: 0, fc: peer.cert
+        } });
+      }
+      this.#send(ws, { t: "joined", sent: Math.min(want, anchors.length) });
+      return;
+    }
+    if (data.t === "sig") {
+      const env = data.envelope;
+      if (!env || env.v !== 1 || env.t !== "sig" || env.k !== "link" || env.from !== peer.peerId ||
+          typeof env.to !== "string" || typeof env.cid !== "string" || env.cid.length > 64 || env.ttl !== 0 ||
+          !["req", "offer", "answer", "decline"].includes(env.step) ||
+          (env.fc !== peer.cert) || (env.box !== undefined && (typeof env.box !== "string" || env.box.length > 24000))) return;
+      const target = this.#socketPeers().find((entry) => entry.peer.peerId === env.to && entry.peer.authenticated);
+      if (target) this.#send(target.ws, { t: "sig", envelope: env });
+    }
+  }
+
+  webSocketClose(ws, code, reason) {
+    if (code >= 1000 && code < 5000 && ![1004, 1005, 1006, 1015].includes(code)) ws.close(code, reason);
+    else ws.close();
+  }
+
+  webSocketError(ws) { ws.close(1011, "socket error"); }
+
+  #socketPeers() {
+    return this.ctx.getWebSockets().flatMap((ws) => {
+      const peer = ws.deserializeAttachment();
+      return peer && peer.authenticated ? [{ ws, peer }] : [];
+    });
+  }
+
+  #send(ws, message) {
+    try { ws.send(JSON.stringify(message)); } catch { try { ws.close(); } catch {} }
   }
 }
