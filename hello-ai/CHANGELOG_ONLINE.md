@@ -273,3 +273,9 @@ Format: **what changed / how to verify / how to roll back**.
 - Verify: `node --test tests/online-structure.test.js` (5 pass).
 - Known failures at HEAD, not caused by this entry: `tests/g12.test.js` (1), `tests/ui.smoke.test.js` (2), `tests/online-ui.test.js` (times out at 120 s). Failing with the staged WS work in the tree: `tests/mesh-sim.test.js` 80-peer case (`joins 652` exceeds the bound; passes at HEAD). Left for W4, which touches the same routing code in `net/mesh.js`.
 - Roll back: restore the previous guard test and the three doc lines. No code depends on the docs.
+
+## WS W1.1 - Gap fixes and LobbySocket tests
+- What changed: `status` from the lobby socket is sent on change or at least every 30 s (`STATUS_HEARTBEAT_MS`), down from every 5 s. The election epoch comes from `greeter.cfg.epochMs` instead of a literal in `node.js`. New `tests/lobby-socket.test.js` (6 tests, fake WebSocket) covers hello/welcome, error and close paths, message routing, status throttling and bye/close.
+- Not changed, on purpose: `anchor-wanted` still goes to every socket (joiners volunteer on it, so it waits for W3b). `welcome.ttl` is still not enforced (W3a, needs an alarm).
+- Verify: `node --test tests/lobby-socket.test.js tests/online-structure.test.js tests/net-primitives.test.js tests/online-game.test.js tests/worker-online.test.js` (all pass). `tests/mesh-sim.test.js` still 7/8 (known regression from W1).
+- Roll back: revert the three edits (`node.js` epoch line, `report()` in `lobby-socket.js`, the new test file).

@@ -276,11 +276,11 @@ Current code (as of this revision):
 - Client: `net/lobby-socket.js` (`req`, offer and answer on demand) is wired into `net/node.js` through `#startLobbySocket()`, gated by `APP_WS` in `config.js`. Joiners close the socket after the first link.
 - Gaps against this proposal:
   - Election is the old lottery; there are no candidate records, ranking, leases, `resign`, or succession (W3).
-  - `anchor-wanted` goes to every new socket, not only to anchors.
-  - `welcome.ttl` (45 s) is sent but not enforced by the server.
-  - Anchors report `status` every 5 s rather than at least every 30 s.
-  - The epoch literal is duplicated in `node.js` and `greeter.js`.
-  - No unit tests for `LobbySocket` or the Bootstrap socket path; only the structure guard exists.
+  - `anchor-wanted` goes to every new socket, not only to anchors. Deferred to W3b: joiners volunteer on it today (`node.js`, `onMessage`), so it cannot change before the new election exists.
+  - `welcome.ttl` (45 s) is sent but not enforced by the server. Open, W3a (needs a Durable Object alarm; read the alarm docs first).
+  - Done (W1 gap fix): `status` is sent on change and at least every 30 s (`STATUS_HEARTBEAT_MS`).
+  - Done (W1 gap fix): the epoch comes from `greeter.cfg.epochMs`, so `node.js` no longer repeats the literal.
+  - Done (W1 gap fix): unit tests for `LobbySocket` (`tests/lobby-socket.test.js`). The Bootstrap socket path still has no tests; open, W3a.
   - `ONLINE_README.md`, `README.md`, `RESUMABLE_GAMES_PLAN.md`, and the guard in `tests/online-structure.test.js` still say "no WebSocket" (decision W0 is not recorded yet).
   - The room socket (`/api/games/:id/ws`, `GameRoom` in `src/games.js` / `game-room.js`) has server code but no client, so W5 has not started.
 

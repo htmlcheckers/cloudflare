@@ -229,7 +229,7 @@ export class OnlineNode {
           this.socket.close();
           this.socket = null;
         }
-        const epoch = Math.floor(this.clock.now() / (5 * 60 * 1000));
+        const epoch = Math.floor(this.clock.now() / this.greeter.cfg.epochMs);
         const volunteer = this.visible() && this.mesh.degree >= 2 && shouldVolunteer({
           peerId: this.identity.id, shard: this.mesh.shard, epoch,
           population: this.greeter.population, greeters: this.greeter.cfg.greeters

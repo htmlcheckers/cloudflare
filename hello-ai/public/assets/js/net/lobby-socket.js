@@ -1,4 +1,6 @@
 const MAX_SIGNAL = 24000;
+/** Send `status` on change, and at least this often (the server lease is 45 s). */
+export const STATUS_HEARTBEAT_MS = 30000;
 
 const aad = ({ from, to, k, step, cid }) => `${from}|${to}|${k}|${step}|${cid}`;
 
@@ -70,8 +72,12 @@ export class LobbySocket {
     this.send({ t: "join", want: Math.max(1, Math.min(2, want)) });
   }
 
-  report({ degree, capacity }) {
-    if (!this.closed && this.socket?.readyState === 1) this.send({ t: "status", degree, capacity });
+  report({ degree, capacity }, now = Date.now()) {
+    if (this.closed || this.socket?.readyState !== 1) return;
+    const last = this.lastReport;
+    if (last && last.degree === degree && last.capacity === capacity && now - last.at < STATUS_HEARTBEAT_MS) return;
+    this.lastReport = { degree, capacity, at: now };
+    this.send({ t: "status", degree, capacity });
   }
 
   volunteer() {
