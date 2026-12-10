@@ -266,3 +266,10 @@ Format: **what changed / how to verify / how to roll back**.
 - Verify: `node --test tests/phase0.test.js` (4 pass; the stale STUN phrases must stay out of the docs); `npm test`. Manually: run rows j to m from `docs/online-manual-test.md`. Row k's 10-minute expectation is from code reading and is still to be confirmed.
 - Not run in this step: cases b and c (real phone on mobile data), case d, row n (1 h), and the conflict freeze in a browser.
 - Roll back: revert the doc edits in `ONLINE_README.md`, `docs/online-manual-test.md`, `GAME_ROOM_PLAN.md`, `CHECKPOINT.md`, and this entry. No code depends on them.
+
+## WS W0 - Decision record (docs and guard)
+- What changed: recorded the reversal of "no WebSocket" for lobby signaling (`WEBSOCKET_SIGNALING_PROPOSAL.md` revision 2, §11). `ONLINE_README.md`, `README.md`, and `RESUMABLE_GAMES_PLAN.md` now say WebSocket is used only for lobby signaling (and later the game room), behind `APP_WS` (on unless `false`), with REST as fallback. The structure guard in `tests/online-structure.test.js` allows WebSocket only in `net/lobby-socket.js`, `src/online.js`, and `src/game-room.js` (this part of the guard change was already staged before this entry).
+- Cloudflare docs checked for this entry: hibernation limits, `serializeAttachment` size, and message size are in `WEBSOCKET_SIGNALING_PROPOSAL.md` §12. Re-check before the W4 load test.
+- Verify: `node --test tests/online-structure.test.js` (5 pass).
+- Known failures at HEAD, not caused by this entry: `tests/g12.test.js` (1), `tests/ui.smoke.test.js` (2), `tests/online-ui.test.js` (times out at 120 s). Failing with the staged WS work in the tree: `tests/mesh-sim.test.js` 80-peer case (`joins 652` exceeds the bound; passes at HEAD). Left for W4, which touches the same routing code in `net/mesh.js`.
+- Roll back: restore the previous guard test and the three doc lines. No code depends on the docs.

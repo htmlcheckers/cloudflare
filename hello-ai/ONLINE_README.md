@@ -1,6 +1,6 @@
 # Online multiplayer: what was built, how to apply it, what is still unverified
 
-This implements `MULTIPLAYER_PLAN.md` (revision 3: bootstrap once, gossip mesh, direct ICE WebRTC, no WebSockets).
+This implements `MULTIPLAYER_PLAN.md` (revision 3: bootstrap once, gossip mesh, direct ICE WebRTC; WebSockets only for lobby signaling and, later, the game room, see `WEBSOCKET_SIGNALING_PROPOSAL.md`, decision W0; `APP_WS=false` turns the socket off).
 The code was written and tested against a rebuilt copy of the engine/session files from the repository contents
 shared in the conversation; the real repository was not available, so **apply it and run `npm test` in your checkout.**
 
@@ -45,7 +45,7 @@ Do not copy the files in again. New client modules go in `public/index.html` and
 | `online-ui` | 3 | jsdom: lobby view, peer chat, two "browsers" from lobby to rematch through `createOnline` |
 | `peer-link` | 6 | connectors with a fake `RTCPeerConnection`: direct ICE config, candidate validation and selected-pair checks |
 | `apply-patch` | 5 | patch script on excerpts of your files: atomic, idempotent, CRLF |
-| `online-structure` | 5 | layering, no WebSocket, import map lists exactly the new modules |
+| `online-structure` | 5 | layering, WebSocket only in the allowlisted signaling modules, import map lists exactly the new modules |
 | `session` | 6 | your existing session tests still pass after the opponent refactor |
 
 Simulation figures (80 peers, fake crypto, 30 to 100 ms link latency; not a prediction for real networks):
