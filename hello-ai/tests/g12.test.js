@@ -3,27 +3,31 @@ import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { Menu } from "../public/assets/js/ui/menu.js";
 
-test("main menu shows Continue only when a saved active game exists", () => {
+test("main menu has no Continue; saved computer games are listed under vs-computer and can be resumed", () => {
   const dom = new JSDOM("<!doctype html><div id='game'></div>");
-  globalThis.document = dom.window.document;
-  let continued = false;
+  const doc = dom.window.document;
+  globalThis.document = doc;
+  let resumedId = null;
+  const game = { id: "g1", opponentKind: "computer", persona: "Ada", ruleset: "british", createdAt: 0, myName: "You" };
   const menu = new Menu({
-    gameEl: dom.window.document.getElementById("game"),
+    gameEl: doc.getElementById("game"),
     session: { status: "idle", opponentKind: "computer" },
     i18n: { t: (key) => key, onChange: () => null },
     sound: { play() {} },
     scores: {},
     presenter: {},
+    getComputerGames: () => [game],
+    onResumeComputerGame: (id) => { resumedId = id; },
     onRestart() {},
     onOnline() {},
-    onContinue: () => { continued = true; },
-    hasContinue: () => true,
-    doc: dom.window.document
+    doc
   });
   menu.createMenu();
-  const button = dom.window.document.querySelector("#continue-game");
-  assert.ok(button);
-  assert.equal(button.textContent, "onlineContinue");
-  button.click();
-  assert.equal(continued, true);
+  assert.equal(doc.querySelector("#continue-game"), null);
+
+  doc.getElementById("vs-computer").click();
+  const resume = doc.querySelector('.computer-saved-game[data-game-id="g1"] .computer-resume');
+  assert.ok(resume);
+  resume.click();
+  assert.equal(resumedId, "g1");
 });

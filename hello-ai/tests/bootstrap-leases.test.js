@@ -73,11 +73,15 @@ test("volunteers fill the G anchor slots, then the next one is told to stand dow
   const c = peerSocket(state);
 
   await say(bootstrap, a, { t: "volunteer" });
-  await say(bootstrap, b, { t: "volunteer" });
-  await say(bootstrap, c, { t: "volunteer" });
+  // While a slot is open, live anchors are asked for the missing ones (spec 5.4).
+  assert.deepEqual(a.sent.map((m) => m.t), ["volunteer-accepted", "anchor-wanted"]);
+  assert.equal(a.sent.at(-1).need, 1);
 
-  assert.equal(lastType(a), "volunteer-accepted");
+  await say(bootstrap, b, { t: "volunteer" });
   assert.equal(lastType(b), "volunteer-accepted");
+  assert.equal(a.sent.length, 2, "no slot is open after b, so a is not asked again");
+
+  await say(bootstrap, c, { t: "volunteer" });
   assert.equal(lastType(c), "stand-down");
   assert.equal(c.attachment.role, "joiner");
 }));
