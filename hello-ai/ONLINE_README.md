@@ -1,6 +1,6 @@
 # Online multiplayer: what was built, how to apply it, what is still unverified
 
-This implements `MULTIPLAYER_PLAN.md` (revision 3: bootstrap once, gossip mesh, direct ICE WebRTC; WebSockets only for lobby signaling and, later, the game room, see `WEBSOCKET_SIGNALING_PROPOSAL.md`, decision W0; `APP_WS=false` turns the socket off).
+This implements `MULTIPLAYER_PLAN.md` (revision 3: bootstrap once, gossip mesh, direct ICE WebRTC; WebSockets for lobby signaling (W1 to W4) and the game room (W5, `net/room-socket.js`), see `WEBSOCKET_SIGNALING_PROPOSAL.md`, decision W0; `APP_WS=false` turns the sockets off. REST remains the fallback everywhere).
 The code was written and tested against a rebuilt copy of the engine/session files from the repository contents
 shared in the conversation; the real repository was not available, so **apply it and run `npm test` in your checkout.**
 
@@ -28,7 +28,7 @@ Do not copy the files in again. New client modules go in `public/index.html` and
 | Mesh | `net/mesh.js`, `net/gossip.js`, `net/greeter.js`, `net/node.js` | partial mesh (4 links), Plumtree-style eager/lazy gossip, anti-entropy digests, per-link byte budget, routed end-to-end encrypted signaling, rotating greeters, island healing |
 | Crypto | `net/crypto-suite.js`, `net/canon.js` | WebCrypto: ECDSA P-256 identities and certificates, ECDH+HKDF+AES-GCM for routed signaling |
 | WebRTC | `net/peer-link.js`, `net/sdp.js` | ICE uses public STUN plus optional provider TURN for games, one full offer/answer, candidate validation, selected-pair check and relay diagnostics |
-| Rooms | `src/game-room.js`, `src/games.js`, `net/games-client.js`, `net/game-rendezvous.js` | `GameRoom` Durable Object per live game (`/api/games/*`): create, join, push, sync, signal, event, confirm; client polling, heartbeat and resume |
+| Rooms | `src/game-room.js`, `src/games.js`, `net/games-client.js`, `net/game-rendezvous.js` | `GameRoom` Durable Object per live game (`/api/games/*`): create, join, push, sync, signal, event, confirm; client polling, heartbeat and resume; with `APP_WS` a room socket (`net/room-socket.js`) receives change notices and REST stays the fallback |
 | Server | `src/online.js`, `src/ice.js`, `src/bootstrap-store.js` | `/api/session`, `/api/keys`, `/api/turn`, `/api/bootstrap/*`; `/api/turn` uses a configurable provider with STUN fallback and a dedicated limiter; `Bootstrap` Durable Object (ephemeral, no listings, no chat) |
 | UI | `online.js`, `ui/lobby-view.js`, `ui/online-controls.js`, `assets/css/online.css` | lobby (public listings only), private invite links, quick match, resign, draw, rematch (colours swap), disconnect notices; en + fr strings |
 
@@ -46,6 +46,7 @@ Do not copy the files in again. New client modules go in `public/index.html` and
 | `peer-link` | 6 | connectors with a fake `RTCPeerConnection`: direct ICE config, candidate validation and selected-pair checks |
 | `apply-patch` | 5 | patch script on excerpts of your files: atomic, idempotent, CRLF |
 | `online-structure` | 5 | layering, WebSocket only in the allowlisted signaling modules, import map lists exactly the new modules |
+| `room-socket` | 9 | room socket: notices, lifecycle (`bye` once verified, one reopen on loss, then polling only), fake WebSocket only |
 | `session` | 6 | your existing session tests still pass after the opponent refactor |
 
 Simulation figures (80 peers, fake crypto, 30 to 100 ms link latency; not a prediction for real networks):
@@ -69,12 +70,14 @@ Simulation figures (80 peers, fake crypto, 30 to 100 ms link latency; not a pred
 - **Styling was not checked against your `style.css`**; `online.css` only adds what the existing menu look lacks.
   Run the app in a browser, including iOS Safari (background timers, WebRTC permissions).
 - Your existing `ui.smoke.test.js`, `bot.test.js` and e2e specs were not available. Run the whole `npm test` after applying.
-- **Resume and room rendezvous** are implemented for every live game. A local checkpoint is rendered first; authenticated Worker sync reconciles it, then end-to-end encrypted room signals reconnect the WebRTC game/chat channels without starting the lobby mesh. Verification uses real Worker routes and fake RTC; real-browser/provider network behavior and ICE restart remain unverified. Two-browser checks on one machine pass; a real phone on mobile data has not been tried.
+- **Resume and room rendezvous** are implemented for every live game. A local checkpoint is rendered first; authenticated Worker sync reconciles it, then end-to-end encrypted room signals reconnect the WebRTC game/chat channels without starting the lobby mesh. Verification uses real Worker routes and fake RTC (and a fake WebSocket for the room socket); real-browser/provider network behavior and ICE restart remain unverified. Two-browser checks on one machine pass; a real phone on mobile data has not been tried.
 - No report button (the controller's `reportPayload()` exists; the destination and retention are a product decision). Mute and block exist.
 - No certificate revocation list; certificates last at most 24 h. The greeter lottery could be ground by an attacker, but the server caps greeters at 3
   and joiners take offers from two different greeters.
 - The Durable Object keeps state in memory only: after an eviction, greeters re-register on their next heartbeat.
 - Single shard (`SHARD`, default `main-0`); sharding by region or capacity is not implemented.
+- **WebSocket signaling (`APP_WS`) is not verified on real devices.** Two real phones (background and resume), a network that blocks WebSockets, and the room socket in two real browsers are still open (`docs/online-manual-test.md` rows o to q).
+- **REST fallback is still active beside the sockets.** Greeters still pre-generate offers and send REST heartbeats, and the REST anchor rejoin runs when the socket is off. Removing them (proposal §9 item 7) waits for evidence that fallback use is negligible; there is no usage telemetry yet.
 
 ## 6. Deviations from the plan
 

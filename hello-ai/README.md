@@ -48,7 +48,7 @@ flowchart LR
 | `POST /api/turn` | Optional TURN credentials | Bearer session token; the client requests it for game connections (Metered TURN when configured, public STUN otherwise) |
 | `POST /chat` | Optional LLM chat proxy | Chat request/context; separate from peer-to-peer game chat |
 
-The bootstrap APIs and `/chat` use HTTPS. Online game discovery and play use WebRTC data channels. A WebSocket to the bootstrap Durable Object carries lobby signaling (on unless `APP_WS=false`; REST remains the fallback; see `WEBSOCKET_SIGNALING_PROPOSAL.md`). Mesh gossip and routed signaling are certificate-authenticated and encrypted; the server's bootstrap Durable Object is deliberately ephemeral and does not store listings, moves, or chat (planned resumable/async games in `RESUMABLE_GAMES_PLAN.md` will store move logs in a separate `GameRoom` Durable Object with flexible sync/retention and local-storage merge reconciliation, while keeping peer chat unstored).
+The bootstrap APIs and `/chat` use HTTPS. Online game discovery and play use WebRTC data channels. A WebSocket to the bootstrap Durable Object carries lobby signaling, and a WebSocket to each live game's `GameRoom` carries change notices (both on unless `APP_WS=false`; REST remains the fallback; see `WEBSOCKET_SIGNALING_PROPOSAL.md`). Mesh gossip and routed signaling are certificate-authenticated and encrypted; the server's bootstrap Durable Object is deliberately ephemeral and does not store listings, moves, or chat (planned resumable/async games in `RESUMABLE_GAMES_PLAN.md` will store move logs in a separate `GameRoom` Durable Object with flexible sync/retention and local-storage merge reconciliation, while keeping peer chat unstored).
 
 #### Bootstrap API sequence: two peers
 

@@ -100,7 +100,6 @@ export class Mesh {
       if (p.cancel) p.cancel();
     });
     this.pendingLinks.clear();
-    this.pendingLinks.clear();
     if (this.changeTimer) this.changeTimer();
   }
 

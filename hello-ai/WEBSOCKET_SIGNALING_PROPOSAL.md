@@ -1,6 +1,6 @@
 # WebSocket signaling proposal (lobby broker + game rooms)
 
-Status: revision 4. Section 11 decisions are recorded. W0 through W5 are implemented behind `APP_WS`; W3b3/W4/W5 verification is pending. W6 is next. Audience: the owner and an AI coding agent working in `hello-ai`.
+Status: revision 4. Section 11 decisions are recorded. W0 through W6 (docs and dead-code cleanup) are implemented behind `APP_WS`; W3b3/W4/W5 verification is pending. REST offer and heartbeat removal (item 7) is deferred. Audience: the owner and an AI coding agent working in `hello-ai`.
 Follows the working rules of `MULTIPLAYER_IMPROVEMENT_PLAN.md` §0 and `AGENTS.md` (read current Cloudflare docs before any Durable Object / WebSocket / wrangler work; every number below is a proposal to be tuned, not a verified limit).
 
 ## 1. Verdict
@@ -237,7 +237,7 @@ Moves pushed before the first handshake (Q1) and the fallback push keep working 
 4. **W3 Anchor election** (5.4: candidate records, ranking, leases, succession) and socket close rules (5.3); remove periodic re-anchor for WS clients. Split into W3a (server slot accounting and leases, done) and W3b (ranking and succession over gossip). W3b1 pure ranking (done); W3b2a candidate table (done); W3b2b candidate mesh gossip and ranking (done); W3b3 sends `anchor-wanted` to anchors only, gossips signed succession calls, delays volunteers by rank, and resigns an out-ranked anchor after the grace period (implemented; verification pending).
 5. **W4 Mesh brokering** (5.5): `req` step, signed no-SDP requests, path recording, deterministic replies, and anchor socket handoff (implemented; verification pending).
 6. **W5 Room socket** (section 6), REST polling kept as fallback (implemented; verification pending).
-7. **W6 Cleanup.** Remove REST offer pre-generation and heartbeats once the fallback usage is negligible; update `ONLINE_README.md`, the README protocol section, and the manual-test checklist.
+7. **W6 Cleanup** (docs done; REST removal deferred until fallback usage is known). Remove REST offer pre-generation and heartbeats once the fallback usage is negligible; update `ONLINE_README.md`, the README protocol section, and the manual-test checklist.
 
 Each step: `npm test` before and after, new modules registered in `public/index.html` and `NEW_MODULES`, a `CHANGELOG_ONLINE.md` entry with verify and roll-back lines.
 
@@ -278,7 +278,7 @@ Current code (as of this revision):
 - W4: `Mesh.connectTo` now sends a signed no-SDP `req`; the target makes the offer and stores the answer completion. Brokers prefer direct links, reverse paths and directory hints before forwarding to at most two neighbors. Replies follow the recorded path. A broker can relay through its own anchor socket or ask a connected anchor to do so; the Bootstrap DO verifies the sender certificate and no-SDP proof and only routes to attached sockets. SDP remains end-to-end encrypted.
 - Verification: `npm test` runs 311 tests, 311 pass. The four stale tests (`bootstrap-leases` G anchor slots, `g12` Continue, `ui.smoke` Continue and corrupt save) now follow the current spec and UI. The `mesh-sim` average outbound budget is raised from 400 to 500 B/s to cover the W3b2b candidate gossip cost (measured 418 B/s avg, 1064 B/s max; the per-link cap is 1000 B/s); see CHANGELOG_ONLINE.md for the trade-off. W4 replies over direct links are covered by `mesh-sim` ("replies that come back over a direct neighbor are routed"). Two-device and anchor-assisted manual checks are pending; W3b3 focused tests are still pending.
 - W5: `net/room-socket.js` opens `/api/games/:id/ws` while a seat waits or handshakes; the DO pushes `changed` notices and the client syncs over REST. The socket says `bye` once P2P is verified; a dropped socket reopens once, then polling only. Client push/event over the socket is deferred.
-- W6 cleanup remains: REST offer polling and heartbeat removal after fallback usage is low, plus the README and manual checklist updates.
+- W6: docs and the README, manual-checklist updates are done, plus removal of a duplicate `pendingLinks.clear()`. REST offer polling and heartbeat removal are deferred until fallback usage is known (no telemetry yet; blocked-WebSocket and phone checks pending).
 
 ## 13. Owner decisions
 

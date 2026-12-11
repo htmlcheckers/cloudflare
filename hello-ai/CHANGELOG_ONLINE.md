@@ -330,3 +330,11 @@ Format: **what changed / how to verify / how to roll back**.
 - Test fixture: `memoryDoState()` in `tests/helpers/worker-env.js` gained `getWebSockets()` (empty). The REST notify path calls it; without it the rendezvous tests timed out with a 500.
 - Verify: `npm test` runs 320 tests, 320 pass. With `APP_WS` on in two browsers: an invite waits on the socket, the opponent's join arrives without the poll delay, and a move arrives as `changed`. With WebSocket blocked, polling still connects. Manual checks not run.
 - Roll back: revert the W5 files above. W4 and REST polling are unchanged.
+
+## WS W6 - Cleanup (docs; REST removal deferred)
+- Docs: `ONLINE_README.md`, the README protocol section and `docs/online-manual-test.md` now describe the W5 room socket, the REST fallback, and the open checks (rows o to q: blocked WebSocket, two-browser room socket, phone background and resume).
+- Dead code: removed the duplicate `pendingLinks.clear()` in `net/mesh.js` `stop()`.
+- Deferred (not done): removing REST offer pre-generation, greeter REST heartbeats and the REST anchor rejoin. Proposal §9 item 7 gates this on negligible fallback usage. There is no telemetry yet, and the blocked-WebSocket and phone checks are still pending. Those REST paths are the only route for clients that cannot open a socket.
+- Not touched: `hasContinue`/`onContinue` in `ui/menu.js` (unused by the menu, wired from `app.js`; legacy, outside signaling).
+- Verify: `npm test` runs 320 tests, 320 pass.
+- Roll back: revert the W6 doc and `mesh.js` changes; no behavior changed.
