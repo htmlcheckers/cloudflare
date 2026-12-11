@@ -57,7 +57,8 @@ export class LobbySocket {
     socket.addEventListener("message", (event) => {
       let message;
       try { message = JSON.parse(typeof event.data === "string" ? event.data : ""); } catch { return; }
-      if (message.t === "sig") this.#signal(message.envelope).catch(() => {});
+      if (message.t === "routed-sig") this.mesh.receiveServerSignal(message.envelope).catch(() => {});
+      else if (message.t === "sig") this.#signal(message.envelope).catch(() => {});
       else if (message.t === "anchor-wanted" || message.t === "stand-down" || message.t === "volunteer-accepted") this.onMessage(message);
     });
     return welcome;
@@ -86,6 +87,14 @@ export class LobbySocket {
 
   resign() {
     if (!this.closed && this.socket?.readyState === 1) this.send({ t: "resign" });
+  }
+
+  relay(envelope) {
+    if (this.closed || this.role !== "anchor" || this.socket?.readyState !== 1) return false;
+    try {
+      this.send({ t: "relay", envelope });
+      return true;
+    } catch { return false; }
   }
 
   close() {

@@ -84,6 +84,7 @@ export class OnlineNode {
         config: this.meshConfig,
         rng: this.rng,
         onAnchorCall: (call) => this.#onAnchorCall(call),
+        onServerRelay: (envelope) => this.socket?.role === "anchor" ? this.socket.relay(envelope) : false,
         onChange: (listings) => {
           this.onListings(listings);
           this.#refreshStatus();

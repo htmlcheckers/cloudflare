@@ -7,6 +7,7 @@ import { limited } from "./rate-limit.js";
 import { assertIceCandidates } from "../public/assets/js/net/sdp.js";
 import { createCertSigner, fromB64u, peerIdOf, toB64u, CERT_LIFETIME_MS } from "../public/assets/js/net/crypto-suite.js";
 import { createSuite } from "../public/assets/js/net/crypto-suite.js";
+import { signalAuthText } from "../public/assets/js/net/canon.js";
 
 /**
  * Online multiplayer, server side. Three small jobs, none of which sees moves or chat:
@@ -313,6 +314,7 @@ export class Bootstrap {
       this.#send(ws, { t: "joined", sent: Math.min(want, anchors.length) });
       return;
     }
+    if (data.t === "relay") return this.#relaySignal(ws, peer, data.envelope);
     if (data.t === "sig") {
       const env = data.envelope;
       if (!env || env.v !== 1 || env.t !== "sig" || env.k !== "link" || env.from !== peer.peerId ||
@@ -322,6 +324,26 @@ export class Bootstrap {
       const target = this.#socketPeers().find((entry) => entry.peer.peerId === env.to && entry.peer.authenticated);
       if (target) this.#send(target.ws, { t: "sig", envelope: env });
     }
+  }
+
+  async #relaySignal(ws, peer, env) {
+    if (peer.role !== "anchor" || Date.now() - (peer.leaseAt || 0) >= LEASE_MS ||
+        !env || env.v !== 1 || env.t !== "sig" || env.k !== "link" ||
+        !["req", "offer", "answer", "decline"].includes(env.step) ||
+        typeof env.id !== "string" || env.id.length > 64 || typeof env.from !== "string" || env.from.length > 32 ||
+        typeof env.to !== "string" || env.to.length > 32 || env.from === env.to ||
+        typeof env.cid !== "string" || env.cid.length > 32 || typeof env.fc !== "string" || env.fc.length > 1200 ||
+        !Number.isInteger(env.ttl) || env.ttl < 0 || env.ttl > 8 ||
+        !Array.isArray(env.path) || env.path.length < 1 || env.path.length > 12 || !env.path.every((id) => typeof id === "string" && id.length > 0 && id.length <= 32) ||
+        ((env.step === "offer" || env.step === "answer") && (typeof env.box !== "string" || env.box.length > 24000)) ||
+        (env.box !== undefined && (typeof env.box !== "string" || env.box.length > 24000)) ||
+        ((env.step === "req" || (env.step === "decline" && env.box === undefined)) && (typeof env.proof !== "string" || env.proof.length > 120))) return;
+    const suite = createSuite({ serverPublicJwk: JSON.parse(this.env.CERT_PUBLIC_KEY || "null") });
+    const sender = await suite.verifyCert(env.fc);
+    if (!sender || sender.id !== env.from || sender.shard !== (this.env.SHARD || "main-0")) return;
+    if ((env.step === "req" || (env.step === "decline" && env.box === undefined)) && !(await suite.verify(sender.sp, signalAuthText(env), env.proof))) return;
+    const target = this.#socketPeers().find((entry) => entry.peer.peerId === env.to);
+    if (target) this.#send(target.ws, { t: "routed-sig", envelope: { ...env, ttl: 0 } });
   }
 
   webSocketClose(ws, code, reason) {

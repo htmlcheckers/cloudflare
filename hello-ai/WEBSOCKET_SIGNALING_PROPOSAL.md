@@ -1,6 +1,6 @@
 # WebSocket signaling proposal (lobby broker + game rooms)
 
-Status: revision 3. Section 11 decisions are recorded. W0, W1, W2, W3a, W3b1, W3b2a, W3b2b and W3b3 are implemented behind `APP_WS`; W3b3 verification is pending. W4 is next. Audience: the owner and an AI coding agent working in `hello-ai`.
+Status: revision 4. Section 11 decisions are recorded. W0 through W3b3 and W4 are implemented behind `APP_WS`; W3b3/W4 verification is pending. W5 is next. Audience: the owner and an AI coding agent working in `hello-ai`.
 Follows the working rules of `MULTIPLAYER_IMPROVEMENT_PLAN.md` §0 and `AGENTS.md` (read current Cloudflare docs before any Durable Object / WebSocket / wrangler work; every number below is a proposal to be tuned, not a verified limit).
 
 ## 1. Verdict
@@ -50,13 +50,14 @@ Envelope {
   ttl:  number,              // mesh relay hops left (0 on server and room paths)
   fc?:  certificate,         // sender certificate, so a recipient can derive the shared key
   box?: string,              // AES-GCM ciphertext of { sdp, gameId?, ... }, AAD = from|to|k|step|cid
+  proof?: string,            // sender signature for no-SDP req/decline steps; excludes mutable path/ttl
   path?: peerId[]            // brokers crossed, for reverse-path replies on the mesh
 }
 ```
 
 - `req` carries no SDP. It means "please create an offer for me" (on-demand, replaces pre-generated offers).
 - `offer` / `answer` carry a full (non-trickle) SDP in `box`, exactly as `net/peer-link.js` already produces it. ICE gathering still completes before sending.
-- A broker may read only `k`, `from`, `to`, `cid`, `ttl`, `path`. Everything else is opaque.
+- A broker may read only `k`, `from`, `to`, `cid`, `ttl`, `path`. SDP stays opaque; `req`/`decline` proofs bind the sender and immutable envelope fields.
 - Envelope size capped (as `MAX_SDP_LENGTH` today). Per-socket and per-link token buckets, as in `Mesh`.
 
 ## 5. Lobby
@@ -154,9 +155,9 @@ Device class and uptime are self-reported. They only affect ranking, and the ser
 When a member wants a link and the target is not directly connected:
 
 1. It sends a `k: "link", step: "req"` envelope to a neighbor (the "broker").
-2. The broker forwards by this order: direct link to `to`, then reverse-path hint (`directory.via`), then up to 2 other neighbors with `ttl` decremented and `path` extended (same as `Mesh.#route`).
+2. The broker forwards by this order: direct link to `to`, the recorded reverse path for replies, then `directory.via`, then up to 2 other neighbors with `ttl` decremented and `path` extended.
 3. The target creates the offer and replies with `offer`; replies follow the recorded `path` back (deterministic, not random).
-4. If the target is an anchor, any hop may also hand the envelope to the server socket of an anchor it is connected to.
+4. Any hop may hand the envelope to its own anchor socket, or ask a directly connected anchor to relay it through the Bootstrap DO. The server verifies the sender certificate and signed no-SDP steps, then forwards only to a currently attached recipient socket.
 
 This replaces random-neighbor flooding for replies, and `req` removes the need to know the target's SDP beforehand. A freshly joined node asks its first link (usually an anchor) to broker `req`s to a few directory members, so the entry link can be dropped soon after (existing `entry` tag behaviour).
 
@@ -222,7 +223,7 @@ Moves pushed before the first handshake (Q1) and the fallback push keep working 
 
 ## 8. Security notes
 
-- Broker blindness: SDP only in `box`, AAD binds `from|to|k|step|cid`, so a broker cannot swap or replay across connections.
+- Broker blindness: SDP only in `box`, AAD binds `from|to|k|step|cid`, so a broker cannot swap or replay across connections. No-SDP `req` and `decline` steps carry a sender signature over immutable envelope fields.
 - A malicious anchor can drop or delay signals but cannot read or forge them; the joiner retries through another anchor or the mesh.
 - Device class and uptime are self-reported and only affect ranking (5.4).
 - Certificates and seat secrets are unchanged; the session token is sent in the first WS message, not in the URL.
@@ -234,7 +235,7 @@ Moves pushed before the first handshake (Q1) and the fallback push keep working 
 2. **W1 Lobby socket, in parallel with REST.** New `net/lobby-socket.js` and a Bootstrap DO socket handler; joiners use it when available; greeters keep the REST path for anyone without it.
 3. **W2 On-demand offers.** Anchors answer `req` instead of pre-generating offers; remove claim tokens from the WS path.
 4. **W3 Anchor election** (5.4: candidate records, ranking, leases, succession) and socket close rules (5.3); remove periodic re-anchor for WS clients. Split into W3a (server slot accounting and leases, done) and W3b (ranking and succession over gossip). W3b1 pure ranking (done); W3b2a candidate table (done); W3b2b candidate mesh gossip and ranking (done); W3b3 sends `anchor-wanted` to anchors only, gossips signed succession calls, delays volunteers by rank, and resigns an out-ranked anchor after the grace period (implemented; verification pending).
-5. **W4 Mesh brokering** (5.5): `req` step, path recording, deterministic replies.
+5. **W4 Mesh brokering** (5.5): `req` step, signed no-SDP requests, path recording, deterministic replies, and anchor socket handoff (implemented; verification pending).
 6. **W5 Room socket** (section 6), REST polling kept as fallback.
 7. **W6 Cleanup.** Remove REST offer pre-generation and heartbeats once the fallback usage is negligible; update `ONLINE_README.md`, the README protocol section, and the manual-test checklist.
 
@@ -243,7 +244,7 @@ Each step: `npm test` before and after, new modules registered in `public/index.
 ## 10. Tests
 
 - Extend `tests/helpers/sim.js` with a fake WS broker so the 80-peer simulation can compare server request counts and join latency against the REST baseline (currently about 4 req/s for 80 peers).
-- Unit: envelope validation, broker routing order, anchor election (volunteer and stand-down), socket close rules per node state.
+- Unit: envelope validation and `req` proofs, broker routing order, deterministic reverse paths, anchor relay validation, anchor election (volunteer and stand-down), socket close rules per node state.
 - Unit for 5.4: the same candidate set gives the same top G on every node; desktop wins more often than mobile over many epochs; a lease older than 45 s frees its slot; succession delays follow rank.
 - Integration: two rooms with fake RTC over a fake room socket (creator waiting, joiner claim, offer/answer, `bye`).
 - Failure injection: socket drops mid-handshake, upgrade refused, duplicate and out-of-order envelopes.
@@ -274,8 +275,8 @@ Current code (as of this revision):
 - Server: `/api/ws/lobby` routes to the `Bootstrap` DO (`src/online.js`): authenticated `hello`/`welcome`, on-demand join requests, `k: link` signal relay, capped volunteer slots, 45-second leases, `resign`, status, idle alarms, and a per-socket rate limit. `anchor-wanted` is sent only to live anchors when slots are open.
 - Client: `net/lobby-socket.js` is wired through `net/node.js`, gated by `APP_WS`; it supports on-demand offers and answers, status, volunteer, and resign. REST remains the fallback.
 - Election: signed candidate records are gossiped and ranked. W3b3 adds signed, expiring anchor-call gossip; rank-delayed succession; lease-aware slot requests; and the 30-second out-ranked anchor grace. The periodic re-anchor is disabled for WebSocket clients.
-- Verification pending: W3b3 tests and regression suites have not been run for this change.
-- Remaining: W4 mesh-routed `req` handling and deterministic reverse-path replies are not implemented. `Mesh.#route` still uses randomized neighbor forwarding, and the mesh-side target handler does not yet initiate offers from a `req`.
+- W4: `Mesh.connectTo` now sends a signed no-SDP `req`; the target makes the offer and stores the answer completion. Brokers prefer direct links, reverse paths and directory hints before forwarding to at most two neighbors. Replies follow the recorded path. A broker can relay through its own anchor socket or ask a connected anchor to do so; the Bootstrap DO verifies the sender certificate and no-SDP proof and only routes to attached sockets. SDP remains end-to-end encrypted.
+- Verification: `npm test` runs 311 tests, 306 pass. The 5 failures also fail at HEAD (`bootstrap-leases` G anchor slots, `g12` Continue and checkpoint resume, `ui.smoke` Continue and corrupt save, `mesh-sim` listings bandwidth 408 vs 400 B/s budget). W4 replies over direct links are covered by `mesh-sim` ("replies that come back over a direct neighbor are routed"). Two-device and anchor-assisted manual checks are pending; W3b3 focused tests are still pending.
 - W5 has not started: `/api/games/:id/ws` has server support but no client.
 - W6 cleanup remains: REST offer polling and heartbeat removal after fallback usage is low, plus the README and manual checklist updates.
 

@@ -10,3 +10,12 @@ export function canon(value, skip = "sig") {
   }
   return JSON.stringify(value);
 }
+
+/** Signature input for signaling steps without an SDP ciphertext (`req` and `decline`). */
+export function signalAuthText(envelope) {
+  return `signal-v1|${canon({
+    v: envelope.v, t: envelope.t, id: envelope.id, k: envelope.k,
+    step: envelope.step, from: envelope.from, to: envelope.to,
+    cid: envelope.cid, fc: envelope.fc
+  })}`;
+}

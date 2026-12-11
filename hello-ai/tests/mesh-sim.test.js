@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { OnlineNode } from "../public/assets/js/net/node.js";
+import { Mesh } from "../public/assets/js/net/mesh.js";
 import { BootstrapStore } from "../src/bootstrap-store.js";
 import { SimNet, VirtualClock, bfsComponents, fakeSuite, seededRng, simApi } from "./helpers/sim.js";
 
@@ -45,6 +46,29 @@ function world({ seed = 3, greeterEpochMs = 20000 } = {}) {
   }
   return { clock, suite, store, net, stats, nodes, addNode, listingLog };
 }
+
+test("replies that come back over a direct neighbor are routed (no self-looped path)", async () => {
+  const original = Mesh.prototype.sendSignal;
+  const replyFailures = [];
+  Mesh.prototype.sendSignal = function (to, payload) {
+    return original.call(this, to, payload).catch((error) => {
+      if (payload.step === "offer" || payload.step === "answer") replyFailures.push(`${payload.step}:${error.message}`);
+      throw error;
+    });
+  };
+  try {
+    const w = world();
+    await w.addNode("Ann");
+    for (let i = 1; i < 30; i++) {
+      await w.addNode();
+      await w.clock.runFor(2000);
+    }
+    await w.clock.runFor(60000);
+    assert.deepEqual(replyFailures, []);
+  } finally {
+    Mesh.prototype.sendSignal = original;
+  }
+});
 
 test("one peer alone becomes a seed greeter; the second joins through it", async () => {
   const w = world();
