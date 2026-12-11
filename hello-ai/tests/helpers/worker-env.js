@@ -31,6 +31,10 @@ function memoryDoState() {
       async deleteAlarm() {
         alarmAt = null;
       }
+    },
+    // No hibernated sockets in memory; the room's notifications then reach nobody.
+    getWebSockets() {
+      return [];
     }
   };
 }

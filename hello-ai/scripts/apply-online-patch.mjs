@@ -39,6 +39,7 @@ export const NEW_MODULES = [
   "net/node.js",
   "net/peer-link.js",
   "net/protocol.js",
+  "net/room-socket.js",
   "net/sdp.js",
   "services/game-store.js",
   "services/game-url.js",

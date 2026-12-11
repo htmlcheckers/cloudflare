@@ -40,14 +40,14 @@ test("layering: core/ and app/ stay free of browser and network globals", () => 
 test("the net layer is DOM-free; only peer-link and bootstrap-client touch the network", () => {
   walk(join(jsRoot, "net")).forEach((f) => {
     assert.ok(!/\b(document|window|localStorage|navigator)\b/.test(code(f)), `${rel(f)} touches the DOM`);
-    if (!/peer-link|bootstrap-client|lobby-socket/.test(f)) assert.ok(!/\bRTCPeerConnection\b|\bfetch\(/.test(code(f)), `${rel(f)} does network I/O`);
+    if (!/peer-link|bootstrap-client|lobby-socket|room-socket/.test(f)) assert.ok(!/\bRTCPeerConnection\b|\bfetch\(/.test(code(f)), `${rel(f)} does network I/O`);
   });
 });
 
 test("WebSocket is limited to the explicit signaling modules", () => {
   const files = [...walk(jsRoot), ...walk(fileURLToPath(new URL("../src", import.meta.url)))];
   files.forEach((f) => {
-    if (/net\/lobby-socket\.js$|online\.js$|game-room\.js$/.test(f)) return;
+    if (/net\/(lobby|room)-socket\.js$|net\/game-rendezvous\.js$|online\.js$|game-room\.js$/.test(f)) return;
     assert.ok(!/\bWebSocket\b|\bEventSource\b/.test(code(f)), `${f} mentions WebSocket/EventSource`);
   });
 });

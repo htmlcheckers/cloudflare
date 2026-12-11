@@ -1,3 +1,5 @@
+import { RoomSocket } from "./room-socket.js";
+
 // Polling only happens while alone (no game channel): one sync every 30 s,
 // or every 5 s while the opponent is likely around (see #likelyPeerAround).
 const DEFAULT_POLL_MS = 30000;
@@ -5,6 +7,8 @@ const DEFAULT_ACTIVE_POLL_MS = 5000;
 const ACTIVE_WINDOW_MS = 15 * 60 * 1000;
 const MAX_SDP_LENGTH = 12000;
 const MAX_SEEN_SIGNALS = 512;
+// Room socket drops allowed per lost-connection episode before falling back to polling only.
+const MAX_ROOM_SOCKET_FAILURES = 2;
 
 const defaultClock = {
   now: () => Date.now(),
@@ -50,6 +54,9 @@ export class GameRendezvous {
     peerFreshMs = 45000,
     offerRetryMs = 15000,
     getHaveRev = () => 0,
+    api = null,
+    wsEnabled = false,
+    WebSocketCtor = globalThis.WebSocket,
     onSnapshot = () => {},
     onConnected = () => {},
     onStatus = () => {},
@@ -91,6 +98,12 @@ export class GameRendezvous {
     this.peerFreshMs = peerFreshMs;
     this.offerRetryMs = offerRetryMs;
     this.getHaveRev = getHaveRev;
+    this.api = api;
+    this.wsEnabled = wsEnabled === true && Boolean(api);
+    this.WebSocketCtor = WebSocketCtor;
+    this.room = null;
+    this.wsFailures = 0;
+    this.pollQueued = false;
     this.onSnapshot = onSnapshot;
     this.onConnected = onConnected;
     this.onStatus = onStatus;
@@ -118,7 +131,8 @@ export class GameRendezvous {
     return (async () => {
       try {
         if (initialSnapshot) await this.#consume(initialSnapshot);
-        else return this.#schedule(0);
+        if (await this.#openRoom()) return this.#scheduleNext();
+        if (!initialSnapshot) return this.#schedule(0);
       } catch (error) {
         this.#error(error);
       }
@@ -131,21 +145,25 @@ export class GameRendezvous {
     this.stopped = true;
     this.#cancelTimer();
     this.#cancelPending();
+    this.#closeRoom();
   }
 
   connectionLost() {
     if (this.stopped || !this.connected) return;
     this.connected = false;
     this.lastOfferAt = -Infinity;
+    this.wsFailures = 0;
     this.#status("waiting-opponent");
     // One poll at once to look for the opponent, then every pollMs while alone.
     this.#schedule(0);
+    this.#openRoom();
   }
 
   /** Looks for the opponent now instead of waiting for the next timer (REVIEW §2.3: online, visible, wake). */
   kick() {
     if (this.stopped || this.connected || !this.started) return;
     this.#schedule(0);
+    if (!this.room) this.#openRoom();
   }
 
   connectionRestored() {
@@ -153,6 +171,7 @@ export class GameRendezvous {
     this.connected = true;
     this.#cancelPending();
     this.#cancelTimer();
+    this.#closeRoom();
     this.#status("connected");
   }
 
@@ -179,9 +198,91 @@ export class GameRendezvous {
       this.#status("offline");
       this.#error(error);
     } finally {
-      this.polling = false;
-      this.#scheduleNext();
+      this.#endSync();
     }
+  }
+
+  // Room socket (WEBSOCKET_SIGNALING_PROPOSAL §6): the server pushes "something changed" and we
+  // answer with a REST sync. A blocked or dropped socket only costs the push, not the polling.
+  async #openRoom() {
+    if (!this.wsEnabled || this.stopped || this.connected || this.room || this.wsFailures >= MAX_ROOM_SOCKET_FAILURES) return false;
+    const room = new RoomSocket({
+      api: this.api,
+      WebSocketCtor: this.WebSocketCtor,
+      onMessage: () => this.#requestPoll(room),
+      onClose: () => this.#roomDropped(room)
+    });
+    this.room = room;
+    let snapshot;
+    try {
+      snapshot = await room.connect({
+        id: this.id,
+        seat: this.seat,
+        secret: this.secret,
+        cert: this.identity.cert,
+        haveRev: this.getHaveRev(),
+        signalSince: this.signalSince
+      });
+    } catch {
+      if (this.room === room) this.room = null;
+      room.close();
+      this.wsFailures++;
+      return false;
+    }
+    if (this.room !== room || this.stopped) return false;
+    await this.#applyRoomState(snapshot);
+    return this.room === room;
+  }
+
+  #roomDropped(room) {
+    if (this.room !== room) return;
+    this.room = null;
+    if (this.stopped || this.connected) return;
+    this.wsFailures++;
+    this.#requestPoll();
+    this.#openRoom();
+  }
+
+  #closeRoom() {
+    const room = this.room;
+    this.room = null;
+    if (room) room.close();
+  }
+
+  // The hello reply is a snapshot: consume it like a sync, unless a poll is already in flight.
+  async #applyRoomState(snapshot) {
+    if (this.polling) {
+      this.pollQueued = true;
+      return;
+    }
+    this.polling = true;
+    this.#cancelTimer();
+    try {
+      await this.#consume(snapshot);
+    } catch (error) {
+      this.#error(error);
+    } finally {
+      this.#endSync();
+    }
+  }
+
+  #requestPoll(room) {
+    if (room && this.room !== room) return;
+    if (this.stopped || this.connected) return;
+    if (this.polling) {
+      this.pollQueued = true;
+      return;
+    }
+    this.#cancelTimer();
+    this.#poll();
+  }
+
+  #endSync() {
+    this.polling = false;
+    const queued = this.pollQueued;
+    this.pollQueued = false;
+    if (queued && !this.connected) return this.#requestPoll();
+    this.#scheduleNext();
   }
 
   async #consume(snapshot) {
@@ -383,6 +484,7 @@ export class GameRendezvous {
     this.connected = true;
     this.#cancelPending();
     this.#cancelTimer();
+    this.#closeRoom();
     this.#status("connected");
     try {
       this.onConnected({ channels, peer, cid });
@@ -422,6 +524,7 @@ export class GameRendezvous {
   #scheduleNext() {
     // A connected game has no polling: moves and signals travel over the channel.
     if (this.connected) return;
+    if (this.room) return this.#schedule(this.pollMs);
     this.#schedule(this.#likelyPeerAround() ? Math.min(this.pollMs, this.activePollMs) : this.pollMs);
   }
 

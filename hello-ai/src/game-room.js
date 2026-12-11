@@ -20,6 +20,8 @@ export const DEFAULT_LIVE_ABANDON_MS = 24 * 3600 * 1000;
 export const WAITING_IDLE_MS = 60 * 60 * 1000;
 
 const opposite = (color) => (color === "white" ? "black" : "white");
+// Sent to sockets when the room changed over REST: the client answers with a sync (WEBSOCKET_SIGNALING_PROPOSAL §6).
+const CHANGED = { t: "changed" };
 const isSafeId = (v) => typeof v === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(v);
 const isSecret = (v) => typeof v === "string" && v.length >= 16 && v.length <= 256;
 
@@ -169,11 +171,20 @@ export class GameRoom {
     if (!room) return;
     const now = Date.now();
     const expiresAt = this.#expiresAt(room);
-    if (now >= expiresAt) {
-      await this.#destroy();
-    } else if (typeof this.storage.setAlarm === "function") {
-      await this.storage.setAlarm(expiresAt);
+    if (now < expiresAt) {
+      if (typeof this.storage.setAlarm === "function") await this.storage.setAlarm(expiresAt);
+      return;
     }
+    // A waiting invite whose creator still holds an open socket is not abandoned (WEBSOCKET_SIGNALING_PROPOSAL §6.2).
+    if (room.status === "waiting" && room.log.length === 0) {
+      const live = this.#liveSeats();
+      if (live.length) {
+        for (const seat of live) if (room.seats[seat]) room.seats[seat].lastSeenAt = now;
+        await this.#save(room, now);
+        return;
+      }
+    }
+    await this.#destroy();
   }
 
   async fetch(request) {
@@ -194,17 +205,17 @@ export class GameRoom {
     const room = await this.#load();
     if (!room) return Response.json({ error: "not-found" }, { status: 404 });
 
-    if (op === "join") return this.#join(room, body, now);
+    if (op === "join") return this.#notified(await this.#join(room, body, now), () => this.#broadcastAll(CHANGED));
 
     const authed = await this.#authenticate(room, body.seat, body.secret);
     if (!authed) return Response.json({ error: "forbidden" }, { status: 403 });
 
-    if (op === "push") return this.#push(room, body, now);
+    if (op === "push") return this.#notified(await this.#push(room, body, now), () => this.#broadcastSeat(opposite(body.seat), CHANGED));
     if (op === "sync") return this.#sync(room, body, now);
-    if (op === "signal") return this.#signal(room, body, now);
-    if (op === "event") return this.#event(room, body, now);
+    if (op === "signal") return this.#notified(await this.#signal(room, body, now), () => this.#broadcastSeat(opposite(body.seat), CHANGED));
+    if (op === "event") return this.#notified(await this.#event(room, body, now), () => this.#broadcastSeat(opposite(body.seat), CHANGED));
     if (op === "confirm") return this.#confirm(room, body, now);
-    if (op === "cancel") return this.#cancel(room);
+    if (op === "cancel") return this.#notified(await this.#cancel(room), () => this.#broadcastAll(CHANGED));
     if (op === "summary") return this.#summary(room, body);
     return Response.json({ error: "not-found" }, { status: 404 });
   }
@@ -260,7 +271,7 @@ export class GameRoom {
       }, now);
       const result = await response.json();
       if (response.status !== 200) return this.#sendSocket(ws, { t: "error", error: result });
-      this.#broadcastSeat(opposite(attachment.seat), { t: "tail", rev: result.rev, notation: result.notation, status: result.status, result: result.result, steps: result.tail || [] });
+      this.#broadcastSeat(opposite(attachment.seat), { t: "tail", rev: result.rev, status: result.status });
       return this.#sendSocket(ws, { t: "pushed", ...result });
     }
     if (data.t === "event" && ["resign", "draw", "claim-abandon"].includes(data.type)) {
@@ -268,6 +279,7 @@ export class GameRoom {
       const result = await response.json();
       this.#sendSocket(ws, { t: "event-result", ...result });
       if (result.status === "over") this.#broadcastAll({ t: "over", result: result.result });
+      else if (response.status === 200) this.#broadcastSeat(opposite(attachment.seat), CHANGED);
     }
   }
 
@@ -292,6 +304,16 @@ export class GameRoom {
   #sendSocket(ws, data) { try { ws.send(JSON.stringify(data)); } catch {} }
   #broadcastSeat(seat, data) { for (const { ws, attachment } of this.#roomSockets()) if (attachment.seat === seat) this.#sendSocket(ws, data); }
   #broadcastAll(data) { for (const { ws } of this.#roomSockets()) this.#sendSocket(ws, data); }
+  #liveSeats() {
+    return [...new Set(this.#roomSockets().map(({ attachment }) => attachment.seat))];
+  }
+
+  /** Passes a successful REST write on to the room's sockets; errors are returned unchanged. */
+  #notified(response, notify) {
+    if (response.status === 200) notify();
+    return response;
+  }
+
   #broadcastPeer(room, seat, present) {
     const peer = opposite(seat);
     const active = this.#roomSockets().some(({ attachment }) => attachment.seat === seat);
