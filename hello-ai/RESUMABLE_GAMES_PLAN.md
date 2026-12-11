@@ -77,7 +77,7 @@ Source of truth rules:
 | Persistence mode | `serverSync = "peer-first"` (default): no routine server writes; the server is written only for a pending move P2P cannot deliver, and read on open, reconnect, and while P2P is down. Opt-in `"always"` (write-behind) for measurement only. Retention TTL (default 14 days / 7 days post-finish) is configurable | Keeps the two browsers as the only holders of the game |
 | Seat identity | Random per-seat **seat secret** created at game start, stored in localStorage; the server keeps it | Survives reloads, independent of the 24 h ephemeral identity |
 | Step authenticity | Each move carries `mac = HMAC(seatSecret, gameId\|rev\|from\|to)`; either player may relay the other's steps and the server verifies the MAC | Needed so "persist current state" can include the opponent's moves without letting the uploader forge them |
-| Rendezvous after resume | **Through the GameRoom (HTTP polling)**, not the mesh. White always offers, Black answers | Removes mesh warm-up and the invite race; no WebSocket (repo test forbids it) |
+| Rendezvous after resume | **Through the GameRoom (HTTP polling)**, not the mesh. White always offers, Black answers | Removes mesh warm-up and the invite race; no WebSocket at the time of writing (a repo test forbade it; reversed for the lobby by decision W0 in `WEBSOCKET_SIGNALING_PROPOSAL.md`) |
 | Game modes | `live` (today: ~60 s grace) and `async` (per-move limit, default 3 days) | Abandon-after-60-s contradicts resumability |
 
 ---

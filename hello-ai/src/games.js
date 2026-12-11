@@ -1,14 +1,21 @@
 const ROOM_ID_RE = /^\/api\/games\/([A-Za-z0-9_-]{8,64})\/(join|push|sync|signal|event|confirm|cancel)$/;
+const ROOM_WS_RE = /^\/api\/games\/([A-Za-z0-9_-]{8,64})\/ws$/;
 
 /**
  * Worker HTTP router for `/api/games*` routes backed by the `GAMES` Durable Object.
  */
 export async function handleGamesRoutes(request, env, { path, cors, jsonResponse, limited, readJson, now, session }) {
-  if (request.method !== "POST") return null;
-
   if (!env.GAMES) {
     return jsonResponse(cors, { error: "unavailable" }, 503);
   }
+
+  const wsMatch = ROOM_WS_RE.exec(path);
+  if (wsMatch && request.method === "GET" && request.headers.get("Upgrade")?.toLowerCase() === "websocket") {
+    if (await limited(request, env, "games-sync", 60, now, session && session.id)) return jsonResponse(cors, { error: "slow-down" }, 429);
+    const stub = env.GAMES.get(env.GAMES.idFromName(wsMatch[1]));
+    return stub.fetch(new Request("https://games/ws", request));
+  }
+  if (request.method !== "POST") return null;
 
   const callRoom = async (id, op, payload) => {
     const stub = env.GAMES.get(env.GAMES.idFromName(id));

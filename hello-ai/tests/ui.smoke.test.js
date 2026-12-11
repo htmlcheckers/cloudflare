@@ -20,7 +20,7 @@ function boot({ language = "en", storageBackend = memoryBackend() } = {}) {
 
 const click = (dom, node) => node.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, cancelable: true }));
 
-test("computer game checkpoints resume locally through Continue and #game URL", async () => {
+test("computer game checkpoints resume locally from the saved-games list and #game URL", async () => {
   const backend = memoryBackend();
   const first = boot({ storageBackend: backend });
   const { createApp } = await import("../public/assets/js/app.js");
@@ -63,9 +63,11 @@ test("computer game checkpoints resume locally through Continue and #game URL", 
     reload: () => {},
     createAudio: () => ({ play: async () => {} })
   });
-  const continueButton = resumed.dom.window.document.getElementById("continue-game");
-  assert.ok(continueButton);
-  click(resumed.dom, continueButton);
+  const resumedDoc = resumed.dom.window.document;
+  click(resumed.dom, resumedDoc.getElementById("vs-computer"));
+  const resumeButton = resumedDoc.querySelector(`.computer-saved-game[data-game-id="${saved.id}"] .computer-resume`);
+  assert.ok(resumeButton);
+  click(resumed.dom, resumeButton);
   assert.equal(resumedApp.session.state.toNotation(), expectedNotation);
   assert.equal(resumedApp.session.difficulty, "hard");
   assert.equal(resumed.dom.window.document.querySelector(".menu-hidden") !== null, true);
@@ -289,7 +291,7 @@ test("options menu: highlight toggle + language; results menu migrates legacy sc
   app.dispose();
 });
 
-test("a corrupt saved computer game keeps the menu and is discarded on Continue (REVIEW §3.1)", async () => {
+test("a corrupt saved computer game keeps the menu and is discarded when resumed (REVIEW §3.1)", async () => {
   const backend = memoryBackend();
   const first = boot({ storageBackend: backend });
   const { createApp } = await import("../public/assets/js/app.js");
@@ -324,7 +326,8 @@ test("a corrupt saved computer game keeps the menu and is discarded on Continue 
     reload: () => {},
     createAudio: () => ({ play: async () => {} })
   });
-  click(resumed.dom, resumedDoc.getElementById("continue-game"));
+  click(resumed.dom, resumedDoc.getElementById("vs-computer"));
+  click(resumed.dom, resumedDoc.querySelector(`.computer-saved-game[data-game-id="${saved.id}"] .computer-resume`));
   assert.equal(resumedApp.session.status, "idle");
   assert.ok(resumedDoc.getElementById("menu"), "the menu is still on screen");
   assert.equal(createGameStore({ storage: resumed.storage }).get(saved.id), null);

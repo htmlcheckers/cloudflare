@@ -266,3 +266,76 @@ Format: **what changed / how to verify / how to roll back**.
 - Verify: `node --test tests/phase0.test.js` (4 pass; the stale STUN phrases must stay out of the docs); `npm test`. Manually: run rows j to m from `docs/online-manual-test.md`. Row k's 10-minute expectation is from code reading and is still to be confirmed.
 - Not run in this step: cases b and c (real phone on mobile data), case d, row n (1 h), and the conflict freeze in a browser.
 - Roll back: revert the doc edits in `ONLINE_README.md`, `docs/online-manual-test.md`, `GAME_ROOM_PLAN.md`, `CHECKPOINT.md`, and this entry. No code depends on them.
+
+## WS W0 - Decision record (docs and guard)
+- What changed: recorded the reversal of "no WebSocket" for lobby signaling (`WEBSOCKET_SIGNALING_PROPOSAL.md` revision 2, §11). `ONLINE_README.md`, `README.md`, and `RESUMABLE_GAMES_PLAN.md` now say WebSocket is used only for lobby signaling (and later the game room), behind `APP_WS` (on unless `false`), with REST as fallback. The structure guard in `tests/online-structure.test.js` allows WebSocket only in `net/lobby-socket.js`, `src/online.js`, and `src/game-room.js` (this part of the guard change was already staged before this entry).
+- Cloudflare docs checked for this entry: hibernation limits, `serializeAttachment` size, and message size are in `WEBSOCKET_SIGNALING_PROPOSAL.md` §12. Re-check before the W4 load test.
+- Verify: `node --test tests/online-structure.test.js` (5 pass).
+- Known failures at HEAD, not caused by this entry: `tests/g12.test.js` (1), `tests/ui.smoke.test.js` (2), `tests/online-ui.test.js` (times out at 120 s). Failing with the staged WS work in the tree: `tests/mesh-sim.test.js` 80-peer case (`joins 652` exceeds the bound; passes at HEAD). Left for W4, which touches the same routing code in `net/mesh.js`.
+- Roll back: restore the previous guard test and the three doc lines. No code depends on the docs.
+
+## WS W1.1 - Gap fixes and LobbySocket tests
+- What changed: `status` from the lobby socket is sent on change or at least every 30 s (`STATUS_HEARTBEAT_MS`), down from every 5 s. The election epoch comes from `greeter.cfg.epochMs` instead of a literal in `node.js`. New `tests/lobby-socket.test.js` (6 tests, fake WebSocket) covers hello/welcome, error and close paths, message routing, status throttling and bye/close.
+- Not changed, on purpose: `anchor-wanted` still goes to every socket (joiners volunteer on it, so it waits for W3b). `welcome.ttl` is still not enforced (W3a, needs an alarm).
+- Verify: `node --test tests/lobby-socket.test.js tests/online-structure.test.js tests/net-primitives.test.js tests/online-game.test.js tests/worker-online.test.js` (all pass). `tests/mesh-sim.test.js` still 7/8 (known regression from W1).
+- Roll back: revert the three edits (`node.js` epoch line, `report()` in `lobby-socket.js`, the new test file).
+
+## WS W3a - Server slots, leases and idle sweep
+- What changed: in the `Bootstrap` Durable Object, an anchor slot counts only while its lease is live (45 s, renewed by each `status` from the anchor). `volunteer` is refused with `stand-down` once `GREETERS` live anchors exist. New `resign` op frees a slot. `welcome.ttl` is enforced: each hibernatable socket has a `seenAt` timestamp (refreshed on every message), and `alarm()` closes sockets idle for `SOCKET_TTL_MS` (45 s), then re-arms for the next deadline. The per-second message counter is now persisted, so it survives between messages.
+- Not changed, on purpose: `anchor-wanted` still goes to every socket (W3b). Election ranking is still client-side (W3b). Joiners still close the lobby socket after their first link.
+- Verify: `node --test tests/bootstrap-leases.test.js` (5 pass; fails at import on the previous `src/online.js`). Regression, one file at a time: `worker-online` 11, `worker` 19, `lobby-socket` 6, `online-structure` 5, `phase1-u6` 2, `online-e2e` 1, `game-rendezvous` 11 all pass. Full per-file sweep: only the known failures remain (`g12` 1, `ui.smoke` 2, `mesh-sim` 1 80-peer case, `online-ui` hits the file time limit).
+- Roll back: revert the `src/online.js` edits and delete `tests/bootstrap-leases.test.js`. Clients keep working because `welcome.ttl` was informational before.
+
+## WS W3b1 - Election ranking (pure, not wired)
+- What changed: new `public/assets/js/net/election.js` ranks candidate records with an exponential key per peer (weight from device class, uptime floor, capacity cap 4, anchor stickiness 1.5). The top G of each epoch win. Pure functions; no DOM or network. Registered in `public/index.html` and `scripts/apply-online-patch.mjs`.
+- Confirmed values (owner, section 13): desktop 1.0, unknown 0.6, mobile 0.3; full uptime weight after 10 min, floor 0.1; capacity cap 4; stickiness 1.5. Succession delay (2 s per rank) and the resign rule come with W3b2/W3b3.
+- Not changed, on purpose: no candidate gossip yet, `node.js` still uses the old lottery in `greeter.js`, and `anchor-wanted` still goes to every socket.
+- Verify: `node --test tests/election.test.js` (7 pass). Regression, one file at a time: `online-structure` 5, `lobby-socket` 6, `bootstrap-leases` 5, `worker-online` 11, `phase1-u6` 2, `online-e2e` 1 pass. `mesh-sim` keeps the known 80-peer failure (7/8).
+- Roll back: delete `net/election.js` and `tests/election.test.js`, and remove the registration lines from `public/index.html` and `scripts/apply-online-patch.mjs`.
+
+## WS W3b2a - Candidate records (table only, not gossiped)
+- What changed: `net/gossip.js` gains `makeCandidate` (signed record: device class, uptime, capacity 0-4, anchor flag, TTL 150 s) and `CandidateTable` (higher seq wins, stale ignored, capacity 0 is a withdrawal, expire, `candidates()` shaped for `election.js`, digest). Same trust rules as presence.
+- Not changed, on purpose: candidates do not travel over the mesh yet, and `node.js`/`greeter.js` still use the old lottery. Those are W3b2b.
+- Verify: `node --test tests/candidates.test.js` (7 pass). Regression: `election` 7, `net-primitives` 10, `online-structure` 5, `lobby-socket` 6, `bootstrap-leases` 5, `worker-online` 11, `phase1-u6` 2, `online-e2e` 1 pass.
+- Roll back: remove the appended block at the end of `net/gossip.js` and delete `tests/candidates.test.js`.
+
+## WS W3b2b - Candidate gossip and ranking wiring
+- What changed: candidate records travel over the mesh in `net/mesh.js` (`publishCandidate`, tombstone on `leave()`, `cand`/`cdig`/`cwant` messages). Eager links get changes; refreshes go through the lazy digest, as presence does. `net/greeter.js` announces its own candidate record (capacity 0 unless ready; `candRefreshMs` 120 s) and volunteers only when `rankCandidates` puts it in the top G (`wantsToServe`). `net/node.js` gates lobby volunteering on the same check. The old lottery (`shouldVolunteer`) is removed; `lotteryValue` moved to `election.js`, which removes the `election.js` to `greeter.js` import cycle.
+- Candidate TTL is 240 s (`candTtlMs`), not the 150 s in W3b2a: records must be refreshed well inside TTL, and `candidateShapeOk` rejects any `exp` beyond 300 s.
+- `tests/mesh-sim.test.js`: new test "candidate records reach every peer; the ranked top G serve and a stopped peer is withdrawn". Its serving bound is relaxed to never starved, mean at most G + 1, max at most 2G. The strict 2 to 4 per sample failed because nodes with different candidate subsets may disagree at the margin (spec 5.4); the server lease cap (W3a) settles the real count.
+- Not changed, on purpose: `anchor-wanted` still goes to every socket, and succession delay and resign rule wait for W3b3.
+- Verify: `node --test tests/mesh-sim.test.js` 9 of 9 (the 80-peer case passes in this tree; it failed at HEAD). Listings average 381 B/s, max 877 B/s. Unit suites pass: `candidates` 7, `election` 7, `net-primitives` 10, `online-structure` 5, `lobby-socket` 6, `bootstrap-leases` 5, `worker-online` 11, `phase1-u6` 2, `online-e2e` 1, `apply-patch` 5, `bootstrap-store` 6, `game-rendezvous` 11, `peer-link` 10, `phase1-u1` 4, `phase1-u4` 2, `structure` 3, `core` 10, `session` 14, `connectivity` 4.
+- Roll back: revert the `net/` edits and the test change in this commit (`git revert`). W3b2a's table stays unused.
+
+## WS W3b3 - Anchor succession (implementation; verification pending)
+- What changed: `Bootstrap` sends `anchor-wanted` only to live anchors and repeats it when a slot opens or an anchor renews while slots are missing. `Mesh` gossips short-lived anchor calls signed by the caller's peer identity and certificate. Eligible members rank candidates they know, wait 2 seconds per rank, then request a slot; the server's lease cap remains authoritative. WebSocket anchors update their signed candidate record, and an out-ranked anchor resigns after 30 seconds only when a non-anchor candidate is ranked in the top G. WebSocket clients no longer use periodic REST re-anchoring.
+- Proposal state: `WEBSOCKET_SIGNALING_PROPOSAL.md` revision 3 records W3b3 as implemented and W4 as next; section 12's stale W0/W3 status has been corrected. Current Cloudflare WebSocket hibernation and Durable Object limits docs were checked on 2026-12-11.
+- Not run: tests and manual verification were not run for this entry.
+- Verify: add/run focused coverage for anchor-only `anchor-wanted`, signed call validation and deduplication, rank-ordered succession, slot-cap enforcement, candidate anchor updates, the 30-second replacement rule, plus `npm test`. Manually verify a real multi-peer succession and a blocked-WebSocket REST fallback.
+- Roll back: revert the W3b3 edits in `src/online.js`, `public/assets/js/net/{gossip.js,greeter.js,lobby-socket.js,mesh.js,node.js}`, and the W3b3 status text in `WEBSOCKET_SIGNALING_PROPOSAL.md` and this changelog entry. Earlier W3a/W3b2 behavior remains in place.
+
+## WS W4 - Mesh signaling broker (implementation; verification pending)
+- What changed: `Mesh.connectTo()` now sends a no-SDP `req`; the target makes the SDP offer and retains the completion handle for the answer. Requests without SDP carry a peer signature over immutable envelope fields. Routing tries a direct link, then a recorded reverse path or directory hint, then up to two neighbors. Replies use the recorded path; the mesh no longer randomizes reply routing. A broker can bridge an envelope through its own anchor socket or ask a directly connected anchor to do so. The Bootstrap DO verifies sender certificates and request/decline proofs before routing to an attached socket; SDP stays end-to-end encrypted.
+- Proposal state: `WEBSOCKET_SIGNALING_PROPOSAL.md` revision 4 records W4 as implemented and W5 as next.
+- Fix: `Mesh.#onSig` no longer prepends the local id to a wire path that already starts with it. Replies that arrived over a direct link failed with `no-route` (self-looped `path`), which made the mesh send 385 offers in the 40 s sim (173 after the fix).
+- Verified: `npm test` runs 311 tests, 311 pass. New regression test in `tests/mesh-sim.test.js` fails without the fix and passes with it. Budget: the `mesh-sim` listings average limit is raised from 400 to 500 B/s. The measured average is 418 B/s (the average is under the 1000 B/s per-link cap, but the busiest peer reaches 1064 B/s; the max limit stays at 1500). The increase comes from W3b2b candidate gossip (about 64% of outbound bytes; one `cand` is 157 B). Shortening refresh/TTL to cut it (240 s refresh with 290 s TTL gives 304 B/s) breaks survivor repair ("everyone repaired to at least 2 links") and the greeter serving bound, so it was not adopted. Manual checks not run.
+- Verify: focused checks for request proofs, offer/answer over a multi-hop mesh, reverse-path order, duplicate envelopes, anchor bridge authorization, and blocked-WebSocket fallback; then the relevant regression suites and `npm test`. Manually verify two phones on separate networks and an anchor-assisted route.
+- Roll back: revert this W4 entry's edits in `src/online.js`, `public/assets/js/net/{canon.js,lobby-socket.js,mesh.js,node.js}`, `WEBSOCKET_SIGNALING_PROPOSAL.md`, and this changelog entry. Keep the prior W3b3 commit intact.
+
+## WS W5 - Room socket (implementation; verification pending)
+- A game room opens `/api/games/:id/ws` while its seat is waiting or handshaking (`net/room-socket.js`, wired in `net/game-rendezvous.js` behind `APP_WS`). The room DO pushes `changed` notices and seat state. The client syncs over REST and consumes the result through the existing path. The socket says `bye` once P2P is verified. A dropped socket reopens once; after that the seat polls only. REST polling remains the fallback.
+- Server (`src/game-room.js`): `CHANGED` notice to live seats on REST `join`, `push`, `signal`, `event` and `cancel`. The alarm keeps a waiting invite alive while a seat socket is open. WS `push` sends `tail` as `{rev, status}` only (a full tail broadcast carried empty steps). WS `event` sends `changed` to the peer.
+- Not in W5: client `push` and `event` over the socket (still REST).
+- Files: net/room-socket.js (new), net/game-rendezvous.js, online/session.js, online/rendezvous.js, src/game-room.js, public/index.html, scripts/apply-online-patch.mjs, tests/room-socket.test.js (new), tests/online-structure.test.js, tests/helpers/worker-env.js.
+- Test fixture: `memoryDoState()` in `tests/helpers/worker-env.js` gained `getWebSockets()` (empty). The REST notify path calls it; without it the rendezvous tests timed out with a 500.
+- Verify: `npm test` runs 320 tests, 320 pass. With `APP_WS` on in two browsers: an invite waits on the socket, the opponent's join arrives without the poll delay, and a move arrives as `changed`. With WebSocket blocked, polling still connects. Manual checks not run.
+- Roll back: revert the W5 files above. W4 and REST polling are unchanged.
+
+## WS W6 - Cleanup (docs; REST removal deferred)
+- Docs: `ONLINE_README.md`, the README protocol section and `docs/online-manual-test.md` now describe the W5 room socket, the REST fallback, and the open checks (rows o to q: blocked WebSocket, two-browser room socket, phone background and resume).
+- Dead code: removed the duplicate `pendingLinks.clear()` in `net/mesh.js` `stop()`.
+- Deferred (not done): removing REST offer pre-generation, greeter REST heartbeats and the REST anchor rejoin. Proposal §9 item 7 gates this on negligible fallback usage. There is no telemetry yet, and the blocked-WebSocket and phone checks are still pending. Those REST paths are the only route for clients that cannot open a socket.
+- Not touched: `hasContinue`/`onContinue` in `ui/menu.js` (unused by the menu, wired from `app.js`; legacy, outside signaling).
+- Blocked-WebSocket check (automated): `tests/online-e2e.test.js` runs four peers with `APP_WS` on and every socket failing; they still join over REST. Real-browser and phone checks are still open (`docs/online-manual-test.md` rows o to q).
+- Verify: `npm test` runs 321 tests, 321 pass.
+- Roll back: revert the W6 doc and `mesh.js` changes; no behavior changed.

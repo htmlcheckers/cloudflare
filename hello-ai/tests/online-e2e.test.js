@@ -21,7 +21,7 @@ const FAST = {
   mesh: { digestMs: 400, shuffleMs: 250, repairMs: 120, sweepMs: 400, linkTimeoutMs: 3000, refreshMs: 2000, graftMs: 150 }
 };
 
-test("real crypto + real Worker routes: four peers join and see a room listing", { timeout: 60000 }, async () => {
+const fourPeersJoin = async ({ wsEnabled = false } = {}) => {
   const { env, keys } = await makeEnv();
   const suite = createSuite({ serverPublicJwk: keys.publicJwk });
   const net = new SimNet({ clock: realClock, rng: seededRng(5), minLatency: 2, maxLatency: 8 });
@@ -29,7 +29,7 @@ test("real crypto + real Worker routes: four peers join and see a room listing",
   const add = (name) => {
     const client = new BootstrapClient({ fetchImpl: workerFetch(env) });
     const node = new OnlineNode({
-      suite, clock: realClock, name, api: client, connectors: net.connectors(name),
+      suite, clock: realClock, name, api: client, connectors: net.connectors(name), wsEnabled,
       ...FAST
     });
     nodes.push(node);
@@ -51,5 +51,34 @@ test("real crypto + real Worker routes: four peers join and see a room listing",
     assert.equal(d.mesh.listings().find((l) => l.owner === a.id).room, "room1234");
   } finally {
     nodes.forEach((n) => n.stop());
+  }
+};
+
+test("real crypto + real Worker routes: four peers join and see a room listing", { timeout: 60000 }, () => fourPeersJoin());
+
+test("with WebSocket blocked (APP_WS on, every socket fails) the same four peers still join over REST", { timeout: 60000 }, async () => {
+  const attempts = [];
+  class BlockedWebSocket {
+    constructor(url) {
+      this.listeners = {};
+      attempts.push(url);
+      queueMicrotask(() => this.emit("error"));
+    }
+    addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
+    emit(type) { for (const fn of this.listeners[type] || []) fn({}); }
+    send() {}
+    close() {}
+  }
+  // BootstrapClient has no base here, so the socket URL needs an origin; fetches are unaffected.
+  const savedWS = globalThis.WebSocket;
+  const savedLocation = Object.getOwnPropertyDescriptor(globalThis, "location");
+  globalThis.WebSocket = BlockedWebSocket;
+  Object.defineProperty(globalThis, "location", { value: { href: "https://game.test/" }, configurable: true, writable: true });
+  try {
+    await fourPeersJoin({ wsEnabled: true });
+    assert.equal(attempts.length > 0, true, "the lobby socket was tried and blocked");
+  } finally {
+    globalThis.WebSocket = savedWS;
+    if (savedLocation) Object.defineProperty(globalThis, "location", savedLocation); else delete globalThis.location;
   }
 });

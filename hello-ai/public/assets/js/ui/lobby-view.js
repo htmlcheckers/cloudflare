@@ -99,6 +99,10 @@ export class LobbyView {
     this.listEl = el("ul", { class: "lobby-list", id: "lobby-list", "aria-label": t("onlineOpenGames") });
     this.waitingEl = el("div", { class: "lobby-waiting", hidden: true });
     this.myGamesEl = el("ul", { class: "lobby-my-games", id: "lobby-my-games", "aria-label": t("onlineMyGames") });
+    this.myGamesSection = el("section", { class: "lobby-section lobby-my-games-section", hidden: true },
+      el("h3", {}, t("onlineMyGames")),
+      this.myGamesEl
+    );
     this.hostButton = el("button", { class: "menu-item menu-action", id: "lobby-host", type: "button", onclick: () => this.#host() }, t("onlineHost"));
     this.quickButton = el("button", { class: "menu-item menu-action", id: "lobby-quick", type: "button", onclick: () => this.actions.onQuickMatch(this.ruleset.value) }, t("onlineQuickMatch"));
     this.joinInviteButton = el("button", { class: "menu-item menu-action", id: "lobby-join-invite", type: "button", onclick: () => this.actions.onJoinInvite(this.inviteInput.value.trim()) }, t("onlineInviteJoin"));
@@ -141,10 +145,7 @@ export class LobbyView {
       inviteSection,
       this.hideIpLabel,
       this.waitingEl,
-      el("section", { class: "lobby-section lobby-my-games-section" },
-        el("h3", {}, t("onlineMyGames")),
-        this.myGamesEl
-      ),
+      this.myGamesSection,
       el("section", { class: "lobby-section lobby-open-games" },
         el("h3", {}, t("onlineOpenGames")),
         this.listEl
@@ -257,8 +258,9 @@ export class LobbyView {
 
   #renderMyGames() {
     if (!this.root) return;
+    this.myGamesSection.hidden = this.myGames.length === 0;
     if (!this.myGames.length) {
-      this.myGamesEl.replaceChildren(el("li", { class: "lobby-empty lobby-my-games-empty" }, this.#t("onlineNoSavedGames")));
+      this.myGamesEl.replaceChildren();
       return;
     }
     const rows = this.myGames.map((game) => {

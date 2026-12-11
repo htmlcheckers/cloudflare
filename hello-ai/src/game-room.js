@@ -20,6 +20,8 @@ export const DEFAULT_LIVE_ABANDON_MS = 24 * 3600 * 1000;
 export const WAITING_IDLE_MS = 60 * 60 * 1000;
 
 const opposite = (color) => (color === "white" ? "black" : "white");
+// Sent to sockets when the room changed over REST: the client answers with a sync (WEBSOCKET_SIGNALING_PROPOSAL §6).
+const CHANGED = { t: "changed" };
 const isSafeId = (v) => typeof v === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(v);
 const isSecret = (v) => typeof v === "string" && v.length >= 16 && v.length <= 256;
 
@@ -169,16 +171,32 @@ export class GameRoom {
     if (!room) return;
     const now = Date.now();
     const expiresAt = this.#expiresAt(room);
-    if (now >= expiresAt) {
-      await this.#destroy();
-    } else if (typeof this.storage.setAlarm === "function") {
-      await this.storage.setAlarm(expiresAt);
+    if (now < expiresAt) {
+      if (typeof this.storage.setAlarm === "function") await this.storage.setAlarm(expiresAt);
+      return;
     }
+    // A waiting invite whose creator still holds an open socket is not abandoned (WEBSOCKET_SIGNALING_PROPOSAL §6.2).
+    if (room.status === "waiting" && room.log.length === 0) {
+      const live = this.#liveSeats();
+      if (live.length) {
+        for (const seat of live) if (room.seats[seat]) room.seats[seat].lastSeenAt = now;
+        await this.#save(room, now);
+        return;
+      }
+    }
+    await this.#destroy();
   }
 
   async fetch(request) {
     const url = new URL(request.url);
     const op = url.pathname.slice(1);
+    if (op === "ws" && request.method === "GET" && request.headers.get("Upgrade")?.toLowerCase() === "websocket") {
+      const pair = new WebSocketPair();
+      const [client, server] = Object.values(pair);
+      this.state.acceptWebSocket(server);
+      server.serializeAttachment({ authenticated: false });
+      return new Response(null, { status: 101, webSocket: client });
+    }
     const body = await request.json();
     const now = Number.isFinite(body._now) ? body._now : Date.now();
 
@@ -187,19 +205,120 @@ export class GameRoom {
     const room = await this.#load();
     if (!room) return Response.json({ error: "not-found" }, { status: 404 });
 
-    if (op === "join") return this.#join(room, body, now);
+    if (op === "join") return this.#notified(await this.#join(room, body, now), () => this.#broadcastAll(CHANGED));
 
     const authed = await this.#authenticate(room, body.seat, body.secret);
     if (!authed) return Response.json({ error: "forbidden" }, { status: 403 });
 
-    if (op === "push") return this.#push(room, body, now);
+    if (op === "push") return this.#notified(await this.#push(room, body, now), () => this.#broadcastSeat(opposite(body.seat), CHANGED));
     if (op === "sync") return this.#sync(room, body, now);
-    if (op === "signal") return this.#signal(room, body, now);
-    if (op === "event") return this.#event(room, body, now);
+    if (op === "signal") return this.#notified(await this.#signal(room, body, now), () => this.#broadcastSeat(opposite(body.seat), CHANGED));
+    if (op === "event") return this.#notified(await this.#event(room, body, now), () => this.#broadcastSeat(opposite(body.seat), CHANGED));
     if (op === "confirm") return this.#confirm(room, body, now);
-    if (op === "cancel") return this.#cancel(room);
+    if (op === "cancel") return this.#notified(await this.#cancel(room), () => this.#broadcastAll(CHANGED));
     if (op === "summary") return this.#summary(room, body);
     return Response.json({ error: "not-found" }, { status: 404 });
+  }
+
+  async webSocketMessage(ws, message) {
+    if (typeof message !== "string" || message.length > 20000) return ws.close(1009, "message too large");
+    let data;
+    try { data = JSON.parse(message); } catch { return ws.close(1003, "invalid JSON"); }
+    const now = Date.now();
+    let attachment = ws.deserializeAttachment() || { authenticated: false };
+    let room = await this.#load();
+    if (!room) return ws.close(4404, "game not found");
+
+    if (!attachment.authenticated) {
+      if (data.t !== "hello" || !["white", "black"].includes(data.seat) || typeof data.secret !== "string" || data.secret.length > 256 ||
+          typeof data.cert !== "string" || data.cert.length > 1200 || !Number.isInteger(data.haveRev) || data.haveRev < 0 ||
+          !Number.isInteger(data.signalSince) || data.signalSince < 0) return ws.close(1008, "invalid hello");
+      if (!await this.#authenticate(room, data.seat, data.secret)) return ws.close(1008, "unauthorized");
+      attachment = { authenticated: true, id: room.id, seat: data.seat, secret: data.secret, signalSince: data.signalSince, messages: 0, windowAt: now };
+      ws.serializeAttachment(attachment);
+      const sync = await this.#sync(room, {
+        seat: data.seat, secret: data.secret, haveRev: data.haveRev,
+        signalSince: data.signalSince, presence: { cert: data.cert }
+      }, now);
+      const snapshot = await sync.json();
+      if (sync.status !== 200) return ws.close(1008, "sync rejected");
+      this.#sendSocket(ws, { t: "state", snapshot });
+      room = await this.#load();
+      this.#broadcastPeer(room, data.seat, true);
+      return;
+    }
+
+    if (attachment.id !== room.id || !await this.#authenticate(room, attachment.seat, attachment.secret)) return ws.close(1008, "unauthorized");
+    if (now - attachment.windowAt >= 1000) { attachment.windowAt = now; attachment.messages = 0; }
+    attachment.messages++;
+    if (attachment.messages > 40) return ws.close(1008, "rate limited");
+
+    if (data.t === "bye") return ws.close(1000, "bye");
+    if (data.t === "sig" && typeof data.enc === "string" && data.enc.length <= 16384) {
+      const response = await this.#signal(room, { seat: attachment.seat, enc: data.enc }, now);
+      if (response.status !== 200) return ws.close(1008, "signal rejected");
+      const n = (await response.json()).n;
+      const target = opposite(attachment.seat);
+      this.#broadcastSeat(target, { t: "sig", n, enc: data.enc });
+      attachment.signalSince = Math.max(attachment.signalSince, n);
+      ws.serializeAttachment(attachment);
+      return;
+    }
+    if (data.t === "push" && Number.isInteger(data.baseRev) && Array.isArray(data.steps)) {
+      const response = await this.#push(room, {
+        seat: attachment.seat, secret: attachment.secret, baseRev: data.baseRev,
+        steps: data.steps, replace: data.replace === true, status: data.status, result: data.result
+      }, now);
+      const result = await response.json();
+      if (response.status !== 200) return this.#sendSocket(ws, { t: "error", error: result });
+      this.#broadcastSeat(opposite(attachment.seat), { t: "tail", rev: result.rev, status: result.status });
+      return this.#sendSocket(ws, { t: "pushed", ...result });
+    }
+    if (data.t === "event" && ["resign", "draw", "claim-abandon"].includes(data.type)) {
+      const response = await this.#event(room, { seat: attachment.seat, type: data.type, action: data.action }, now);
+      const result = await response.json();
+      this.#sendSocket(ws, { t: "event-result", ...result });
+      if (result.status === "over") this.#broadcastAll({ t: "over", result: result.result });
+      else if (response.status === 200) this.#broadcastSeat(opposite(attachment.seat), CHANGED);
+    }
+  }
+
+  webSocketClose(ws, code, reason) {
+    const attachment = ws.deserializeAttachment();
+    if (attachment && attachment.authenticated) {
+      this.#load().then((room) => room && this.#broadcastPeer(room, attachment.seat, false)).catch(() => {});
+    }
+    if (code >= 1000 && code < 5000 && ![1004, 1005, 1006, 1015].includes(code)) ws.close(code, reason);
+    else ws.close();
+  }
+
+  webSocketError(ws) { ws.close(1011, "socket error"); }
+
+  #roomSockets() {
+    return this.state.getWebSockets().flatMap((ws) => {
+      const attachment = ws.deserializeAttachment();
+      return attachment?.authenticated ? [{ ws, attachment }] : [];
+    });
+  }
+
+  #sendSocket(ws, data) { try { ws.send(JSON.stringify(data)); } catch {} }
+  #broadcastSeat(seat, data) { for (const { ws, attachment } of this.#roomSockets()) if (attachment.seat === seat) this.#sendSocket(ws, data); }
+  #broadcastAll(data) { for (const { ws } of this.#roomSockets()) this.#sendSocket(ws, data); }
+  #liveSeats() {
+    return [...new Set(this.#roomSockets().map(({ attachment }) => attachment.seat))];
+  }
+
+  /** Passes a successful REST write on to the room's sockets; errors are returned unchanged. */
+  #notified(response, notify) {
+    if (response.status === 200) notify();
+    return response;
+  }
+
+  #broadcastPeer(room, seat, present) {
+    const peer = opposite(seat);
+    const active = this.#roomSockets().some(({ attachment }) => attachment.seat === seat);
+    const info = publicSeat(room.seats[seat]);
+    this.#broadcastSeat(peer, { t: "peer", present: present && active, cert: info?.cert || "", lastSeenAt: info?.lastSeenAt || Date.now() });
   }
 
   async #create(body, now) {

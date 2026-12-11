@@ -8,6 +8,7 @@ export function readConfig(source = globalThis) {
     version: String(source.APP_VERSION || "0.60"),
     llmEndpoint: source.llm_url || "/chat",
     online: source.APP_ONLINE !== false,
+    ws: source.APP_WS !== false,
     apiBase: source.api_base || "",
     turnForMesh: source.APP_TURN_MESH === true
   });

@@ -208,3 +208,105 @@ export class PresenceTable {
     return out;
   }
 }
+
+const CLASSES = new Set(["desktop", "mobile", "unknown"]);
+
+/**
+ * Candidate record for anchor election (layer 1, see election.js). Same rules as presence:
+ * signed, higher seq wins, expires after its TTL. capacity 0 means "not serving", which
+ * is how a peer withdraws (a tombstone), so it is accepted and ranked as ineligible.
+ */
+export async function makeCandidate({ suite, identity, seq, now, ttlMs, cls, uptimeMs, capacity, anchor }) {
+  const rec = { t: "cand", owner: identity.id, seq, exp: Math.round(now + ttlMs), cls, uptimeMs: Math.round(uptimeMs), capacity, anchor: Boolean(anchor) };
+  rec.sig = await suite.sign(identity, canon(rec));
+  return rec;
+}
+
+/** Short-lived signed request from an anchor asking mesh candidates to fill free slots. */
+export async function makeAnchorCall({ suite, identity, shard, epoch, need, now, ttlMs = 30000 }) {
+  const rec = {
+    t: "anchor-call", owner: identity.id, cert: identity.cert, shard,
+    epoch, need, exp: Math.round(now + ttlMs)
+  };
+  rec.sig = await suite.sign(identity, canon(rec));
+  return rec;
+}
+
+function candidateShapeOk(rec, now) {
+  if (!rec || rec.t !== "cand" || typeof rec.owner !== "string" || rec.owner.length > 32) return false;
+  if (!Number.isInteger(rec.seq) || rec.seq < 1 || typeof rec.sig !== "string" || rec.sig.length > 120) return false;
+  if (!Number.isInteger(rec.exp) || rec.exp <= now || rec.exp > now + 300000) return false;
+  if (!CLASSES.has(rec.cls)) return false;
+  if (!Number.isInteger(rec.uptimeMs) || rec.uptimeMs < 0 || rec.uptimeMs > 1e12) return false;
+  if (!Number.isInteger(rec.capacity) || rec.capacity < 0 || rec.capacity > 4) return false;
+  return typeof rec.anchor === "boolean";
+}
+
+/** Candidate records for anchor election. Keyed by owner; expired records are dropped by expire(). */
+export class CandidateTable {
+  constructor({ directory, now = Date.now, suite = null, maxOwners = 600 }) {
+    this.directory = directory;
+    this.now = now;
+    this.suite = suite;
+    this.maxOwners = maxOwners;
+    this.entries = new Map(); // owner -> rec
+  }
+
+  get(owner) {
+    const rec = this.entries.get(owner);
+    return rec && rec.exp > this.now() ? rec : null;
+  }
+
+  /** @returns "new" | "stale" | "invalid" | "throttled" | "unknown" */
+  async accept(rec, { trusted = false } = {}) {
+    const now = this.now();
+    if (!candidateShapeOk(rec, now)) return "invalid";
+    const known = this.entries.get(rec.owner);
+    if (known && known.seq >= rec.seq) return "stale";
+    if (!trusted) {
+      if (!known && this.entries.size >= this.maxOwners) return "throttled";
+      const info = this.directory ? this.directory.info(rec.owner) : null;
+      if (!info) return "unknown";
+      if (!(await this.suite.verify(info.sp, canon(rec), rec.sig))) return "invalid";
+      const again = this.entries.get(rec.owner);
+      if (again && again.seq >= rec.seq) return "stale";
+    }
+    this.entries.set(rec.owner, rec);
+    return "new";
+  }
+
+  expire() {
+    const now = this.now();
+    for (const [owner, rec] of this.entries) if (rec.exp <= now) this.entries.delete(owner);
+  }
+
+  /** Live records in owner order, with `id` set for election.js. */
+  candidates() {
+    const now = this.now();
+    return [...this.entries.values()]
+      .filter((rec) => rec.exp > now)
+      .sort((a, b) => (a.owner < b.owner ? -1 : a.owner > b.owner ? 1 : 0))
+      .map((rec) => ({ id: rec.owner, cls: rec.cls, uptimeMs: rec.uptimeMs, capacity: rec.capacity, anchor: rec.anchor }));
+  }
+
+  /** Live records whose owner falls in the given digest buckets (same bucketing as PresenceTable). */
+  recordsIn(buckets, limit = 40) {
+    const wanted = new Set(buckets);
+    const now = this.now();
+    const out = [];
+    for (const [owner, rec] of this.entries) {
+      if (rec.exp > now && wanted.has(fnv1a(owner) % BUCKETS)) out.push(rec);
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
+  digest() {
+    const b = Array(BUCKETS).fill(0);
+    for (const [owner, rec] of this.entries) {
+      const i = fnv1a(owner) % BUCKETS;
+      b[i] = (b[i] + fnv1a(`${owner}:${rec.seq}`)) >>> 0;
+    }
+    return { n: this.entries.size, b };
+  }
+}

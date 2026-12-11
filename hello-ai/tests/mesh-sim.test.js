@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { OnlineNode } from "../public/assets/js/net/node.js";
+import { Mesh } from "../public/assets/js/net/mesh.js";
 import { BootstrapStore } from "../src/bootstrap-store.js";
 import { SimNet, VirtualClock, bfsComponents, fakeSuite, seededRng, simApi } from "./helpers/sim.js";
 
@@ -45,6 +46,29 @@ function world({ seed = 3, greeterEpochMs = 20000 } = {}) {
   }
   return { clock, suite, store, net, stats, nodes, addNode, listingLog };
 }
+
+test("replies that come back over a direct neighbor are routed (no self-looped path)", async () => {
+  const original = Mesh.prototype.sendSignal;
+  const replyFailures = [];
+  Mesh.prototype.sendSignal = function (to, payload) {
+    return original.call(this, to, payload).catch((error) => {
+      if (payload.step === "offer" || payload.step === "answer") replyFailures.push(`${payload.step}:${error.message}`);
+      throw error;
+    });
+  };
+  try {
+    const w = world();
+    await w.addNode("Ann");
+    for (let i = 1; i < 30; i++) {
+      await w.addNode();
+      await w.clock.runFor(2000);
+    }
+    await w.clock.runFor(60000);
+    assert.deepEqual(replyFailures, []);
+  } finally {
+    Mesh.prototype.sendSignal = original;
+  }
+});
 
 test("one peer alone becomes a seed greeter; the second joins through it", async () => {
   const w = world();
@@ -122,7 +146,7 @@ test("listings propagate to nearly everyone within seconds and bandwidth stays u
   const avg = rates.reduce((a, b) => a + b, 0) / N;
   const max = Math.max(...rates);
   console.log(`      outbound per peer: avg ${avg.toFixed(0)} B/s, max ${max.toFixed(0)} B/s (budget 1000 B/s per link)`);
-  assert.ok(avg < 400, `avg ${avg}`);
+  assert.ok(avg < 500, `avg ${avg}`);
   assert.ok(max < 1500, `max ${max}`);
   for (const n of w.nodes) assert.equal(n.mesh.listings().length, 3, "all three listings still alive after refreshes");
 });
@@ -174,6 +198,38 @@ test("greeter duty rotates fairly and the server never exceeds its cap", async (
   assert.ok(distinct >= N * 0.6, `rotation reaches most peers (${distinct})`);
   assert.ok(Math.max(...served) <= 20, "no peer hogs the duty");
   assert.ok(w.stats.maxGreeters <= 3);
+});
+
+test("candidate records reach every peer; the ranked top G serve and a stopped peer is withdrawn", async () => {
+  const w = world({ seed: 13, greeterEpochMs: 20000 });
+  const N = 40;
+  for (let i = 0; i < N; i++) { await w.addNode(); await w.clock.runFor(1000); }
+  await w.clock.runFor(5 * 60 * 1000);
+  // every peer holds (nearly) every peer's candidate record
+  const known = w.nodes.map((n) => n.mesh.candidateList().length);
+  assert.ok(Math.min(...known) >= N * 0.9, `candidate coverage ${Math.min(...known)}/${N}`);
+  // peers that rank themselves inside the top G. Views differ at the margin (spec 5.4: layer 2
+  // settles it, and the server caps the real count), so check: never starved, mean near G, bounded max.
+  const G = w.nodes[0].greeter.cfg.greeters;
+  const counts = [];
+  for (let i = 0; i < 12; i++) {
+    await w.clock.runFor(20000);
+    counts.push(w.nodes.filter((n) => n.greeter.wantsToServe()).length);
+  }
+  const mean = counts.reduce((a, b) => a + b, 0) / counts.length;
+  console.log(`      serving per sample: ${counts.join(" ")} (G ${G}, mean ${mean.toFixed(2)})`);
+  assert.ok(counts.every((c) => c >= 2), `top G never starved (${counts.join(" ")})`);
+  assert.ok(mean <= G + 1, `mean serving ${mean} above G+1`);
+  assert.ok(Math.max(...counts) <= 2 * G, `crowd (${counts.join(" ")})`);
+  // a peer that stops withdraws its record (capacity 0) before its links close
+  const gone = w.nodes[5];
+  gone.stop();
+  await w.clock.runFor(10000);
+  for (const n of w.nodes) {
+    if (n === gone) continue;
+    const rec = n.mesh.candidateList().find((c) => c.id === gone.id);
+    assert.ok(!rec || rec.capacity === 0, `${n.label} still ranks the stopped peer`);
+  }
 });
 
 // ---------------------------------------------------------------------------

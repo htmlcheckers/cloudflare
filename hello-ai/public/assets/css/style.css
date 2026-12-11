@@ -969,6 +969,23 @@ body {
   font-size: clamp(14px, 2vmin, 16px);
 }
 
+.computer-saved-games { margin-top: 0.65em; }
+.computer-saved-games h3 { margin: 0 0 0.45em; font-size: 0.95em; }
+.computer-saved-game-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.45em; max-height: 10rem; overflow-y: auto; }
+.computer-saved-game { display: flex; align-items: center; justify-content: space-between; gap: 0.6em; padding: 0.6em 0.7em; border: 1px solid rgba(255,255,255,0.2); border-radius: 10px; background: rgba(255,255,255,0.07); }
+.computer-saved-game-info { display: grid; gap: 0.12em; min-width: 0; }
+.computer-saved-game-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.computer-saved-game-meta, .computer-saved-game-date { font-size: 0.78em; opacity: 0.76; }
+.computer-saved-game-actions { display: flex; flex: 0 0 auto; gap: 0.35em; }
+.computer-saved-game-actions button { min-height: 0; padding: 0.35rem 0.55rem; border: 1px solid rgba(255,255,255,0.28); border-radius: 6px; background: rgba(255,255,255,0.08); font-size: 0.76rem; line-height: 1.1; text-shadow: none; }
+.computer-saved-game-actions .computer-resume { border-color: rgba(255,245,227,0.75); background: rgba(255,245,227,0.16); }
+.computer-saved-game-actions .computer-remove { opacity: 0.72; }
+.computer-play-as { margin-top: 0.9em !important; }
+.computer-new-game { margin-top: 0.75em; padding: 0.55em 0.7em; border: 1px solid rgba(255,255,255,0.22); border-radius: 10px; background: rgba(255,255,255,0.05); }
+.computer-new-game > summary { cursor: pointer; font-weight: 700; }
+.computer-new-game[open] > summary { margin-bottom: 0.5em; }
+.computer-start-game { display: block; width: 100%; margin-top: 0.7em; }
+
 #language-select:hover,
 #ruleset-select:hover,
 #difficulty-select:hover,

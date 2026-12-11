@@ -1,4 +1,5 @@
-import { Directory, PresenceTable, makePresence } from "./gossip.js";
+import { CandidateTable, Directory, PresenceTable, makeAnchorCall, makeCandidate, makePresence } from "./gossip.js";
+import { canon, signalAuthText } from "./canon.js";
 import { SeenCache, TokenBucket } from "./limits.js";
 import { sanitizeName } from "./protocol.js";
 
@@ -10,6 +11,7 @@ export const MESH_DEFAULTS = Object.freeze({
   inRate: 30, // messages/s accepted per link
   inBurst: 60,
   presTtlMs: 150000,
+  candTtlMs: 240000, // candidate records (election input); must exceed candRefreshMs, shape cap 300 s in gossip.js
   refreshMs: 60000,
   digestMs: 45000,
   shuffleMs: 60000,
@@ -35,13 +37,15 @@ const short = (v, n = 64) => typeof v === "string" && v.length > 0 && v.length <
  *   answer(peerId, sdp)  -> { sdp, link: Promise<link> }
  */
 export class Mesh {
-  constructor({ suite, identity, clock, connector, config = {}, onChange = () => {}, rng = Math.random }) {
+  constructor({ suite, identity, clock, connector, config = {}, onChange = () => {}, onAnchorCall = () => {}, onServerRelay = () => false, rng = Math.random }) {
     this.suite = suite;
     this.identity = identity;
     this.clock = clock;
     this.connector = connector;
     this.cfg = { ...MESH_DEFAULTS, ...config };
     this.onChange = onChange;
+    this.onAnchorCall = onAnchorCall;
+    this.onServerRelay = onServerRelay;
     this.rng = rng;
     this.now = () => clock.now();
 
@@ -58,6 +62,10 @@ export class Mesh {
     this.shard = null;
     this.directory = null;
     this.table = null;
+    this.cands = null;
+    this.tomb = null; // signed tombstone, sent by leave()
+    this.candSeq = 0;
+    this.anchorCalls = new Map();
   }
 
   // --- lifecycle -----------------------------------------------------------
@@ -68,6 +76,7 @@ export class Mesh {
     this.shard = me.shard;
     this.directory = new Directory({ suite: this.suite, shard: me.shard, now: this.now });
     this.table = new PresenceTable({ suite: this.suite, directory: this.directory, now: this.now });
+    this.cands = new CandidateTable({ suite: this.suite, directory: this.directory, now: this.now });
     await this.directory.add(this.identity.cert);
     const c = this.cfg;
     this.#every(c.digestMs, () => this.#antiEntropy());
@@ -79,15 +88,118 @@ export class Mesh {
   leave() {
     if (this.stopped) return;
     this.stopped = true;
+    if (this.tomb) for (const ls of this.links.values()) this.#sendCand(ls, this.tomb, true);
     for (const ls of [...this.links.values(), ...this.unready]) {
       this.#rawSend(ls, { t: "bye" });
       this.#closeLink(ls);
     }
     this.timers.forEach((cancel) => cancel());
     this.timers.clear();
-    this.pendingLinks.forEach((p) => p.cancel && p.cancel());
+    this.pendingLinks.forEach((p) => {
+      if (p.timer) p.timer();
+      if (p.cancel) p.cancel();
+    });
     this.pendingLinks.clear();
     if (this.changeTimer) this.changeTimer();
+  }
+
+  /**
+   * Publishes this peer's candidate record (election input, see gossip.js CandidateTable).
+   * A tombstone (capacity 0, next seq) is signed now so leave() can send it synchronously.
+   * eager: push to every link now (a change); otherwise a refresh that peers pull on the digest path.
+   */
+  async publishCandidate({ cls, uptimeMs, capacity, anchor }, { eager = true } = {}) {
+    if (this.stopped || !this.cands) return null;
+    const now = this.now();
+    const seq = this.candSeq + 1;
+    this.candSeq = seq + 1;
+    const base = { suite: this.suite, identity: this.identity, now, ttlMs: this.cfg.candTtlMs, cls, uptimeMs };
+    const rec = await makeCandidate({ ...base, seq, capacity, anchor });
+    this.tomb = await makeCandidate({ ...base, seq: seq + 1, capacity: 0, anchor: false });
+    if (this.stopped) return null;
+    await this.cands.accept(rec, { trusted: true });
+    if (eager) this.#spreadCand(rec, null);
+    return rec;
+  }
+
+  /** Live candidate records this peer knows (capacity 0 means withdrawn). */
+  candidateList() {
+    return this.cands ? this.cands.candidates() : [];
+  }
+
+  /** Gossip an authenticated, short-lived request to fill free anchor slots. */
+  async publishAnchorCall({ epoch, need, ttlMs = 30000 }) {
+    if (this.stopped || !this.directory || !Number.isInteger(epoch) || !Number.isInteger(need) || need < 1 || need > 5) return null;
+    const rec = await makeAnchorCall({
+      suite: this.suite, identity: this.identity, shard: this.shard,
+      epoch, need, now: this.now(), ttlMs
+    });
+    await this.#onAnchorCall(null, rec, true);
+    return rec;
+  }
+
+  async #onAnchorCall(ls, rec, trusted = false) {
+    const now = this.now();
+    if (!rec || rec.t !== "anchor-call" || typeof rec.owner !== "string" || rec.owner.length > 32 ||
+        typeof rec.cert !== "string" || rec.cert.length > 1200 || rec.shard !== this.shard ||
+        !Number.isInteger(rec.epoch) || !Number.isInteger(rec.need) || rec.need < 1 || rec.need > 5 ||
+        !Number.isInteger(rec.exp) || rec.exp <= now || rec.exp > now + 30000 ||
+        typeof rec.sig !== "string" || rec.sig.length > 120) return ls ? this.#strike(ls, 2) : null;
+    const info = await this.directory.add(rec.cert, ls?.id || null);
+    if (!info || info.id !== rec.owner || info.shard !== rec.shard) return ls ? this.#strike(ls, 2) : null;
+    const body = { t: rec.t, owner: rec.owner, cert: rec.cert, shard: rec.shard, epoch: rec.epoch, need: rec.need, exp: rec.exp };
+    if (!trusted && !(await this.suite.verify(info.sp, canon(body), rec.sig))) return this.#strike(ls, 3);
+    if (!trusted && !this.candidateList().some((candidate) => candidate.id === rec.owner && candidate.anchor)) return undefined;
+    const key = `${rec.owner}|${rec.epoch}|${rec.need}`;
+    const oldExp = this.anchorCalls.get(key) || 0;
+    if (oldExp >= rec.exp) return undefined;
+    this.anchorCalls.set(key, rec.exp);
+    for (const [callKey, exp] of this.anchorCalls) if (exp <= now) this.anchorCalls.delete(callKey);
+    for (const peer of this.links.values()) if (!ls || peer.id !== ls.id) this.#send(peer, { t: "acall", rec }, 1);
+    if (rec.owner === this.identity.id) return undefined;
+    return this.onAnchorCall(rec);
+  }
+
+  #sendCand(ls, rec, raw = false) {
+    const send = (msg) => (raw ? this.#rawSend(ls, msg) : this.#send(ls, msg, 1));
+    if (!ls.sentCerts.has(rec.owner)) {
+      const entry = this.directory.get(rec.owner);
+      if (entry) {
+        send({ t: "cert", cert: entry.cert });
+        ls.sentCerts.add(rec.owner);
+      }
+    }
+    send({ t: "cand", rec });
+  }
+
+  /** Eager links only, as presence does; lazy links pick records up from the cdig digest. */
+  #spreadCand(rec, exceptId) {
+    for (const ls of this.links.values()) if (ls.id !== exceptId && ls.eager) this.#sendCand(ls, rec);
+  }
+
+  async #onCand(ls, rec) {
+    if (!rec || typeof rec.owner !== "string") return this.#strike(ls);
+    if (rec.exp <= this.now()) return undefined; // expired in transit: not a fault
+    const status = await this.cands.accept(rec);
+    if (status === "invalid") return this.#strike(ls, 3);
+    if (status === "new") this.#spreadCand(rec, ls.id);
+    return undefined;
+  }
+
+  #onCdig(ls, m) {
+    const mine = this.cands.digest().b;
+    if (!Array.isArray(m.b) || m.b.length !== mine.length) return this.#strike(ls);
+    const diff = mine.map((h, i) => (h !== m.b[i] ? i : -1)).filter((i) => i >= 0);
+    if (diff.length === 0) return undefined;
+    for (const rec of this.cands.recordsIn(diff)) this.#sendCand(ls, rec);
+    this.#send(ls, { t: "cwant", b: diff }, 2);
+    return undefined;
+  }
+
+  #onCwant(ls, m) {
+    if (!Array.isArray(m.b) || m.b.length > 16 || !m.b.every((i) => Number.isInteger(i))) return this.#strike(ls);
+    for (const rec of this.cands.recordsIn(m.b)) this.#sendCand(ls, rec);
+    return undefined;
   }
 
   #every(ms, fn) {
@@ -266,6 +378,11 @@ export class Mesh {
       case "prune": ls.eager = false; return undefined;
       case "digest": return this.#onDigest(ls, m);
       case "want": return this.#onWant(ls, m);
+      case "cand": return this.#onCand(ls, m.rec);
+      case "acall": return this.#onAnchorCall(ls, m.rec);
+      case "srelay": return this.#onServerRelayRequest(ls, m.envelope);
+      case "cdig": return this.#onCdig(ls, m);
+      case "cwant": return this.#onCwant(ls, m);
       case "shuffle": return this.#onShuffle(ls, m);
       case "sig": return this.#onSig(ls, m);
       case "bye": return this.#closeLink(ls);
@@ -300,6 +417,7 @@ export class Mesh {
     this.links.set(ls.id, ls);
     ls.sentCerts.add(ls.id);
     this.#send(ls, { t: "digest", ...this.table.digest() }, 2);
+    this.#send(ls, { t: "cdig", ...this.cands.digest() }, 2);
     this.#send(ls, { t: "shuffle", certs: this.directory.sample(8, [ls.id], this.rng) }, 2);
     // greeters keep some slack so new joiners are never turned away at the door
     if (this.links.size > this.cfg.maxDegree + (ls.tag === "joiner" ? this.cfg.joinerSlack : 0)) {
@@ -401,7 +519,9 @@ export class Mesh {
 
   #antiEntropy() {
     const ls = this.#randomLink();
-    if (ls) this.#send(ls, { t: "digest", ...this.table.digest() }, 2);
+    if (!ls) return;
+    this.#send(ls, { t: "digest", ...this.table.digest() }, 2);
+    this.#send(ls, { t: "cdig", ...this.cands.digest() }, 2);
   }
 
   #onDigest(ls, m) {
@@ -433,6 +553,7 @@ export class Mesh {
 
   #sweep() {
     if (this.table.expire()) this.#changed();
+    this.cands.expire();
   }
 
   #repair() {
@@ -494,58 +615,141 @@ export class Mesh {
   async sendSignal(to, payload) {
     const info = this.directory.info(to);
     if (!info) throw new Error("unknown-peer");
-    const key = await this.suite.sharedKey(this.identity, info.ap);
+    if (!payload || !short(payload.cid, 32) || !["link", "game"].includes(payload.k) || !["req", "offer", "answer", "decline"].includes(payload.step)) {
+      throw new TypeError("invalid signal envelope");
+    }
     const env = {
-      t: "sig",
+      v: 1, t: "sig", k: payload.k, step: payload.step,
       id: this.suite.randomId(8),
       from: this.identity.id,
       fc: this.identity.cert,
       to,
       ttl: this.cfg.sigTtl,
-      enc: await this.suite.encrypt(key, JSON.stringify(payload), `${this.identity.id}>${to}`)
+      cid: payload.cid,
+      path: Array.isArray(payload.path) ? payload.path.slice(0, 12) : [this.identity.id]
     };
+    if (payload.step === "req" || payload.step === "decline") {
+      env.proof = await this.suite.sign(this.identity, signalAuthText(env));
+    } else {
+      if (!short(payload.sdp, 16384)) throw new TypeError("invalid signal SDP");
+      const key = await this.suite.sharedKey(this.identity, info.ap);
+      env.box = await this.suite.encrypt(key, JSON.stringify({ sdp: payload.sdp }), `${this.identity.id}|${to}|${payload.k}|${payload.step}|${payload.cid}`);
+    }
     this.seenSig.seen(env.id);
     if (!this.#route(env, null)) throw new Error("no-route");
   }
 
+  /** Accept a brokered envelope delivered through an anchor's Bootstrap socket. */
+  receiveServerSignal(envelope) {
+    return this.#onSig(null, envelope);
+  }
+
   #route(env, arrivedFrom) {
+    if (arrivedFrom && env.ttl <= 0) return false;
+    const path = Array.isArray(env.path) ? env.path : [this.identity.id];
+    const reverse = path.length > 1 && path[0] === this.identity.id;
+    const ttl = arrivedFrom ? env.ttl - 1 : env.ttl;
+    const forwardedPath = reverse
+      ? path.slice(1)
+      : (arrivedFrom && path.at(-1) !== this.identity.id ? [...path, this.identity.id] : path).slice(-12);
+    const send = (peer, pathOverride = forwardedPath) => {
+      if (!peer || peer.id === arrivedFrom) return false;
+      this.#send(peer, { ...env, path: pathOverride, ttl }, 0);
+      return true;
+    };
     const direct = this.links.get(env.to);
-    if (direct && direct.id !== arrivedFrom) return this.#send(direct, env, 0) || true;
+    if (direct && direct.id !== arrivedFrom) {
+      const routePath = reverse && path[1] !== env.to ? [this.identity.id] : forwardedPath;
+      send(direct, routePath);
+      if (!reverse) this.#bridgeSignal(env, forwardedPath, arrivedFrom);
+      return true;
+    }
+    if (reverse) {
+      const next = this.links.get(path[1]);
+      if (send(next, forwardedPath)) return true;
+      return false;
+    }
     const hint = this.directory.get(env.to);
     const via = hint && hint.via ? this.links.get(hint.via) : null;
     let targets = via && via.id !== arrivedFrom ? [via] : [];
     if (targets.length === 0) {
-      targets = [...this.links.values()].filter((ls) => ls.id !== arrivedFrom).sort(() => this.rng() - 0.5).slice(0, 2);
+      const candidates = [...this.links.values()].filter((ls) => ls.id !== arrivedFrom);
+      for (let i = candidates.length - 1; i > 0; i--) {
+        const j = Math.floor(this.rng() * (i + 1));
+        [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
+      }
+      targets = candidates.slice(0, 2);
     }
-    targets.forEach((ls) => this.#send(ls, env, 0));
-    return targets.length > 0;
+    let sent = false;
+    for (const target of targets) sent = send(target) || sent;
+    if (!reverse) sent = this.#bridgeSignal(env, forwardedPath, arrivedFrom) || sent;
+    return sent;
+  }
+
+  #relayThroughAnchor(env, path) {
+    if (typeof this.onServerRelay !== "function") return false;
+    try {
+      return this.onServerRelay({ ...env, path, ttl: 0 }) === true;
+    } catch {
+      return false;
+    }
+  }
+
+  #bridgeViaNeighborAnchor(env, path, exceptId) {
+    const anchorIds = new Set(this.candidateList().filter((candidate) => candidate.anchor).map((candidate) => candidate.id));
+    const anchor = [...this.links.values()].find((peer) => peer.id !== exceptId && anchorIds.has(peer.id));
+    if (!anchor) return false;
+    this.#send(anchor, { t: "srelay", envelope: { ...env, path: [...path, anchor.id].slice(-12), ttl: 0 } }, 0);
+    return true;
+  }
+
+  #bridgeSignal(env, path, exceptId) {
+    return this.#relayThroughAnchor(env, path) || this.#bridgeViaNeighborAnchor(env, path, exceptId);
+  }
+
+  #onServerRelayRequest(ls, envelope) {
+    if (!envelope || envelope.t !== "sig" || envelope.to === this.identity.id ||
+        !Array.isArray(envelope.path) || envelope.path.length > 12 || envelope.ttl !== 0) return this.#strike(ls, 2);
+    return this.#relayThroughAnchor(envelope, envelope.path);
   }
 
   async #onSig(ls, m) {
-    if (!short(m.id, 24) || !short(m.from, 32) || !short(m.to, 32) || !short(m.fc, 1200) || !short(m.enc, 24000)) {
-      return this.#strike(ls);
+    if (m.v !== 1 || m.t !== "sig" || !["link", "game"].includes(m.k) || !["req", "offer", "answer", "decline"].includes(m.step) ||
+        !short(m.id, 64) || !short(m.from, 32) || !short(m.to, 32) || !short(m.fc, 1200) || !short(m.cid, 32) ||
+        ((m.step === "offer" || m.step === "answer") && !short(m.box, 24000)) ||
+        (m.box !== undefined && !short(m.box, 24000)) ||
+        ((m.step === "req" || (m.step === "decline" && m.box === undefined)) && !short(m.proof, 120)) ||
+        (m.path !== undefined && (!Array.isArray(m.path) || m.path.length > 12 || !m.path.every((id) => short(id, 32)))) ) {
+      return ls ? this.#strike(ls) : undefined;
     }
-    if (!Number.isInteger(m.ttl) || m.ttl < 0 || m.ttl > this.cfg.sigTtl) return this.#strike(ls);
-    if (!ls.sigBucket.take(1)) return this.#strike(ls);
+    if (!Number.isInteger(m.ttl) || m.ttl < 0 || m.ttl > this.cfg.sigTtl) return ls ? this.#strike(ls) : undefined;
+    if (ls && !ls.sigBucket.take(1)) return this.#strike(ls);
     if (this.seenSig.seen(m.id)) return undefined;
-    this.directory.setVia(m.from, ls.id);
+    if (ls) this.directory.setVia(m.from, ls.id);
     if (m.to !== this.identity.id) {
       if (m.ttl > 0) {
         this.stats.sigForwarded++;
-        this.#route({ ...m, ttl: m.ttl - 1 }, ls.id);
+        this.#route(m, ls?.id || null);
       }
       return undefined;
     }
-    const info = await this.directory.add(m.fc, ls.id);
-    if (!info || info.id !== m.from) return this.#strike(ls);
-    const key = await this.suite.sharedKey(this.identity, info.ap);
+    const info = await this.directory.add(m.fc, ls?.id || null);
+    if (!info || info.id !== m.from) return ls ? this.#strike(ls) : undefined;
     let payload;
-    try {
-      payload = JSON.parse(await this.suite.decrypt(key, m.enc, `${m.from}>${this.identity.id}`));
-    } catch {
-      return this.#strike(ls, 3);
+    if (m.step === "req" || (m.step === "decline" && m.box === undefined)) {
+      if (!(await this.suite.verify(info.sp, signalAuthText(m), m.proof))) return ls ? this.#strike(ls, 3) : undefined;
+      payload = {};
+    } else {
+      const key = await this.suite.sharedKey(this.identity, info.ap);
+      try {
+        payload = JSON.parse(await this.suite.decrypt(key, m.box, `${m.from}|${this.identity.id}|${m.k}|${m.step}|${m.cid}`));
+      } catch {
+        return ls ? this.#strike(ls, 3) : undefined;
+      }
     }
-    return this.#onSignal(info, payload);
+    const trail = (m.path || [m.from]).slice();
+    if (trail[0] === this.identity.id) trail.shift();
+    return this.#onSignal(info, { ...payload, k: m.k, step: m.step, cid: m.cid, path: [this.identity.id, ...trail.reverse()] });
   }
 
   async #onSignal(info, p) {
@@ -560,36 +764,67 @@ export class Mesh {
     if (this.stopped || peerId === this.identity.id || this.links.has(peerId) || !this.directory.info(peerId)) return false;
     if (this.pendingLinks.size >= this.cfg.maxPendingLinks) return false;
     for (const p of this.pendingLinks.values()) if (p.peerId === peerId) return false;
-    const offer = await this.connector.offer(peerId);
     const cid = this.suite.randomId(6);
-    const pending = { peerId, finish: offer.finish, cancel: offer.cancel, timer: null };
+    const pending = { peerId, kind: "request", cancel: null, timer: null };
     pending.timer = this.clock.after(this.cfg.linkTimeoutMs, () => {
       this.pendingLinks.delete(cid);
-      if (offer.cancel) offer.cancel();
     });
     this.pendingLinks.set(cid, pending);
     try {
-      await this.sendSignal(peerId, { k: "link", step: "offer", cid, sdp: offer.sdp });
+      await this.sendSignal(peerId, { k: "link", step: "req", cid });
     } catch (error) {
       pending.timer();
       this.pendingLinks.delete(cid);
-      if (offer.cancel) offer.cancel();
       throw error;
     }
     return true;
   }
 
   async #onLinkSignal(info, p) {
+    if (p.step === "req") {
+      const current = this.pendingLinks.get(p.cid);
+      if (current?.peerId === info.id) return undefined;
+      const refuse = this.stopped || this.links.has(info.id) || this.links.size + this.pendingLinks.size >= this.cfg.maxDegree ||
+        this.pendingLinks.size >= this.cfg.maxPendingLinks;
+      if (refuse) return this.sendSignal(info.id, { k: "link", step: "decline", cid: p.cid, path: p.path }).catch(() => {});
+      let offer;
+      try { offer = await this.connector.offer(info.id); }
+      catch { return this.sendSignal(info.id, { k: "link", step: "decline", cid: p.cid, path: p.path }).catch(() => {}); }
+      const pending = { peerId: info.id, kind: "offer", finish: offer.finish, cancel: offer.cancel, timer: null };
+      pending.timer = this.clock.after(this.cfg.linkTimeoutMs, () => {
+        this.pendingLinks.delete(p.cid);
+        if (offer.cancel) offer.cancel();
+      });
+      this.pendingLinks.set(p.cid, pending);
+      try {
+        await this.sendSignal(info.id, { k: "link", step: "offer", cid: p.cid, sdp: offer.sdp, path: p.path });
+      } catch {
+        pending.timer();
+        this.pendingLinks.delete(p.cid);
+        if (offer.cancel) offer.cancel();
+      }
+      return undefined;
+    }
     if (p.step === "offer") {
+      const request = this.pendingLinks.get(p.cid);
+      if (request?.kind === "request" && request.peerId === info.id) {
+        request.timer();
+        this.pendingLinks.delete(p.cid);
+      }
       const refuse = this.stopped || this.links.has(info.id) || this.links.size >= this.cfg.maxDegree || !short(p.sdp, 16384);
-      if (refuse) return this.sendSignal(info.id, { k: "link", step: "decline", cid: p.cid }).catch(() => {});
+      if (refuse) return this.sendSignal(info.id, { k: "link", step: "decline", cid: p.cid, path: p.path }).catch(() => {});
       const answer = await this.connector.answer(info.id, p.sdp);
-      await this.sendSignal(info.id, { k: "link", step: "answer", cid: p.cid, sdp: answer.sdp });
+      await this.sendSignal(info.id, { k: "link", step: "answer", cid: p.cid, sdp: answer.sdp, path: p.path });
       answer.link.then((link) => this.attachLink(link), () => {});
       return undefined;
     }
     const pending = this.pendingLinks.get(p.cid);
-    if (!pending || pending.peerId !== info.id) return undefined;
+    if (pending?.kind === "request" && pending.peerId === info.id && p.step === "decline") {
+      pending.timer();
+      this.pendingLinks.delete(p.cid);
+      return undefined;
+    }
+    if (!pending || pending.kind !== "offer" || pending.peerId !== info.id) return undefined;
     pending.timer();
     this.pendingLinks.delete(p.cid);
     if (p.step === "decline") {

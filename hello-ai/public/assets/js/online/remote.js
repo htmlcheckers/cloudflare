@@ -83,6 +83,12 @@ export function createRemoteOps({ state, store, session, opponentBar, panel, doc
       onEvent: (event) => {
         if (event.type === "disconnected" && state.rendezvous) state.rendezvous.connectionLost();
         if (event.type === "reconnected" && state.rendezvous) state.rendezvous.connectionRestored();
+        if (event.type === "hello" && typeof event.name === "string" && event.name) {
+          const record = getRecord();
+          if (record && record.opponentName !== event.name) {
+            store.save({ ...record, opponentName: event.name });
+          }
+        }
         if (state.controls) state.controls.handle(event);
         opponentBar.handleEvent(event);
         trackRematch(event);

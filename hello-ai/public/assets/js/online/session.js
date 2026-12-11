@@ -56,6 +56,7 @@ export function createSessionOps({ doc, config, state, view, nodeOptions, RTC, g
       connectors,
       clock,
       name: state.name,
+      wsEnabled: config.ws === true,
       visible: () => doc.visibilityState !== "hidden",
       onListings: (listings) => view.setListings(listings.filter((l) => l.room !== undefined), node.id),
       onStatus: (status) => view.setStatus(status),
@@ -66,7 +67,7 @@ export function createSessionOps({ doc, config, state, view, nodeOptions, RTC, g
     doc.addEventListener("visibilitychange", state.visibilityHandler);
     state.node = node;
     await node.start();
-    state.gameContext = { client, suite, identity: node.identity, connector: connectors.game };
+    state.gameContext = { client, suite, identity: node.identity, connector: connectors.game, wsEnabled: config.ws === true };
     const servers = await client.iceServers("game");
     state.turnAvailable = servers.some((server) => {
       const urls = Array.isArray(server.urls) ? server.urls : [server.urls];
@@ -101,7 +102,7 @@ export function createSessionOps({ doc, config, state, view, nodeOptions, RTC, g
     identity.id = certified.id;
     const connectors = newGameConnectors(client);
     state.client = client;
-    state.gameContext = { client, suite, identity, connector: connectors.game };
+    state.gameContext = { client, suite, identity, connector: connectors.game, wsEnabled: config.ws === true };
     state.games = createGamesClient(state.gameContext);
     return state.gameContext;
   }
