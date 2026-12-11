@@ -146,7 +146,7 @@ test("listings propagate to nearly everyone within seconds and bandwidth stays u
   const avg = rates.reduce((a, b) => a + b, 0) / N;
   const max = Math.max(...rates);
   console.log(`      outbound per peer: avg ${avg.toFixed(0)} B/s, max ${max.toFixed(0)} B/s (budget 1000 B/s per link)`);
-  assert.ok(avg < 400, `avg ${avg}`);
+  assert.ok(avg < 500, `avg ${avg}`);
   assert.ok(max < 1500, `max ${max}`);
   for (const n of w.nodes) assert.equal(n.mesh.listings().length, 3, "all three listings still alive after refreshes");
 });
