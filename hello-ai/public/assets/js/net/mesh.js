@@ -1,4 +1,5 @@
-import { CandidateTable, Directory, PresenceTable, makeCandidate, makePresence } from "./gossip.js";
+import { CandidateTable, Directory, PresenceTable, makeAnchorCall, makeCandidate, makePresence } from "./gossip.js";
+import { canon } from "./canon.js";
 import { SeenCache, TokenBucket } from "./limits.js";
 import { sanitizeName } from "./protocol.js";
 
@@ -36,13 +37,14 @@ const short = (v, n = 64) => typeof v === "string" && v.length > 0 && v.length <
  *   answer(peerId, sdp)  -> { sdp, link: Promise<link> }
  */
 export class Mesh {
-  constructor({ suite, identity, clock, connector, config = {}, onChange = () => {}, rng = Math.random }) {
+  constructor({ suite, identity, clock, connector, config = {}, onChange = () => {}, onAnchorCall = () => {}, rng = Math.random }) {
     this.suite = suite;
     this.identity = identity;
     this.clock = clock;
     this.connector = connector;
     this.cfg = { ...MESH_DEFAULTS, ...config };
     this.onChange = onChange;
+    this.onAnchorCall = onAnchorCall;
     this.rng = rng;
     this.now = () => clock.now();
 
@@ -62,6 +64,7 @@ export class Mesh {
     this.cands = null;
     this.tomb = null; // signed tombstone, sent by leave()
     this.candSeq = 0;
+    this.anchorCalls = new Map();
   }
 
   // --- lifecycle -----------------------------------------------------------
@@ -118,6 +121,39 @@ export class Mesh {
   /** Live candidate records this peer knows (capacity 0 means withdrawn). */
   candidateList() {
     return this.cands ? this.cands.candidates() : [];
+  }
+
+  /** Gossip an authenticated, short-lived request to fill free anchor slots. */
+  async publishAnchorCall({ epoch, need, ttlMs = 30000 }) {
+    if (this.stopped || !this.directory || !Number.isInteger(epoch) || !Number.isInteger(need) || need < 1 || need > 5) return null;
+    const rec = await makeAnchorCall({
+      suite: this.suite, identity: this.identity, shard: this.shard,
+      epoch, need, now: this.now(), ttlMs
+    });
+    await this.#onAnchorCall(null, rec, true);
+    return rec;
+  }
+
+  async #onAnchorCall(ls, rec, trusted = false) {
+    const now = this.now();
+    if (!rec || rec.t !== "anchor-call" || typeof rec.owner !== "string" || rec.owner.length > 32 ||
+        typeof rec.cert !== "string" || rec.cert.length > 1200 || rec.shard !== this.shard ||
+        !Number.isInteger(rec.epoch) || !Number.isInteger(rec.need) || rec.need < 1 || rec.need > 5 ||
+        !Number.isInteger(rec.exp) || rec.exp <= now || rec.exp > now + 30000 ||
+        typeof rec.sig !== "string" || rec.sig.length > 120) return ls ? this.#strike(ls, 2) : null;
+    const info = await this.directory.add(rec.cert, ls?.id || null);
+    if (!info || info.id !== rec.owner || info.shard !== rec.shard) return ls ? this.#strike(ls, 2) : null;
+    const body = { t: rec.t, owner: rec.owner, cert: rec.cert, shard: rec.shard, epoch: rec.epoch, need: rec.need, exp: rec.exp };
+    if (!trusted && !(await this.suite.verify(info.sp, canon(body), rec.sig))) return this.#strike(ls, 3);
+    if (!trusted && !this.candidateList().some((candidate) => candidate.id === rec.owner && candidate.anchor)) return undefined;
+    const key = `${rec.owner}|${rec.epoch}|${rec.need}`;
+    const oldExp = this.anchorCalls.get(key) || 0;
+    if (oldExp >= rec.exp) return undefined;
+    this.anchorCalls.set(key, rec.exp);
+    for (const [callKey, exp] of this.anchorCalls) if (exp <= now) this.anchorCalls.delete(callKey);
+    for (const peer of this.links.values()) if (!ls || peer.id !== ls.id) this.#send(peer, { t: "acall", rec }, 1);
+    if (rec.owner === this.identity.id) return undefined;
+    return this.onAnchorCall(rec);
   }
 
   #sendCand(ls, rec, raw = false) {
@@ -339,6 +375,7 @@ export class Mesh {
       case "digest": return this.#onDigest(ls, m);
       case "want": return this.#onWant(ls, m);
       case "cand": return this.#onCand(ls, m.rec);
+      case "acall": return this.#onAnchorCall(ls, m.rec);
       case "cdig": return this.#onCdig(ls, m);
       case "cwant": return this.#onCwant(ls, m);
       case "shuffle": return this.#onShuffle(ls, m);

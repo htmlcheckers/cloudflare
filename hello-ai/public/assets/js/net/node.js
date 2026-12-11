@@ -12,7 +12,10 @@ export const NODE_DEFAULTS = Object.freeze({
   retrySpreadMs: 8000,
   hiddenLeaveMs: 120000,
   isolatedMs: 20000,
-  anchorMs: 10 * 60 * 1000 // periodic re-join: heals partitions; 0 disables
+  anchorMs: 10 * 60 * 1000, // REST fallback only: periodic re-join heals partitions; 0 disables
+  successionRankDelayMs: 2000,
+  anchorResignGraceMs: 30000,
+  anchorRetryMs: 30000
 });
 
 /**
@@ -52,6 +55,10 @@ export class OnlineNode {
     this.lastAnchor = clock.now();
     this.pausedByHidden = false;
     this.socket = null;
+    this.pendingAnchorSocket = null;
+    this.anchorResignTimer = null;
+    this.successionTimers = new Map();
+    this.anchorRetryAt = 0;
     this.starting = null;
   }
 
@@ -76,6 +83,7 @@ export class OnlineNode {
         connector: this.connectors.mesh,
         config: this.meshConfig,
         rng: this.rng,
+        onAnchorCall: (call) => this.#onAnchorCall(call),
         onChange: (listings) => {
           this.onListings(listings);
           this.#refreshStatus();
@@ -141,6 +149,10 @@ export class OnlineNode {
     if (this.hiddenTimer) this.hiddenTimer();
     this.hiddenTimer = null;
     if (this.greeter) this.greeter.stop();
+    if (this.anchorResignTimer) this.anchorResignTimer();
+    this.anchorResignTimer = null;
+    for (const cancel of this.successionTimers.values()) cancel();
+    this.successionTimers.clear();
     if (this.socket) this.socket.close();
     this.socket = null;
     if (this.mesh) this.mesh.leave();
@@ -219,22 +231,30 @@ export class OnlineNode {
       // greeters accumulate joiners: past the maximum, drop the oldest ones (they have had time to find other neighbours)
       if (this.mesh.degree > this.mesh.cfg.maxDegree) this.mesh.trimTagged("joiner", this.mesh.cfg.maxDegree, this.cfg.greeterHoldMs);
       // safeguard against islands: re-join through the server now and then
-      const anchorDue = this.cfg.anchorMs > 0 && this.clock.now() - this.lastAnchor >= this.cfg.anchorMs * (0.7 + this.rng() * 0.6);
+      const anchorDue = !this.wsEnabled && this.cfg.anchorMs > 0 && this.clock.now() - this.lastAnchor >= this.cfg.anchorMs * (0.7 + this.rng() * 0.6);
       if (anchorDue && !this.retryTimer) this.#bootstrap();
       if (this.mesh.degree >= 2) this.greeter.force(false);
       if (this.socket) {
+        const socket = this.socket;
         const capacity = Math.max(0, this.mesh.cfg.maxDegree + this.mesh.cfg.joinerSlack - this.mesh.degree);
-        this.socket.report({ degree: this.mesh.degree, capacity });
-        if (this.socket.role === "joiner" && this.mesh.degree > 0) {
-          this.socket.close();
+        socket.report({ degree: this.mesh.degree, capacity });
+        if (socket.role === "joiner" && this.mesh.degree > 0 && this.pendingAnchorSocket !== socket) {
+          socket.close();
           this.socket = null;
         }
-        if (this.socket.role !== "anchor" && this.#ranksIn()) this.socket.volunteer();
-        if (!this.visible() && this.socket.role === "anchor") {
-          this.socket.close();
-          this.socket = null;
+        if (this.socket && socket.role !== "anchor" && this.pendingAnchorSocket !== socket && this.#ranksIn()) {
+          this.#startLobbySocket({ volunteer: true });
         }
-      } else if (this.wsEnabled && this.mesh.degree === 0 && !this.pausedByHidden) this.#startLobbySocket();
+        if (this.socket && !this.visible() && socket.role === "anchor") {
+          socket.close();
+          this.socket = null;
+          this.greeter.setSocketAnchor(false);
+        }
+      } else if (this.wsEnabled && !this.pausedByHidden &&
+          (this.mesh.degree === 0 || (this.mesh.degree >= 2 && this.#ranksIn() && this.clock.now() >= this.anchorRetryAt))) {
+        this.#startLobbySocket({ volunteer: this.mesh.degree >= 2 && this.#ranksIn() });
+      }
+      this.#checkAnchorResignation(this.clock.now());
       // isolated or stuck in a tiny island for a while: go back to the server (this also heals partitions)
       if (this.mesh.degree >= 2) this.lowSince = null;
       else if (this.lowSince == null) this.lowSince = this.clock.now();
@@ -250,8 +270,16 @@ export class OnlineNode {
     return this.visible() && this.mesh.degree >= 2 && this.greeter.wantsToServe();
   }
 
-  #startLobbySocket() {
-    if (this.socket || this.stopped || !this.visible()) return;
+  #startLobbySocket({ volunteer = false, succession = false } = {}) {
+    if (this.stopped || !this.visible()) return;
+    if (volunteer && !succession && this.clock.now() < this.anchorRetryAt) return;
+    if (this.socket) {
+      if (volunteer && this.socket.role !== "anchor") {
+        this.pendingAnchorSocket = this.socket;
+        this.socket.volunteer();
+      }
+      return;
+    }
     const socket = new LobbySocket({
       api: this.api,
       identity: this.identity,
@@ -259,26 +287,85 @@ export class OnlineNode {
       connector: this.connectors.mesh,
       mesh: this.mesh,
       onMessage: (message) => {
-        if (message.t === "anchor-wanted" && this.#ranksIn()) socket.volunteer();
+        if (message.t === "anchor-wanted" && socket.role === "anchor") {
+          const epoch = Math.floor(this.clock.now() / this.greeter.cfg.epochMs);
+          this.mesh.publishAnchorCall({ epoch, need: message.need }).catch(() => {});
+        }
         if (message.t === "stand-down") {
+          this.anchorRetryAt = this.clock.now() + this.cfg.anchorRetryMs;
+          this.pendingAnchorSocket = null;
+          this.greeter.setSocketAnchor(false);
           socket.close();
           if (this.socket === socket) this.socket = null;
         }
-        if (message.t === "volunteer-accepted") socket.role = "anchor";
+        if (message.t === "volunteer-accepted") {
+          socket.role = "anchor";
+          this.pendingAnchorSocket = null;
+          this.greeter.setSocketAnchor(true);
+        }
       },
-      onClose: () => { if (this.socket === socket) this.socket = null; }
+      onClose: () => {
+        if (socket.role === "anchor" || this.pendingAnchorSocket === socket) this.greeter.setSocketAnchor(false);
+        if (this.pendingAnchorSocket === socket) this.pendingAnchorSocket = null;
+        if (this.socket === socket) this.socket = null;
+      }
     });
     this.socket = socket;
+    if (volunteer) this.pendingAnchorSocket = socket;
     socket.connect({ degree: this.mesh.degree, capacity: this.mesh.cfg.maxDegree + this.mesh.cfg.joinerSlack - this.mesh.degree })
       .then((welcome) => {
         if (this.socket !== socket || socket.closed) return socket.close();
-        if (welcome.anchorsWanted > 0 && this.#ranksIn()) socket.volunteer();
-        socket.join(2);
+        if (volunteer || (welcome.anchorsWanted > 0 && this.#ranksIn())) {
+          this.pendingAnchorSocket = socket;
+          socket.volunteer();
+        } else if (this.mesh.degree > 0) {
+          this.anchorRetryAt = this.clock.now() + this.cfg.anchorRetryMs;
+          socket.close();
+          if (this.socket === socket) this.socket = null;
+        } else socket.join(2);
       })
       .catch(() => {
         socket.close();
         if (this.socket === socket) this.socket = null;
       });
+  }
+
+  #onAnchorCall(call) {
+    if (this.stopped || !this.visible() || this.mesh.degree < 2 || !this.greeter ||
+        call.epoch !== Math.floor(this.clock.now() / this.greeter.cfg.epochMs) ||
+        this.socket?.role === "anchor" || this.pendingAnchorSocket) return;
+    const ranked = this.greeter.rankCandidates(this.clock.now());
+    const mine = ranked.find((candidate) => candidate.id === this.identity.id);
+    if (!mine || mine.anchor || mine.rank > this.greeter.cfg.greeters + call.need) return;
+    const key = `${call.owner}|${call.epoch}|${call.need}`;
+    if (this.successionTimers.has(key)) return;
+    const cancel = this.clock.after((mine.rank - 1) * this.cfg.successionRankDelayMs, () => {
+      this.successionTimers.delete(key);
+      if (this.stopped || !this.visible() || this.mesh.degree < 2 || this.socket?.role === "anchor" ||
+          this.pendingAnchorSocket || call.exp <= this.clock.now()) return;
+      const current = this.greeter.rankCandidates(this.clock.now()).find((candidate) => candidate.id === this.identity.id);
+      if (!current || current.anchor || current.rank > this.greeter.cfg.greeters + call.need) return;
+      this.#startLobbySocket({ volunteer: true, succession: true });
+    });
+    this.successionTimers.set(key, cancel);
+  }
+
+  #checkAnchorResignation(now) {
+    const socket = this.socket;
+    if (!socket || socket.role !== "anchor" || !this.greeter?.shouldStandDown(now)) {
+      if (this.anchorResignTimer) this.anchorResignTimer();
+      this.anchorResignTimer = null;
+      return;
+    }
+    if (this.anchorResignTimer) return;
+    this.anchorResignTimer = this.clock.after(this.cfg.anchorResignGraceMs, () => {
+      this.anchorResignTimer = null;
+      if (this.socket !== socket || socket.role !== "anchor" || !this.greeter.shouldStandDown(this.clock.now())) return;
+      socket.resign();
+      this.greeter.setSocketAnchor(false);
+      socket.close();
+      if (this.socket === socket) this.socket = null;
+    });
   }
 
   #refreshStatus() {

@@ -21,6 +21,7 @@ const MAX_BODY = 128 * 1024;
 export const SOCKET_TTL_MS = 45000;
 /** An anchor slot is live while its last status is this recent (anchors report at least every 30 s). */
 const LEASE_MS = 45000;
+const ANCHOR_WANTED_HEARTBEAT_MS = 30000;
 const signers = new Map();
 
 function corsFor(request, env) {
@@ -251,7 +252,6 @@ export class Bootstrap {
       ws.serializeAttachment(peer);
       const anchors = this.#liveAnchors(Date.now());
       this.#send(ws, { t: "welcome", shard: auth.shard, population: this.#socketPeers().length, anchorsWanted: Math.max(0, this.#greeters() - anchors.length), ttl: SOCKET_TTL_MS });
-      if (anchors.length < this.#greeters()) this.#send(ws, { t: "anchor-wanted", need: this.#greeters() - anchors.length });
       return;
     }
 
@@ -267,9 +267,17 @@ export class Bootstrap {
       peer.capacity = Number.isInteger(data.capacity) ? Math.max(0, Math.min(12, data.capacity)) : peer.capacity;
       if (peer.role === "anchor") peer.leaseAt = now; // renews the slot lease
       ws.serializeAttachment(peer);
+      if (peer.role === "anchor") this.#notifyAnchorWanted(now);
       return;
     }
     if (data.t === "volunteer") {
+      if (peer.role === "anchor") {
+        peer.leaseAt = now;
+        ws.serializeAttachment(peer);
+        this.#send(ws, { t: "volunteer-accepted" });
+        this.#notifyAnchorWanted(now);
+        return;
+      }
       // expired leases are ignored here, so a stalled anchor frees its slot without an alarm
       if (this.#liveAnchors(now, ws).length >= this.#greeters()) {
         this.#send(ws, { t: "stand-down" });
@@ -279,6 +287,7 @@ export class Bootstrap {
       peer.leaseAt = now;
       ws.serializeAttachment(peer);
       this.#send(ws, { t: "volunteer-accepted" });
+      this.#notifyAnchorWanted(now);
       return;
     }
     if (data.t === "resign") {
@@ -286,6 +295,7 @@ export class Bootstrap {
         peer.role = "joiner";
         delete peer.leaseAt;
         ws.serializeAttachment(peer);
+        this.#notifyAnchorWanted(now);
       }
       return;
     }
@@ -315,25 +325,34 @@ export class Bootstrap {
   }
 
   webSocketClose(ws, code, reason) {
+    const wasAnchor = ws.deserializeAttachment()?.role === "anchor";
     if (code >= 1000 && code < 5000 && ![1004, 1005, 1006, 1015].includes(code)) ws.close(code, reason);
     else ws.close();
+    if (wasAnchor) this.#notifyAnchorWanted(Date.now());
   }
 
-  webSocketError(ws) { ws.close(1011, "socket error"); }
+  webSocketError(ws) {
+    const wasAnchor = ws.deserializeAttachment()?.role === "anchor";
+    ws.close(1011, "socket error");
+    if (wasAnchor) this.#notifyAnchorWanted(Date.now());
+  }
 
   /** Idle sweep: close sockets silent for SOCKET_TTL_MS, then wake again at the earliest remaining deadline. */
   async alarm() {
     const now = Date.now();
     let next = null;
+    let closedAnchor = false;
     for (const ws of this.ctx.getWebSockets()) {
       const due = (ws.deserializeAttachment()?.seenAt || 0) + SOCKET_TTL_MS;
       if (due <= now) {
+        if (ws.deserializeAttachment()?.role === "anchor") closedAnchor = true;
         try { ws.close(1001, "idle"); } catch {}
         continue;
       }
       next = next === null ? due : Math.min(next, due);
     }
     if (next !== null) await this.ctx.storage.setAlarm(next);
+    if (closedAnchor) this.#notifyAnchorWanted(now);
   }
 
   async #armIdleAlarm() {
@@ -347,6 +366,19 @@ export class Bootstrap {
   /** Authenticated anchors whose slot lease is still live, optionally excluding one socket. */
   #liveAnchors(now, except = null) {
     return this.#socketPeers().filter((entry) => entry.ws !== except && entry.peer.role === "anchor" && now - (entry.peer.leaseAt || 0) < LEASE_MS);
+  }
+
+  #notifyAnchorWanted(now) {
+    const anchors = this.#liveAnchors(now);
+    const need = this.#greeters() - anchors.length;
+    if (need <= 0) return;
+    for (const { ws, peer } of anchors) {
+      if (peer.wantedNeed === need && now - (peer.wantedAt || 0) < ANCHOR_WANTED_HEARTBEAT_MS) continue;
+      peer.wantedNeed = need;
+      peer.wantedAt = now;
+      ws.serializeAttachment(peer);
+      this.#send(ws, { t: "anchor-wanted", need });
+    }
   }
 
   #socketPeers() {

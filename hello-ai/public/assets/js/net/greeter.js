@@ -30,6 +30,7 @@ export class Greeter {
     this.offers = new Map(); // id -> { finish, cancel }
     this.forced = false;
     this.active = false;
+    this.socketAnchor = false;
     this.stopped = true;
     this.cancelTick = null;
     this.population = 1;
@@ -64,14 +65,14 @@ export class Greeter {
       cls: this.cfg.cls,
       uptimeMs: now - this.startedAt,
       capacity: ready ? Math.max(0, Math.min(4, room)) : 0,
-      anchor: this.active,
+      anchor: this.active || this.socketAnchor,
     };
   }
 
   /** Publishes the candidate record when its fields change, and at least every candRefreshMs. */
   #announce(now) {
     const self = this.#self(now);
-    const key = `${self.capacity}|${self.cls}`; // anchor flips do not re-gossip the record
+    const key = `${self.capacity}|${self.cls}|${self.anchor}`;
     if (key === this.announced && now - this.announcedAt < this.cfg.candRefreshMs) return;
     const changed = key !== this.announced;
     this.announced = key;
@@ -81,12 +82,29 @@ export class Greeter {
 
   /** Election (election.js): true when this peer ranks inside the top G of the candidates it knows. */
   wantsToServe(now = this.clock.now()) {
+    return this.rankCandidates(now).slice(0, this.cfg.greeters).some((c) => c.id === this.peerId);
+  }
+
+  rankCandidates(now = this.clock.now()) {
     const self = this.#self(now);
-    if (self.capacity <= 0) return false;
+    if (self.capacity <= 0) return [];
     const epoch = Math.floor(now / this.cfg.epochMs);
     const others = this.mesh.candidateList().filter((c) => c.id !== this.peerId);
-    const ranked = rankCandidates([...others, { id: this.peerId, ...self }], { shard: this.shard, epoch });
-    return ranked.slice(0, this.cfg.greeters).some((c) => c.id === this.peerId);
+    return rankCandidates([...others, { id: this.peerId, ...self }], { shard: this.shard, epoch });
+  }
+
+  shouldStandDown(now = this.clock.now()) {
+    const ranked = this.rankCandidates(now);
+    const mine = ranked.find((candidate) => candidate.id === this.peerId);
+    return Boolean(mine && mine.rank > this.cfg.greeters &&
+      ranked.slice(0, this.cfg.greeters).some((candidate) => candidate.id !== this.peerId && !candidate.anchor));
+  }
+
+  setSocketAnchor(anchor) {
+    const next = Boolean(anchor);
+    if (this.socketAnchor === next) return;
+    this.socketAnchor = next;
+    this.#announce(this.clock.now());
   }
 
   #schedule(ms) {

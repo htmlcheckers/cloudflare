@@ -84,6 +84,10 @@ export class LobbySocket {
     if (!this.closed && this.socket?.readyState === 1) this.send({ t: "volunteer" });
   }
 
+  resign() {
+    if (!this.closed && this.socket?.readyState === 1) this.send({ t: "resign" });
+  }
+
   close() {
     this.closed = true;
     for (const offer of this.pending.values()) if (offer.cancel) offer.cancel();

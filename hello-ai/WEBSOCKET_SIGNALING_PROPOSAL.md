@@ -1,6 +1,6 @@
 # WebSocket signaling proposal (lobby broker + game rooms)
 
-Status: revision 2. Section 11 decisions are recorded, the anchor election is redesigned (5.4), and section 12 lists what is already in the code (W1 and W2 are partly implemented behind `APP_WS`). Audience: the owner and an AI coding agent working in `hello-ai`.
+Status: revision 3. Section 11 decisions are recorded. W0, W1, W2, W3a, W3b1, W3b2a, W3b2b and W3b3 are implemented behind `APP_WS`; W3b3 verification is pending. W4 is next. Audience: the owner and an AI coding agent working in `hello-ai`.
 Follows the working rules of `MULTIPLAYER_IMPROVEMENT_PLAN.md` §0 and `AGENTS.md` (read current Cloudflare docs before any Durable Object / WebSocket / wrangler work; every number below is a proposal to be tuned, not a verified limit).
 
 ## 1. Verdict
@@ -139,7 +139,7 @@ Key: `key = -ln(u) / w`, where `u = lotteryValue(id, shard, epoch)` (the existin
 
 **Succession (a slot frees up).**
 
-1. The server sends `anchor-wanted { need }` to existing anchors only, not to every new socket (the code does the latter today, see 12).
+1. The server sends `anchor-wanted { need }` to live anchors only when slots are open.
 2. An anchor gossips a signed `anchor-call { shard, epoch, need }` record over the mesh.
 3. Members whose rank is at most `G + need` among the candidates they know, and who hold no slot, volunteer after `(rank - 1) × 2 s`. Rank 1 goes first. The first `need` volunteers take the slots, and later ones get `stand-down` and close at once.
 
@@ -233,7 +233,7 @@ Moves pushed before the first handshake (Q1) and the fallback push keep working 
 1. **W0 Decision and docs.** Record the reversal of "no WebSocket"; relax the guard in `tests/online-structure.test.js` for the new modules only; read the Cloudflare WebSocket/hibernation docs and record the limits and billing that matter.
 2. **W1 Lobby socket, in parallel with REST.** New `net/lobby-socket.js` and a Bootstrap DO socket handler; joiners use it when available; greeters keep the REST path for anyone without it.
 3. **W2 On-demand offers.** Anchors answer `req` instead of pre-generating offers; remove claim tokens from the WS path.
-4. **W3 Anchor election** (5.4: candidate records, ranking, leases, succession) and socket close rules (5.3); remove periodic re-anchor for WS clients. Split into W3a (server slot accounting and leases, tested first) and W3b (ranking and succession over gossip). W3b is split: W3b1 pure ranking in `net/election.js` (done); W3b2 candidate records: W3b2a table in `gossip.js` (done); W3b2b carries them over the mesh and switches `node.js` to ranking (done); W3b3 `anchor-wanted` narrowing and succession delay.
+4. **W3 Anchor election** (5.4: candidate records, ranking, leases, succession) and socket close rules (5.3); remove periodic re-anchor for WS clients. Split into W3a (server slot accounting and leases, done) and W3b (ranking and succession over gossip). W3b1 pure ranking (done); W3b2a candidate table (done); W3b2b candidate mesh gossip and ranking (done); W3b3 sends `anchor-wanted` to anchors only, gossips signed succession calls, delays volunteers by rank, and resigns an out-ranked anchor after the grace period (implemented; verification pending).
 5. **W4 Mesh brokering** (5.5): `req` step, path recording, deterministic replies.
 6. **W5 Room socket** (section 6), REST polling kept as fallback.
 7. **W6 Cleanup.** Remove REST offer pre-generation and heartbeats once the fallback usage is negligible; update `ONLINE_README.md`, the README protocol section, and the manual-test checklist.
@@ -262,27 +262,22 @@ Decision: no seed anchor. The server only brokers through the socket (5.1, 5.5).
 
 ## 12. Platform facts and current code state
 
-Facts checked against the Cloudflare docs for this revision (re-check before W3 and before any load test):
+Cloudflare docs checked on 2026-12-11 for this revision (re-check before any load test):
 
 - Hibernation API: up to 32,768 WebSocket connections per Durable Object. A shard runs one Bootstrap DO (`main-0`), so this is not the binding limit; CPU and memory per message are, and are still unmeasured.
 - `serializeAttachment`: up to 16,384 bytes. Older notes mention 2 KB, so test the real limit with `wrangler dev` before relying on it. The attachment currently holds the peer's `cert`; if the cert is large, move it into Storage keyed by peer id.
-- Incoming WebSocket message size: 32 MiB at the platform level. The code caps messages at 26,000 characters, which is the binding limit.
-- Automatic ping/pong is answered without waking a hibernating DO, so only `status` and leases are needed for liveness.
-- Not yet verified: the per-DO throughput limits that matter for join bursts. Check the platform limits page before the W4 load test.
+- The Hibernation API automatically responds to WebSocket ping frames without waking the DO. The app still uses `status` to renew anchor leases.
+- Durable Object invocation CPU time defaults to 30 seconds. Per-DO throughput under join bursts is still unmeasured; check the current limits and measure before the W4 load test.
 
 Current code (as of this revision):
 
-- Server: `/api/ws/lobby` routes to the `Bootstrap` DO (`src/online.js`): `hello` and `welcome`, `join` to `req` routing, `sig` relay for `k: link` only (`from` must match the sender), `volunteer` and `stand-down`, `status`, `bye`, and a rate limit.
-- Client: `net/lobby-socket.js` (`req`, offer and answer on demand) is wired into `net/node.js` through `#startLobbySocket()`, gated by `APP_WS` in `config.js`. Joiners close the socket after the first link.
-- Gaps against this proposal:
-  - Election is the old lottery; there are no candidate records, ranking, leases, `resign`, or succession (W3).
-  - `anchor-wanted` goes to every new socket, not only to anchors. Deferred to W3b: joiners volunteer on it today (`node.js`, `onMessage`), so it cannot change before the new election exists.
-  - Done (W3a): `welcome.ttl` (45 s) is enforced by a Durable Object alarm sweep (`SOCKET_TTL_MS`). Anchor slots are leases (45 s, renewed by `status`); `resign` frees a slot. Tests: `tests/bootstrap-leases.test.js`.
-  - Done (W1 gap fix): `status` is sent on change and at least every 30 s (`STATUS_HEARTBEAT_MS`).
-  - Done (W1 gap fix): the epoch comes from `greeter.cfg.epochMs`, so `node.js` no longer repeats the literal.
-  - Done (W1 gap fix): unit tests for `LobbySocket` (`tests/lobby-socket.test.js`). The Bootstrap socket path now has tests (`tests/bootstrap-leases.test.js`, W3a).
-  - `ONLINE_README.md`, `README.md`, `RESUMABLE_GAMES_PLAN.md`, and the guard in `tests/online-structure.test.js` still say "no WebSocket" (decision W0 is not recorded yet).
-  - The room socket (`/api/games/:id/ws`, `GameRoom` in `src/games.js` / `game-room.js`) has server code but no client, so W5 has not started.
+- Server: `/api/ws/lobby` routes to the `Bootstrap` DO (`src/online.js`): authenticated `hello`/`welcome`, on-demand join requests, `k: link` signal relay, capped volunteer slots, 45-second leases, `resign`, status, idle alarms, and a per-socket rate limit. `anchor-wanted` is sent only to live anchors when slots are open.
+- Client: `net/lobby-socket.js` is wired through `net/node.js`, gated by `APP_WS`; it supports on-demand offers and answers, status, volunteer, and resign. REST remains the fallback.
+- Election: signed candidate records are gossiped and ranked. W3b3 adds signed, expiring anchor-call gossip; rank-delayed succession; lease-aware slot requests; and the 30-second out-ranked anchor grace. The periodic re-anchor is disabled for WebSocket clients.
+- Verification pending: W3b3 tests and regression suites have not been run for this change.
+- Remaining: W4 mesh-routed `req` handling and deterministic reverse-path replies are not implemented. `Mesh.#route` still uses randomized neighbor forwarding, and the mesh-side target handler does not yet initiate offers from a `req`.
+- W5 has not started: `/api/games/:id/ws` has server support but no client.
+- W6 cleanup remains: REST offer polling and heartbeat removal after fallback usage is low, plus the README and manual checklist updates.
 
 ## 13. Owner decisions
 

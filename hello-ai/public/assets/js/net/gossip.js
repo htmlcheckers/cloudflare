@@ -222,6 +222,16 @@ export async function makeCandidate({ suite, identity, seq, now, ttlMs, cls, upt
   return rec;
 }
 
+/** Short-lived signed request from an anchor asking mesh candidates to fill free slots. */
+export async function makeAnchorCall({ suite, identity, shard, epoch, need, now, ttlMs = 30000 }) {
+  const rec = {
+    t: "anchor-call", owner: identity.id, cert: identity.cert, shard,
+    epoch, need, exp: Math.round(now + ttlMs)
+  };
+  rec.sig = await suite.sign(identity, canon(rec));
+  return rec;
+}
+
 function candidateShapeOk(rec, now) {
   if (!rec || rec.t !== "cand" || typeof rec.owner !== "string" || rec.owner.length > 32) return false;
   if (!Number.isInteger(rec.seq) || rec.seq < 1 || typeof rec.sig !== "string" || rec.sig.length > 120) return false;
