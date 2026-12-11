@@ -45,6 +45,7 @@ export class ConversationStore {
     this.legacyKey = legacyKey;
     this.limits = { ...DEFAULT_LIMITS, ...limits };
     this.inFlight = null; // Set of message ids currently being summarised
+    this.epoch = 0; // bumped by clear(): tickets from an older epoch are void
 
     const loaded = this.#load();
     this.state = loaded.state;
@@ -129,12 +130,14 @@ export class ConversationStore {
     return {
       ids: [...this.inFlight],
       messages: batch.map(({ role, content }) => ({ role, content })),
-      previousSummary: this.state.summary
+      previousSummary: this.state.summary,
+      epoch: this.epoch
     };
   }
 
   /** Success path: replace the batch by the new summary, then persist. */
   commitCompaction(ticket, summary) {
+    if (ticket.epoch !== undefined && ticket.epoch !== this.epoch) return false; // cleared meanwhile
     this.inFlight = null;
     const text = String(summary || "").trim().slice(0, this.limits.maxSummaryChars);
     if (!text) return false;
@@ -146,11 +149,13 @@ export class ConversationStore {
   }
 
   /** Failure path: keep everything exactly as it was. */
-  abortCompaction() {
+  abortCompaction(ticket = null) {
+    if (ticket && ticket.epoch !== undefined && ticket.epoch !== this.epoch) return; // a newer ticket may be open
     this.inFlight = null;
   }
 
   clear() {
+    this.epoch++;
     this.inFlight = null;
     this.state = { v: VERSION, seq: 0, summary: "", lastActivityAt: 0, messages: [] };
     this.storage.remove(this.key);

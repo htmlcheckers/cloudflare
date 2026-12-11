@@ -39,7 +39,9 @@ export class ChatController {
     bus.on("game:move", (move) => this.#onMove(move));
     bus.on("game:turn", (turn) => this.#onTurn(turn));
     bus.on("game:over", (over) => {
-      if (this.bot && this.isActive()) this.bot.onGameEvent(over.winner === "player" ? "botLose" : "botWin", true);
+      if (this.bot && this.isActive() && over.winner && !over.resumed) {
+        this.bot.onGameEvent(over.winner === "player" ? "botLose" : "botWin", true);
+      }
     });
     i18n.onChange((language) => {
       if (this.bot) this.bot.setLanguage(language);

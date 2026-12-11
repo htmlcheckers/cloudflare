@@ -90,6 +90,7 @@ export class GameSession {
   }
 
   roleOf(color) {
+    if (color == null) return null; // draw or aborted game: nobody won
     return color === this.humanColor ? "player" : "computer";
   }
 
@@ -225,7 +226,8 @@ export class GameSession {
       this.bus.emit("game:over", {
         winner: this.roleOf(replayed.outcome.winnerColor),
         winnerColor: replayed.outcome.winnerColor,
-        reason: replayed.outcome.reason
+        reason: replayed.outcome.reason,
+        resumed: true
       });
       return;
     }

@@ -348,7 +348,7 @@ export class CompanionBot {
       this.compactBackoffUntil = 0;
       return this.#compactIfNeeded(); // still above the threshold? go again
     }
-    this.chat.abortCompaction();
+    this.chat.abortCompaction(ticket);
     this.compactFailures++;
     this.compactBackoffUntil =
       Date.now() + Math.min(COMPACT_BACKOFF_MAX_MS, COMPACT_BACKOFF_BASE_MS * 2 ** this.compactFailures);
