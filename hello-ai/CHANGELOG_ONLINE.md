@@ -336,5 +336,6 @@ Format: **what changed / how to verify / how to roll back**.
 - Dead code: removed the duplicate `pendingLinks.clear()` in `net/mesh.js` `stop()`.
 - Deferred (not done): removing REST offer pre-generation, greeter REST heartbeats and the REST anchor rejoin. Proposal §9 item 7 gates this on negligible fallback usage. There is no telemetry yet, and the blocked-WebSocket and phone checks are still pending. Those REST paths are the only route for clients that cannot open a socket.
 - Not touched: `hasContinue`/`onContinue` in `ui/menu.js` (unused by the menu, wired from `app.js`; legacy, outside signaling).
-- Verify: `npm test` runs 320 tests, 320 pass.
+- Blocked-WebSocket check (automated): `tests/online-e2e.test.js` runs four peers with `APP_WS` on and every socket failing; they still join over REST. Real-browser and phone checks are still open (`docs/online-manual-test.md` rows o to q).
+- Verify: `npm test` runs 321 tests, 321 pass.
 - Roll back: revert the W6 doc and `mesh.js` changes; no behavior changed.
