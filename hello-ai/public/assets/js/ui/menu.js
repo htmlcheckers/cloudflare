@@ -289,7 +289,7 @@ export class Menu {
   #rematch() {
     if (this.session.opponentKind === "remote") return; // online rematches are agreed with the opponent
     this.setNextPersona(this.getPersona());
-    this.gameEl.querySelector("#game-over")?.remove();
+    this.presenter.closeGameOver();
     this.doc.querySelectorAll(".menu-hidden").forEach((button) => button.remove());
     this.clearMenu();
     this.session.start();

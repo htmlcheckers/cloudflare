@@ -149,6 +149,7 @@ export const fr = {
   rematchWaiting: "En attente de la réponse de votre adversaire pour la revanche…",
   rematchOffered: "Votre adversaire propose une revanche.",
   rematchDeclined: "Revanche refusée.",
+  rematchFailed: "La revanche n’a pas pu démarrer. Vérifiez votre connexion et réessayez.",
   mute: "Masquer",
   unmute: "Réafficher",
   block: "Bloquer",

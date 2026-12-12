@@ -149,6 +149,7 @@ export const en = {
   rematchWaiting: "Waiting for your opponent to accept the rematch…",
   rematchOffered: "Your opponent proposes a rematch.",
   rematchDeclined: "Rematch declined.",
+  rematchFailed: "The rematch could not be started. Check your connection and try again.",
   mute: "Mute",
   unmute: "Unmute",
   block: "Block",

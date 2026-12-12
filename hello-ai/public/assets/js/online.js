@@ -263,7 +263,7 @@ export function createOnline({
     doc, config, state, view, nodeOptions, RTC, getTurnstileToken, trackedFetch
   });
   const { resetRematch, trackRematch, startRematch, handleRematchReady, handleRematchStart } = createRematchOps({
-    state, session, store, opponentBar, gameEl, i18n, presenter, locationRef, historyRef,
+    state, session, store, opponentBar, i18n, presenter, locationRef, historyRef,
     ensureGameContext, createGamesClient,
     // Late-bound: the rendezvous needs the remote factory, which needs rematch.
     startRendezvous: (...args) => rendezvous.startRendezvous(...args)
@@ -484,6 +484,11 @@ export function createOnline({
     /** Rematch button of the game-over dialog during an online game. */
     rematch() {
       if (!state.remote) return;
+      if (state.remote.lost) {
+        // The link is down, so an offer would never arrive: say so instead of waiting for nothing.
+        state.controls.setNotice("rematchFailed");
+        return;
+      }
       state.controls.setNotice("rematchWaiting");
       if (presenter) {
         presenter.setGameOverNotice(i18n.t("rematchWaiting"));

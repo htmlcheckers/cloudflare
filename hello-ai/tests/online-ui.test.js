@@ -470,7 +470,7 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
     const store = new Map([["onlineName", name]]);
     let started = 0;
     const online = createOnline({
-      doc, config: {}, session, bus, i18n, panel, gameEl, center,
+      doc, config: { ws: true }, session, bus, i18n, panel, gameEl, center,
       storage: { get: (k, d) => (store.has(k) ? store.get(k) : d), set: (k, v) => store.set(k, v) },
       fetchImpl: recording,
       RTC: rtc.FakePC,
@@ -564,6 +564,9 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
     await until(() => gameRequests.some((request) => request.url.endsWith("/api/games") && request.body.id === rematchA.id && request.status === 200), 5000, "new rematch room created");
     assert.ok(gameRequests.some((request) => request.url.endsWith(`/api/games/${rematchA.id}/sync`) && request.status === 200), "rematch credentials authenticate with the new room");
     await until(() => rtc.created.filter((pc) => pc.channels.length === 2).length >= 4, 5000, "rematch rendezvous connects");
+    const [rf, rm] = [...B.session.getLegalMoves()][0];
+    assert.equal(B.session.tryMove(rf, rm[0].to).valid, true);
+    await until(() => A.session.state.toNotation() === B.session.state.toNotation(), 5000, "A sees the first rematch move");
   } finally {
     A.online.stop(); B.online.stop();
     A.session.dispose(); B.session.dispose();
