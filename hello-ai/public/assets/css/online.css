@@ -75,7 +75,6 @@
 .lobby-piece-black { background: #262626; }
 .lobby-ruleset-badge, .lobby-your-game, .lobby-play-color { padding: 0.15em 0.45em; border-radius: 999px; border: 1px solid rgba(128, 128, 128, 0.45); font-size: 0.78em; white-space: nowrap; }
 .lobby-your-game { font-weight: 700; }
-.lobby-host-shortcut { flex: 0 0 auto; min-height: 2.2em; }
 .lobby-waiting { margin: 0.5em 0; padding: 0.5em; border: 1px dashed rgba(128, 128, 128, 0.6); }
 .lobby-waiting-card { display: flex; align-items: center; gap: 0.65em; padding: 0.65em; border: 1px solid rgba(128, 128, 128, 0.35); border-radius: 10px; background: rgba(255, 255, 255, 0.08); }
 .lobby-waiting-text { display: flex; flex-direction: column; gap: 0.15em; }
@@ -523,7 +522,6 @@
   font: inherit;
   padding: 5px 8px;
 }
-.menu-lobby #lobby-quick,
 .menu-lobby #lobby-host,
 .menu-lobby #lobby-join-invite {
   width: 100%;
@@ -538,10 +536,6 @@
   font-weight: 700;
   line-height: 1.1;
   text-shadow: none;
-}
-.menu-lobby #lobby-quick {
-  min-height: 48px;
-  font-size: 16px;
 }
 .menu-lobby #lobby-host,
 .menu-lobby #lobby-join-invite {
@@ -561,9 +555,15 @@
   min-height: 36px;
   font-size: 12px;
 }
-.menu-lobby .lobby-open-games { padding-top: 6px; }
+.menu-lobby .lobby-open { margin-top: 8px; }
+.menu-lobby .lobby-section-title {
+  margin: 0 0 2px;
+  color: #fff;
+  font-size: 13px;
+  line-height: 1.2;
+}
 .menu-lobby .lobby-list {
-  max-height: 84px;
+  max-height: 150px;
   margin: 2px 0 0;
   overflow-y: auto;
 }
@@ -597,6 +597,40 @@
   margin-top: 4px;
   font-size: 13px;
 }
+.menu-lobby .lobby-nav {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin: 8px 0 0;
+  border: 1px solid #fff;
+  border-radius: 9px;
+  background: #fff;
+  box-shadow: 0 3px 0 #c9c2b6;
+  color: #3d281b;
+  cursor: pointer;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.1;
+  text-shadow: none;
+}
+.menu-lobby .lobby-nav[hidden],
+.menu-lobby .lobby-screen[hidden] { display: none; }
+.menu-lobby .lobby-screen-title {
+  margin: 4px 0 6px;
+  color: #fff;
+  font-size: 17px;
+  line-height: 1.2;
+}
+.menu-lobby .lobby-screen .setup-control { margin-top: 7px; font-size: 13px; }
+.menu-lobby .lobby-screen .setup-control .submenu { margin: 0; font-size: 12px; text-shadow: none; }
+.menu-lobby .lobby-return {
+  display: block;
+  width: 100%;
+  min-height: 36px;
+  margin-top: 10px;
+  font-size: 13px;
+}
+.menu-lobby .lobby-screen .lobby-waiting { margin-top: 8px; }
 
 @media (max-height: 520px), (max-width: 380px) {
   .menu-lobby {
@@ -609,7 +643,6 @@
   .menu-lobby .lobby-section { margin-top: 5px; padding: 6px 8px; }
   .menu-lobby .lobby-section h3,
   .menu-lobby .lobby-section summary { font-size: 13px; }
-  .menu-lobby #lobby-quick { min-height: 44px; }
   .menu-lobby .lobby-list { max-height: 52px; }
   .menu-lobby .lobby-privacy { display: none; }
 }

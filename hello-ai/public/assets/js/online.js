@@ -198,8 +198,6 @@ export function createOnline({
       }, "onlineFailed"),
     onCancelHost: () => run(cancelHosted, "onlineCancelFailed"),
     onWaitingTimeout: () => run(cancelHosted, "onlineCancelFailed"),
-    onQuickMatch: (ruleset) =>
-      run(async () => (await ensureNode()).quickMatch({ ruleset, joinRoom: claimRoomListing }), (error) => (error.message === "none-available" ? "onlineNoMatch" : "onlineFailed")),
     async onJoin(listing) {
       view.setJoining(listing.key);
       try {
