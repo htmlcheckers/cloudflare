@@ -39,6 +39,7 @@ export class ChatController {
     bus.on("game:move", (move) => this.#onMove(move));
     bus.on("game:turn", (turn) => this.#onTurn(turn));
     bus.on("game:over", (over) => {
+      // No win/lose commentary for a draw (winner null) or for a finished game that is only re-opened.
       if (this.bot && this.isActive() && over.winner && !over.resumed) {
         this.bot.onGameEvent(over.winner === "player" ? "botLose" : "botWin", true);
       }

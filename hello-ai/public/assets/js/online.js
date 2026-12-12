@@ -139,11 +139,13 @@ export function createOnline({
     if (state.rendezvous) state.rendezvous.kick();
     if (state.remote && typeof state.remote.probe === "function") state.remote.probe();
   };
-  if (win && typeof win.addEventListener === "function") win.addEventListener("online", recheckConnection);
+  state.onlineHandler = recheckConnection;
+  state.recheckVisibilityHandler = () => {
+    if (doc.visibilityState === "visible") recheckConnection();
+  };
+  if (win && typeof win.addEventListener === "function") win.addEventListener("online", state.onlineHandler);
   if (doc && typeof doc.addEventListener === "function") {
-    doc.addEventListener("visibilitychange", () => {
-      if (doc.visibilityState === "visible") recheckConnection();
-    });
+    doc.addEventListener("visibilitychange", state.recheckVisibilityHandler);
   }
 
   const run = async (task, errorKey) => {
@@ -409,11 +411,17 @@ export function createOnline({
   // The result is on screen. Confirm so the server can delete the room once both seats confirm.
   // The local record stays until the server reports peerConfirmed or the room is gone, up to 24 h.
   function confirmFinishedGame(record) {
-    if (!state.games || !record.seatSecret || !record.myColor) return;
+    if (state.stopped || !state.games || !record.seatSecret || !record.myColor) return;
     const deadline = Date.now() + FINISHED_CONFIRM_MAX_MS;
     const retry = () => {
+      if (state.stopped) return;
       if (Date.now() >= deadline) return store.remove(record.id);
-      setTimeout(attempt, FINISHED_CONFIRM_RETRY_MS);
+      const timer = setTimeout(() => {
+        state.confirmTimers?.delete(timer);
+        attempt();
+      }, FINISHED_CONFIRM_RETRY_MS);
+      state.confirmTimers ||= new Set();
+      state.confirmTimers.add(timer);
     };
     const attempt = () => {
       state.games.confirm(record.id, { seat: record.myColor, secret: record.seatSecret }).then(
@@ -434,9 +442,10 @@ export function createOnline({
   const api = {
     async ensureChatSession() {
       const context = await ensureGameContext();
-      return context?.client?.token || null;
+      return context?.client?.freshToken?.() || context?.client?.token || null;
     },
     open({ onBack = () => {} } = {}) {
+      state.stopped = false;
       state.onBack = onBack;
       view.show();
       refreshMyGames();
@@ -490,8 +499,15 @@ export function createOnline({
     resume,
     /** Leave the lobby and release every timer and connection. */
     stop() {
+      state.stopped = true;
       if (state.visibilityHandler) doc.removeEventListener("visibilitychange", state.visibilityHandler);
+      if (state.recheckVisibilityHandler) doc.removeEventListener("visibilitychange", state.recheckVisibilityHandler);
       if (state.flushVisibilityHandler) doc.removeEventListener("visibilitychange", state.flushVisibilityHandler);
+      if (state.onlineHandler && win && typeof win.removeEventListener === "function") {
+        win.removeEventListener("online", state.onlineHandler);
+      }
+      for (const timer of state.confirmTimers || []) clearTimeout(timer);
+      if (state.confirmTimers) state.confirmTimers.clear();
       if (state.pagehideHandler && win && typeof win.removeEventListener === "function") {
         win.removeEventListener("pagehide", state.pagehideHandler);
       }

@@ -95,7 +95,17 @@ export class CompanionBot {
   start() {
     const lastActivityAt = this.chat.lastActivityAt;
     const shouldGreet = !lastActivityAt || Date.now() - lastActivityAt >= START_GREETING_GAP_MS;
+    this.memory.recordGameStarted();
+    this.#cancelOptionalReplies();
+    this.state.turnCount = 0;
+    this.state.botMood = "chill";
+    this.state.idleNudges = 0;
+    clearTimeout(this.followUpTimer);
+    this.followUpTimer = setTimeout(() => {
+      if (Date.now() - this.state.lastPlayerMessageTime > 8000) this._askNext();
+    }, this.memory.gamesPlayed <= 1 ? 11000 : 7000);
     if (shouldGreet) this.triggerEvent("start", true);
+    else this.resetIdleTimer();
     // A refresh may have left a full hot conversation behind: retry the summary now.
     this.#compactIfNeeded();
     return shouldGreet;
@@ -177,16 +187,8 @@ export class CompanionBot {
 
     if (eventName === "start") {
       this.#cancelOptionalReplies();
-      this.memory.recordGameStarted();
-      s.turnCount = 0;
-      s.botMood = "chill";
-      s.idleNudges = 0;
       // A greeting is only worth keeping once the player has actually talked to us.
       this.#send(this._buildStartGreeting(), 1, null, false, this.chat.hasPlayerTurn());
-      clearTimeout(this.followUpTimer);
-      this.followUpTimer = setTimeout(() => {
-        if (Date.now() - s.lastPlayerMessageTime > 8000) this._askNext();
-      }, this.memory.gamesPlayed <= 1 ? 11000 : 7000);
       return;
     }
 
@@ -253,7 +255,7 @@ export class CompanionBot {
 
     const reply = this._buildReply(playerText, nlu);
     const localSafetyReply = nlu.scores.crisis || this.guard.isActive();
-    if (this.llm && !localSafetyReply) this.#replyWithLLM(reply, this.chat.hot());
+    if (this.llm && !localSafetyReply && reply.llm) this.#replyWithLLM(reply, this.chat.hot());
     else this.#deliverReply(reply);
   }
 
@@ -382,7 +384,8 @@ export class CompanionBot {
     }
 
     // 2. First name
-    const name = this.nlu.extractName(raw, pending === "name");
+    const expectingName = pending === "name" && nlu.topIntent === "fallback";
+    const name = this.nlu.extractName(raw, expectingName);
     if (name) {
       m.setName(name);
       return say(this._compose("chill", P.nameWelcome), { followUp: true });

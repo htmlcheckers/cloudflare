@@ -46,8 +46,10 @@ const jsonResponse = (cors, body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json", "Cache-Control": "no-store" } });
 
 async function readJson(request) {
+  const declaredLength = Number(request.headers.get("Content-Length"));
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY) throw new Error("too-large");
   const text = await request.text();
-  if (text.length > MAX_BODY) throw new Error("too-large");
+  if (new TextEncoder().encode(text).byteLength > MAX_BODY) throw new Error("too-large");
   return text ? JSON.parse(text) : {};
 }
 
@@ -132,6 +134,15 @@ export async function handleOnline(request, env, deps = {}) {
     if (path === "/api/ws/lobby" && request.method === "GET" && request.headers.get("Upgrade")?.toLowerCase() === "websocket") {
       const stub = env.BOOTSTRAP.get(env.BOOTSTRAP.idFromName(env.SHARD || "main-0"));
       return stub.fetch(new Request("https://bootstrap/ws", request));
+    }
+    // Room sockets authenticate the seat secret in their hello frame. Browsers
+    // cannot attach the session Authorization header to a WebSocket upgrade.
+    const roomSocket = /^\/api\/games\/[A-Za-z0-9_-]{8,64}\/ws$/.test(path);
+    if (roomSocket && request.method === "GET" && request.headers.get("Upgrade")?.toLowerCase() === "websocket") {
+      const handled = await handleGamesRoutes(request, env, {
+        path, cors, jsonResponse, limited, readJson, now, session: null
+      });
+      if (handled) return handled;
     }
     if (path === "/api/keys" && request.method === "GET") {
       if (!env.CERT_PUBLIC_KEY) return jsonResponse(cors, { error: "unavailable" }, 503);

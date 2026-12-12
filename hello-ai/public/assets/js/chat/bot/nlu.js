@@ -7,6 +7,7 @@ export function normalizeText(text) {
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/['’]/g, " ")
+    .replace(/-/g, " ")
     .trim();
 }
 
@@ -18,7 +19,7 @@ export function createNlu(pack) {
   for (const [intent, data] of Object.entries(pack.lexicon)) {
     matchers[intent] = data.words.map((word) => ({
       word,
-      re: new RegExp("(?:^|[^a-z0-9])" + escapeRegExp(word) + "s?(?![a-z0-9])")
+      re: new RegExp("(?:^|[^a-z0-9])" + escapeRegExp(normalizeText(word)) + "s?(?![a-z0-9])")
     }));
   }
 
@@ -37,7 +38,7 @@ export function createNlu(pack) {
         const hit = matcher.re.exec(scan);
         if (!hit) continue;
         // "I am not sad" must not count as sadness.
-        if (data.negatable && pack.negation.test(clean.slice(0, hit.index))) continue;
+        if (data.negatable && pack.negation.test(scan.slice(0, hit.index))) continue;
         score += data.weight;
         matchedWords.push(matcher.word);
       }

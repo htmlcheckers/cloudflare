@@ -8,6 +8,8 @@
  * - Oldest messages are summarised in two steps: beginCompaction() hands out a
  *   ticket (a copy), commitCompaction() removes those ids only once a summary
  *   exists. A failure or a page refresh in between loses nothing.
+ * - clear() ("Forget me") bumps an epoch, so a summary that was already in
+ *   flight can never write the forgotten conversation back.
  * - Storage stays bounded even if summarising never succeeds (hard limits).
  */
 const VERSION = 2;
@@ -137,7 +139,8 @@ export class ConversationStore {
 
   /** Success path: replace the batch by the new summary, then persist. */
   commitCompaction(ticket, summary) {
-    if (ticket.epoch !== undefined && ticket.epoch !== this.epoch) return false; // cleared meanwhile
+    // The conversation was cleared ("Forget me") while the summary was being written.
+    if (ticket.epoch !== undefined && ticket.epoch !== this.epoch) return false;
     this.inFlight = null;
     const text = String(summary || "").trim().slice(0, this.limits.maxSummaryChars);
     if (!text) return false;
@@ -150,7 +153,8 @@ export class ConversationStore {
 
   /** Failure path: keep everything exactly as it was. */
   abortCompaction(ticket = null) {
-    if (ticket && ticket.epoch !== undefined && ticket.epoch !== this.epoch) return; // a newer ticket may be open
+    if (ticket && ticket.epoch !== undefined && ticket.epoch !== this.epoch) return;
+    if (ticket && (!this.inFlight || ticket.ids.some((id) => !this.inFlight.has(id)))) return;
     this.inFlight = null;
   }
 
@@ -171,19 +175,16 @@ export class ConversationStore {
   }
 
   #save() {
-    const write = () => this.storage.set(this.key, JSON.stringify(this.state));
+    const write = () => this.storage.set(this.key, JSON.stringify(this.state)) !== false;
     try {
-      write();
+      if (write()) return;
     } catch {
-      // Quota exceeded: halve the hot window and retry once.
-      const { messages } = this.state;
-      this.state.messages = messages.slice(Math.floor(messages.length / 2));
-      try {
-        write();
-      } catch {
-        /* storage unavailable: memory-only for this session */
-      }
+      // Some storage adapters report quota errors by throwing instead of false.
     }
+    // Quota exceeded: halve the hot window and retry once.
+    const { messages } = this.state;
+    this.state.messages = messages.slice(Math.floor(messages.length / 2));
+    try { write(); } catch { /* storage unavailable: memory-only for this session */ }
   }
 
   #load() {

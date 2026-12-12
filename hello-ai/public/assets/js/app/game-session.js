@@ -19,8 +19,9 @@ import { ComputerOpponent } from "./opponent.js";
  *                    capturedByColor, revision }
  *  game:turn       { turn, color, continuing, revision }
  *  game:frozen     { reason }  a sync conflict stopped move intake (see freeze)
- *  game:over       { winner, winnerColor, reason }
+ *  game:over       { winner, winnerColor, reason, resumed? }
  *                    winner is null for a draw or an aborted game;
+ *                    resumed is true when restore() re-opens an already finished game;
  *                    reason: pieces | no-moves | resign | abandon | draw | limit | desync | illegal-move
  *
  * `by` / `turn` / `winner` are roles ("player" | "computer"), never CSS classes.

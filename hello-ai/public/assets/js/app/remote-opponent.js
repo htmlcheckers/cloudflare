@@ -26,6 +26,7 @@ function logDigest(log, length) {
 export class RemoteOpponent {
   kind = "remote";
   #pendingPeerHello = null;
+  #sendChain = Promise.resolve();
 
   constructor({
     channel,
@@ -122,16 +123,15 @@ export class RemoteOpponent {
   onLocalMove({ from, to }) {
     const state = this.session.state;
     const rev = state.revision;
-    const send = (m) => {
-      const message = {
-        t: "move", from, to, rev: rev - 1,
-        n: state.continuationSquare == null ? state.toNotation() : undefined,
-        ...(m ? { m } : {})
-      };
-      this.moveOutbox.sendMove({ rev, from, to, mac: m || "" }, message);
-    };
-    if (typeof this.moveMac === "function") Promise.resolve(this.moveMac(rev, from, to)).then(send, () => send(""));
-    else send("");
+    const notation = state.continuationSquare == null ? state.toNotation() : undefined;
+    this.#sendChain = this.#sendChain.then(async () => {
+      let moveMac = "";
+      try {
+        if (typeof this.moveMac === "function") moveMac = await this.moveMac(rev, from, to) || "";
+      } catch { /* send without a MAC; server fallback can still reconcile */ }
+      const message = { t: "move", from, to, rev: rev - 1, n: notation, ...(moveMac ? { m: moveMac } : {}) };
+      this.moveOutbox.sendMove({ rev, from, to, mac: moveMac }, message);
+    }).catch(() => {});
   }
 
   dispose() {

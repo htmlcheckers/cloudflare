@@ -31,6 +31,6 @@ export async function limited(request, env, bucket, perMinute, now, principalId 
     recent.push(now);
     hits.set(key, recent);
   }
-  if (hits.size > 5000) hits.clear();
+  while (hits.size > 5000) hits.delete(hits.keys().next().value);
   return false;
 }

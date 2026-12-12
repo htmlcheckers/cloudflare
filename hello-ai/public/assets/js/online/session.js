@@ -86,6 +86,8 @@ export function createSessionOps({ doc, config, state, view, nodeOptions, RTC, g
   }
 
   async function ensureGameContext() {
+    if (state.contextPromise) return state.contextPromise;
+    state.contextPromise = (async () => {
     if (state.gameContext && state.gameContext.identity.cert) {
       if (await state.gameContext.suite.verifyCert(state.gameContext.identity.cert)) return state.gameContext;
       await refreshRendezvousSession(state.gameContext);
@@ -105,6 +107,12 @@ export function createSessionOps({ doc, config, state, view, nodeOptions, RTC, g
     state.gameContext = { client, suite, identity, connector: connectors.game, wsEnabled: config.ws === true };
     state.games = createGamesClient(state.gameContext);
     return state.gameContext;
+    })();
+    try {
+      return await state.contextPromise;
+    } finally {
+      state.contextPromise = null;
+    }
   }
 
   async function refreshRendezvousSession(context) {

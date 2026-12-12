@@ -120,6 +120,12 @@ export function createGameStore({
     return ok;
   }
 
+  /**
+   * Drops expired entries, then, when the index is over INDEX_LIMIT, evicts in this order:
+   * finished games, unfinished computer games, and only last unfinished online games
+   * (their record holds the seat secret needed to resume them). Within a class the
+   * oldest entry goes first. `kept` is returned newest first.
+   */
   function pruneEntries(entries, current) {
     const removed = [];
     const live = [];
@@ -132,7 +138,10 @@ export function createGameStore({
     const rank = (entry) => (entry.status === "over" ? 0 : entry.opponentKind === "computer" ? 1 : 2);
     const newestFirst = (a, b) => (b.updatedAt || 0) - (a.updatedAt || 0);
     const keepIds = new Set(
-      [...live].sort((a, b) => rank(b) - rank(a) || newestFirst(a, b)).slice(0, INDEX_LIMIT).map((entry) => entry.id)
+      [...live]
+        .sort((a, b) => rank(b) - rank(a) || newestFirst(a, b))
+        .slice(0, INDEX_LIMIT)
+        .map((entry) => entry.id)
     );
     const kept = live.filter((entry) => keepIds.has(entry.id)).sort(newestFirst);
     for (const entry of live) if (!keepIds.has(entry.id)) removed.push(entry.id);

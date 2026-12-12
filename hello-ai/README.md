@@ -9,7 +9,7 @@ node scripts/gen-keys.mjs
 npx wrangler dev --var "ALLOWED_ORIGINS:" --ip 0.0.0.0
 
 
-## run locally
+## Deploy
 npx wrangler deploy
 
 ## test
@@ -19,7 +19,7 @@ npm test
 
 ### Protocol
 
-Online play uses three different communication paths. Today's live server does not receive moves or chat messages; under the confirmed resumable-games roadmap (`docs/persistence-decisions.md`), a per-game Durable Object (`GameRoom`) adds flexible store-and-forward move persistence (never peer chat).
+Online play uses three communication paths. Moves and encrypted signaling are stored by a per-game Durable Object (`GameRoom`) for synchronization and resume; peer chat stays on the direct WebRTC connection and is never stored.
 
 ```mermaid
 flowchart LR
