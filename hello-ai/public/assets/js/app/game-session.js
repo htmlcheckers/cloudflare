@@ -13,7 +13,7 @@ import { ComputerOpponent } from "./opponent.js";
  * Events emitted on the bus (all payloads are plain data):
  *
  *  game:configured { changed: string[], ruleset, difficulty, humanColor }
- *  game:started    { snapshot, resumed? }
+ *  game:started    { snapshot, resumed?, moves? }  moves: replayed log when resumed
  *  game:move       { by, color, from, to, captures, capturedPieces, removed,
  *                    pendingCaptures, promoted, turnCompleted, totals,
  *                    capturedByColor, revision }
@@ -223,7 +223,7 @@ export class GameSession {
 
     if (replayed.outcome) {
       this.status = "over";
-      this.bus.emit("game:started", { snapshot: this.snapshot(), resumed: true });
+      this.bus.emit("game:started", { snapshot: this.snapshot(), resumed: true, moves: replayed.history });
       this.bus.emit("game:over", {
         winner: this.roleOf(replayed.outcome.winnerColor),
         winnerColor: replayed.outcome.winnerColor,
@@ -235,7 +235,7 @@ export class GameSession {
 
     this.status = "playing";
     const continuing = this.state.continuationSquare != null;
-    this.bus.emit("game:started", { snapshot: this.snapshot(), resumed: true });
+    this.bus.emit("game:started", { snapshot: this.snapshot(), resumed: true, moves: replayed.history });
     this.bus.emit("game:turn", this.#turnPayload(continuing));
     if (this.opponent.onGameStart) this.opponent.onGameStart(this);
     this.#scheduleOpponent(continuing);

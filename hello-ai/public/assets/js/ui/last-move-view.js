@@ -10,20 +10,27 @@ export class LastMoveView {
     this.currentTurn = null;
     this.counts = { white: 0, black: 0 };
 
-    bus.on("game:started", () => this.#reset());
+    bus.on("game:started", (e) => this.#reset(e?.moves));
     bus.on("game:move", (move) => this.#onMove(move));
     i18n.onChange(() => this.#refreshCounterLabels());
   }
 
-  #reset() {
+  /** Clears the view, then replays `moves` (a resumed game's log) silently. */
+  #reset(moves = []) {
     this.completedTurn = null;
     this.currentTurn = null;
     this.counts = { white: 0, black: 0 };
     this.doc.querySelectorAll(".capture-counter").forEach((node) => node.remove());
+    moves.forEach((move) => this.#apply(move));
     this.#render();
   }
 
   #onMove(move) {
+    this.#apply(move);
+    this.#render();
+  }
+
+  #apply(move) {
     const { from, to, color, capturedPieces = [], pendingCaptures = [], turnCompleted, capturedByColor } = move;
 
     if (!this.currentTurn || this.currentTurn.mover !== color) {
@@ -43,11 +50,9 @@ export class LastMoveView {
       });
     });
 
-    this.#render();
     if (turnCompleted) {
       this.completedTurn = this.currentTurn;
       this.currentTurn = null;
-      this.#render();
     }
   }
 

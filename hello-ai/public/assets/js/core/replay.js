@@ -127,7 +127,11 @@ export function replay(ruleset = DEFAULT_RULESET, log = []) {
       to: move.to,
       captures: result.captures.length,
       promoted: result.promoted,
-      keepTurn: result.keepTurn
+      keepTurn: result.keepTurn,
+      capturedPieces: result.capturedPieces,
+      pendingCaptures: state.pendingCaptures.slice(),
+      turnCompleted: !result.keepTurn,
+      capturedByColor: { ...captured }
     });
   }
 
