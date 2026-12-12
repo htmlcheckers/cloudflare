@@ -10,7 +10,7 @@ export const fr = {
   vsLocal: "Contre un joueur local (bientôt)",
   vsOnline: "Contre un joueur en ligne",
   computerSettings: "Paramètres contre l'ordinateur",
-  computerNewGame: "Commencer une nouvelle partie",
+  computerNew: "Nouvelle",
   computerGamePlayer: "Joueur : {name}",
   computerGameStarted: "Commencée le {date}",
   computerUnknownDate: "Date inconnue",

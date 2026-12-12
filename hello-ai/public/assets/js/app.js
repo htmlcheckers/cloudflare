@@ -270,7 +270,7 @@ export function createApp({
     },
     onRemoveComputerGame: (id) => {
       gameStore.remove(id);
-      menu.setupComputerGame();
+      menu.showComputerGames();
     },
     onRestart: restart,
     onOnline: online ? () => { menu.clearMenu(); online.open({ onBack: () => menu.createMenu() }); } : undefined,

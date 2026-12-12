@@ -35,6 +35,7 @@ test("computer game checkpoints resume locally from the saved-games list and #ga
   });
   const doc = first.dom.window.document;
   click(first.dom, doc.getElementById("vs-computer"));
+  click(first.dom, doc.getElementById("new-computer"));
   doc.getElementById("difficulty-select").value = "hard";
   doc.getElementById("difficulty-select").dispatchEvent(new first.dom.window.Event("change", { bubbles: true }));
   click(first.dom, doc.getElementById("start-computer"));
@@ -65,6 +66,7 @@ test("computer game checkpoints resume locally from the saved-games list and #ga
   });
   const resumedDoc = resumed.dom.window.document;
   click(resumed.dom, resumedDoc.getElementById("vs-computer"));
+  click(resumed.dom, resumedDoc.getElementById("continue-computer"));
   const resumeButton = resumedDoc.querySelector(`.computer-saved-game[data-game-id="${saved.id}"] .computer-resume`);
   assert.ok(resumeButton);
   click(resumed.dom, resumeButton);
@@ -112,6 +114,7 @@ test("each new computer game gets its own record (REVIEW §3.4)", async () => {
     createAudio: () => ({ play: async () => {} })
   });
   click(dom, doc.getElementById("vs-computer"));
+  click(dom, doc.getElementById("new-computer"));
   click(dom, doc.getElementById("start-computer"));
   const store = createGameStore({ storage });
   const first = store.getLastGame();
@@ -188,6 +191,7 @@ test("full UI flow: menu → setup → start → click-move → computer reply �
   assert.ok(doc.getElementById("menu").classList.contains("menu-main"));
   click(dom, doc.getElementById("vs-computer"));
   assert.ok(doc.getElementById("menu").classList.contains("menu-setup"));
+  click(dom, doc.getElementById("new-computer"));
 
   // pick British + hard, white
   const ruleset = doc.getElementById("ruleset-select");
@@ -248,6 +252,7 @@ test("black side: board orientation class and computer opens", async () => {
   const app = createApp({ config: { version: "t", llmEndpoint: null }, doc: dom.window.document, storage, scheduler, reload: () => {}, createAudio: () => ({ play: async () => {} }) });
   const doc = dom.window.document;
   click(dom, doc.getElementById("vs-computer"));
+  click(dom, doc.getElementById("new-computer"));
   doc.getElementById("player-color-select").value = "black";
   click(dom, doc.getElementById("start-computer"));
   assert.ok(doc.getElementById("game").classList.contains("player-black"));
@@ -305,6 +310,7 @@ test("a corrupt saved computer game keeps the menu and is discarded when resumed
   });
   const doc = first.dom.window.document;
   click(first.dom, doc.getElementById("vs-computer"));
+  click(first.dom, doc.getElementById("new-computer"));
   click(first.dom, doc.getElementById("start-computer"));
   const [from, moves] = [...app.session.getLegalMoves()][0];
   app.session.tryMove(from, moves[0].to);
@@ -327,6 +333,7 @@ test("a corrupt saved computer game keeps the menu and is discarded when resumed
     createAudio: () => ({ play: async () => {} })
   });
   click(resumed.dom, resumedDoc.getElementById("vs-computer"));
+  click(resumed.dom, resumedDoc.getElementById("continue-computer"));
   click(resumed.dom, resumedDoc.querySelector(`.computer-saved-game[data-game-id="${saved.id}"] .computer-resume`));
   assert.equal(resumedApp.session.status, "idle");
   assert.ok(resumedDoc.getElementById("menu"), "the menu is still on screen");

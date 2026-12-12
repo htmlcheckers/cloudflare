@@ -10,7 +10,7 @@ export const en = {
   vsLocal: "Against local player (coming soon)",
   vsOnline: "Against online player",
   computerSettings: "Computer game setup",
-  computerNewGame: "Start a new game",
+  computerNew: "New",
   computerGamePlayer: "Player: {name}",
   computerGameStarted: "Started {date}",
   computerUnknownDate: "Date unknown",
