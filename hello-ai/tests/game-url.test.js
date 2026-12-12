@@ -294,3 +294,70 @@ test("online.resume discards an unreplayable local copy instead of blanking the 
   online.stop();
   session.dispose();
 });
+
+test("the online lobby drops finished or vanished remote games from storage, and keeps live and computer games", async () => {
+  const dom = new JSDOM(`<!doctype html><body><div id="game"></div><div id="center"></div></body>`, {
+    url: "https://game.test/",
+    pretendToBeVisual: true
+  });
+  globalThis.document = dom.window.document;
+  const doc = dom.window.document;
+  const storage = createStorage(() => memoryBackend());
+  const gameStore = createGameStore({ storage });
+  const base = { mode: "live", ruleset: "british", myColor: "white", myName: "Ann", opponentName: "Bob", seatSecret: "s".repeat(24), log: [], macs: [], rev: 1 };
+  gameStore.save({ ...base, id: "local-over", status: "over" });
+  gameStore.save({ ...base, id: "srv-over", status: "playing" });
+  gameStore.save({ ...base, id: "srv-gone", status: "playing" });
+  gameStore.save({ ...base, id: "srv-live", status: "playing" });
+  gameStore.save({ ...base, id: "cpu-over", opponentKind: "computer", status: "over" });
+
+  const { env } = await makeEnv();
+  const realFetch = workerFetch(env, { turn: {} });
+  const summaryRequests = [];
+  const fetchImpl = async (url, init) => {
+    if (/\/api\/games\/summary$/.test(String(url))) {
+      const { games } = JSON.parse(init.body);
+      summaryRequests.push(games.map((g) => g.id));
+      const answers = {
+        "srv-over": { id: "srv-over", found: true, status: "over" },
+        "srv-gone": { id: "srv-gone", found: false },
+        "srv-live": { id: "srv-live", found: true, status: "playing", turn: "white" }
+      };
+      return new Response(JSON.stringify(games.map((g) => answers[g.id]).filter(Boolean)), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return realFetch(url, init);
+  };
+
+  const bus = new EventBus();
+  const session = new GameSession({ bus, storage, scheduler: manualScheduler() });
+  const online = createOnline({
+    doc,
+    config: {},
+    session,
+    bus,
+    i18n: { language: "en", onChange() {}, t: (k) => k },
+    panel: {},
+    gameEl: doc.getElementById("game"),
+    center: doc.getElementById("center"),
+    storage,
+    fetchImpl,
+    RTC: makeFakeRtc().FakePC,
+    locationRef: dom.window.location,
+    historyRef: dom.window.history,
+    gameStore
+  });
+
+  online.open({ onBack() {} });
+  const end = Date.now() + 5000;
+  while (Date.now() < end && (gameStore.get("srv-over") || gameStore.get("srv-gone"))) {
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  assert.equal(gameStore.get("local-over"), null);
+  assert.equal(gameStore.get("srv-over"), null);
+  assert.equal(gameStore.get("srv-gone"), null);
+  assert.ok(gameStore.get("srv-live"));
+  assert.ok(gameStore.get("cpu-over"), "computer games are not part of the online lobby purge");
+  const rows = [...doc.querySelectorAll("#game .lobby-my-game")].map((row) => row.getAttribute("data-game-id") || row.dataset.gameId);
+  assert.ok(!rows.includes("local-over") && !rows.includes("srv-over") && !rows.includes("srv-gone"));
+  online.stop();
+});
