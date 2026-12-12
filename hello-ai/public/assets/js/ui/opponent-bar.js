@@ -11,6 +11,7 @@ export class OpponentBar {
     this.onPresence = onPresence;
     this.presence = null;
     this.myTurn = false;
+    this.turnMessage = "";
     this.root = null;
     this.unsubscribe = i18n.onChange ? i18n.onChange(() => this.#render()) : null;
     this.resetConnection();
@@ -73,6 +74,7 @@ export class OpponentBar {
       this.actionsEl = el("div", { class: "opponent-actions" })
     );
     if (actions) this.actionsEl.append(actions);
+    this.turnEl.textContent = this.turnMessage;
     if (boardRow && boardRow.parentElement === this.container) this.container.insertBefore(this.root, boardRow);
     else this.container.prepend(this.root);
     this.container.classList.add("has-opponent-bar");
@@ -104,7 +106,8 @@ export class OpponentBar {
   /** `myTurn` marks the header (edge highlight) when the local player is to move. */
   setTurnMessage(message, { myTurn = false } = {}) {
     this.myTurn = Boolean(myTurn);
-    if (this.turnEl) this.turnEl.textContent = message || "";
+    this.turnMessage = message || "";
+    if (this.turnEl) this.turnEl.textContent = this.turnMessage;
     this.#render();
   }
 

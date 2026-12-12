@@ -241,6 +241,24 @@ test("opponent bar reflects connection events without a claim button", () => {
   assert.equal(root.querySelector(".opponent-bar"), null);
 });
 
+test("opponent bar keeps the turn message and highlight when the game is remounted after a reconnect", () => {
+  const root = doc.createElement("div");
+  const boardRow = doc.createElement("div");
+  boardRow.id = "board-row";
+  root.appendChild(boardRow);
+  const bar = new OpponentBar({ container: root, i18n });
+  const seat = { name: "Bob", color: "black", playerName: "Ann", playerColor: "white" };
+  bar.show(seat);
+  bar.setTurnMessage("yourTurn", { myTurn: true });
+
+  bar.handleEvent({ type: "disconnected", kind: "timeout" });
+  bar.handleEvent({ type: "reconnected" });
+  bar.show(seat);
+  assert.equal(root.querySelector(".opponent-turn").textContent, "yourTurn");
+  assert.equal(root.querySelector(".opponent-bar").classList.contains("is-my-turn"), true);
+  bar.dispose();
+});
+
 test("chat header shows the opponent link state and hides it for an unknown state", () => {
   const panel = doc.createElement("section");
   panel.innerHTML = '<span id="chat-presence" hidden></span>';
