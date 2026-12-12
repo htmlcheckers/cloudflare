@@ -97,7 +97,6 @@
 .online-button { min-height: 2.4em; padding: 0 1em; }
 .online-actions .online-button { width: 100%; }
 .chat-message-system { font-size: 0.8em; opacity: 0.8; font-style: italic; text-align: center; }
-.chat-control { margin-left: 0.4em; font-size: 0.75em; }
 @media (prefers-reduced-motion: no-preference) { .menu-lobby { transition: opacity 0.15s; } }
 
 .opponent-bar { position: relative; z-index: 4; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 0.6em; width: calc(100% - 24px); box-sizing: border-box; margin: 8px 12px 0; padding: 0.35em 0.65em; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 10px; background: rgba(30, 30, 30, 0.88); color: #fff; font-size: 0.85rem; text-align: left; }

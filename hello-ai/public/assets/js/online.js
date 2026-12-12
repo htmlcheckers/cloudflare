@@ -267,11 +267,11 @@ export function createOnline({
     startRendezvous: (...args) => rendezvous.startRendezvous(...args)
   });
   const { createRemoteOpponent, createOfflineRemote, startPeerChat } = createRemoteOps({
-    state, store, session, opponentBar, panel, doc, i18n,
+    state, store, session, opponentBar, panel, i18n,
     rematch: { trackRematch, startRematch, handleRematchReady, handleRematchStart }
   });
   const { mountControls, mountGame, installRemoteControls } = createMountOps({
-    state, store, session, center, i18n, opponentBar, locationRef, historyRef, clipboard, onGameStarted
+    state, session, center, i18n, opponentBar, locationRef, historyRef, onGameStarted
   });
 
   const rendezvous = createRendezvousOps({

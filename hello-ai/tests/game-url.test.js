@@ -153,8 +153,6 @@ test("createOnline.resume restores active games, copies resume link with warning
   const bus = new EventBus();
   const session = new GameSession({ bus, storage, scheduler: manualScheduler() });
   const i18n = { language: "en", onChange() {}, t: (k) => k };
-  const copied = [];
-  let allowClipboard = true;
   const env = await makeEnv();
   let startedCount = 0;
 
@@ -172,12 +170,6 @@ test("createOnline.resume restores active games, copies resume link with warning
     RTC: makeFakeRtc().FakePC,
     locationRef: dom.window.location,
     historyRef: dom.window.history,
-    clipboard: {
-      async writeText(text) {
-        if (!allowClipboard) throw new Error("denied");
-        copied.push(text);
-      }
-    },
     gameStore,
     onGameStarted: () => { startedCount += 1; }
   });
@@ -191,25 +183,12 @@ test("createOnline.resume restores active games, copies resume link with warning
   assert.equal(session.snapshot().rev, 1);
   assert.equal(gameStore.get("active-1").seatSecret, "portableSecret");
 
-  // 2. "Copy my resume link" button and warning text are present; copies portable secret link.
-  const copyBtn = doc.getElementById("online-copy-resume");
-  const warning = doc.getElementById("online-resume-warning");
-  assert.ok(copyBtn && warning);
-  assert.equal(warning.textContent, "onlineResumeLinkWarning");
-  copyBtn.click();
-  await new Promise((r) => setTimeout(r, 10));
-  assert.deepEqual(copied, ["https://game.test/#game=active-1.portableSecret"]);
-  assert.equal(doc.querySelector(".online-notice").textContent, "onlineResumeLinkCopied");
+  // 2. The resume link and "leave and continue later" controls are gone.
+  assert.equal(doc.getElementById("online-copy-resume"), null);
+  assert.equal(doc.getElementById("online-resume-warning"), null);
+  assert.equal(doc.querySelector(".online-leave-later"), null);
 
-  // 3. Clipboard failure reveals and selects the fallback input.
-  allowClipboard = false;
-  copyBtn.click();
-  await new Promise((r) => setTimeout(r, 10));
-  assert.equal(doc.getElementById("online-resume-url").hidden, false);
-  assert.equal(doc.getElementById("online-resume-url").value, "https://game.test/#game=active-1.portableSecret");
-  assert.equal(doc.querySelector(".online-notice").textContent, "onlineCopyManual");
-
-  // 4. Game over clears #game= hash, and resuming a finished game never reopens it.
+  // 3. Game over clears #game= hash, and resuming a finished game never reopens it.
   session.finish("player", "resign");
   assert.equal(dom.window.location.hash, "");
 

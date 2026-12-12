@@ -4,19 +4,15 @@ import { isSuspiciousText, parseChatMessage, sanitizeChat } from "../net/protoco
 /**
  * Human-to-human chat on the "chat" data channel ({ send, close, onmessage, onclose }).
  * Uses the same ChatPanel as the companion bot. Incoming text is validated,
- * rate limited and screened for links and long digit runs (scam protection);
- * the player can mute or block the other side.
+ * rate limited and screened for links and long digit runs (scam protection).
  */
 export class PeerChatController {
-  constructor({ panel, i18n, doc = null, now = Date.now, randomId = () => Math.random().toString(36).slice(2, 10) }) {
+  constructor({ panel, i18n, now = Date.now, randomId = () => Math.random().toString(36).slice(2, 10) }) {
     this.panel = panel;
     this.i18n = i18n;
-    this.doc = doc;
     this.randomId = randomId;
     this.incoming = new TokenBucket({ rate: 1, burst: 5, now });
     this.channel = null;
-    this.muted = false;
-    this.blocked = false;
     this.started = false;
     this.recent = [];
   }
@@ -35,23 +31,23 @@ export class PeerChatController {
     if (first) {
       this.panel.clear();
       this.panel.activate();
+      this.panel.setForgetVisible(false);
       this.panel.setPersona(peerName);
       this.panel.onSubmit((text) => this.#send(text));
-    } else if (!this.blocked) {
+    } else {
       this.#notice(this.i18n.t("onlineReconnected"));
     }
-    this.panel.setPending(this.blocked);
+    this.panel.setPending(false);
     channel.onmessage = (raw) => this.#receive(raw);
     channel.onclose = () => {
       if (this.channel !== channel) return;
       this.channel = null;
-      if (!this.blocked) this.#notice(this.i18n.t("onlineOpponentLeft"));
+      this.#notice(this.i18n.t("onlineOpponentLeft"));
       this.panel.setPending(true);
       this.panel.setPresence("disconnected");
     };
     this.panel.setPresence("connected");
     if (first) this.#notice(this.i18n.t("onlineChatWarning"));
-    this.#mountControls();
   }
 
   /** The game link dropped: keep the log, stop sending until the next start(). */
@@ -76,25 +72,8 @@ export class PeerChatController {
   dispose() {
     this.#detachChannel();
     this.started = false;
-    if (this.controls) {
-      this.controls.mute.remove();
-      this.controls.block.remove();
-      this.controls = null;
-    }
     this.panel.setPending(true);
     this.panel.setPresence(null);
-  }
-
-  setMuted(muted) {
-    this.muted = Boolean(muted);
-    this.#refreshControls();
-  }
-
-  /** Disconnect chat for good (the game can still continue). */
-  block() {
-    this.blocked = true;
-    this.panel.setPending(true);
-    if (this.channel) this.channel.close();
   }
 
   /** What a report would carry: the last few received lines. Nothing is stored or sent here. */
@@ -108,7 +87,7 @@ export class PeerChatController {
 
   #send(text) {
     const clean = sanitizeChat(text);
-    if (!clean || this.blocked || !this.channel) return;
+    if (!clean || !this.channel) return;
     try {
       this.channel.send({ t: "msg", id: this.randomId(), text: clean });
       this.panel.addMessage(clean, "player");
@@ -119,38 +98,12 @@ export class PeerChatController {
   }
 
   #receive(raw) {
-    if (this.blocked) return;
     if (!this.incoming.take(1)) return; // flood: drop silently
     const msg = parseChatMessage(raw);
     if (!msg) return;
     this.recent.push(msg.text);
     if (this.recent.length > 20) this.recent.shift();
-    if (this.muted) return;
     this.panel.addMessage(isSuspiciousText(msg.text) ? this.i18n.t("chatFiltered") : msg.text, "computer");
     this.panel.focusIfOpen();
-  }
-
-  #mountControls() {
-    const header = this.doc && this.panel.panel && this.panel.panel.querySelector(".chat-header");
-    if (!header || this.controls) return;
-    const button = (cls, onclick) => {
-      const el = this.doc.createElement("button");
-      el.type = "button";
-      el.className = `chat-control ${cls}`;
-      el.addEventListener("click", onclick);
-      header.appendChild(el);
-      return el;
-    };
-    this.controls = {
-      mute: button("chat-mute", () => this.setMuted(!this.muted)),
-      block: button("chat-block", () => this.block())
-    };
-    this.#refreshControls();
-  }
-
-  #refreshControls() {
-    if (!this.controls) return;
-    this.controls.mute.textContent = this.i18n.t(this.muted ? "unmute" : "mute");
-    this.controls.block.textContent = this.i18n.t("block");
   }
 }

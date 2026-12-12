@@ -149,9 +149,6 @@ export const en = {
   rematchOffered: "Your opponent proposes a rematch.",
   rematchDeclined: "Rematch declined.",
   rematchFailed: "The rematch could not be started. Check your connection and try again.",
-  mute: "Mute",
-  unmute: "Unmute",
-  block: "Block",
   chatFiltered: "[message hidden: link or number]",
   onlineCopyManual: "Press Ctrl+C (or long-press the field) to copy the link.",
   onlineShare: "Share",
@@ -159,9 +156,6 @@ export const en = {
   resignYes: "Yes, resign",
   resignNo: "No, keep playing",
   onlineJoiningInvite: "Joining your friend's game…",
-  onlineCopyResumeLink: "Copy my resume link",
-  onlineResumeLinkCopied: "Resume link copied",
-  onlineResumeLinkWarning: "Anyone with this link can play your side. Keep it private.",
   onlineResumeSyncing: "Checking the saved game…",
   onlineResumeOffline: "The server could not be reached. You can continue from this device’s saved game.",
   onlineResumeWaiting: "Waiting for your opponent to reconnect. Moves are saved and synced when possible.",
@@ -177,7 +171,5 @@ export const en = {
   onlineYouAreOffline: "You are offline. Moves you make are saved on this device and sent when you reconnect.",
   onlineServerUnreachable: "The game server is not responding. Your moves stay on this device and are sent once it is back.",
   onlineMovePending: "Move pending",
-  onlineLeaveContinue: "Leave and continue later",
-  onlineLeaveContinued: "Your game is saved. It will continue when you return.",
   capturedCount: "Pieces captured: {count}"
 };

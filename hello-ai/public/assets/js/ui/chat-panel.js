@@ -58,9 +58,15 @@ export class ChatPanel {
     this.forgetHandler = handler;
   }
 
+  /** "Forget me" only applies to the companion bot, so online chat hides it. */
+  setForgetVisible(visible) {
+    if (this.forgetButton) this.forgetButton.hidden = !visible;
+  }
+
   /** Called when a game (and therefore a conversation) starts. */
   activate() {
     this.active = true;
+    this.setForgetVisible(true);
     this.center.classList.add("chat-active");
     this.toggleButton.hidden = false;
     this.setOpen(this.#shouldOpenByDefault());

@@ -36,7 +36,7 @@ function fakePanel(root) {
     clear() { this.log.length = 0; }, activate() { this.active = true; }, setPersona(n) { this.persona = n; },
     setPending(p) { this.pending = p; }, onSubmit(fn) { this.submit = fn; },
     addMessage(text, author) { this.log.push({ text, author }); }, clearInput() {}, focusIfOpen() {},
-    setPresence(state) { this.presence = state; }
+    setPresence(state) { this.presence = state; }, setForgetVisible(v) { this.forgetVisible = v; }
   });
   return panel;
 }
@@ -388,10 +388,10 @@ test("chat-open layout state follows the chat panel visibility", () => {
 
 // Toolbar behaviour is covered in tests/phase0.test.js (the mobile tools toggle was removed in R0.1).
 
-test("peer chat: validates, filters links, rate limits, mutes and blocks", async () => {
+test("peer chat: validates, filters links, rate limits and hides forget", async () => {
   const [mine, theirs] = channelPair();
   const panel = fakePanel(doc.createElement("div"));
-  const chat = new PeerChatController({ panel, i18n, doc, randomId: () => "id1" });
+  const chat = new PeerChatController({ panel, i18n, randomId: () => "id1" });
   chat.start({ channel: mine, peerName: "Bob" });
   assert.equal(panel.persona, "Bob");
   assert.ok(panel.log[0].text === "onlineChatWarning");
@@ -412,23 +412,18 @@ test("peer chat: validates, filters links, rate limits, mutes and blocks", async
   await settle(8);
   assert.ok(panel.log.filter((l) => l.author === "computer").length < 12, "flood is cut off");
   await new Promise((r) => setTimeout(r, 1300)); // let the flood limiter refill
-  const before = panel.log.length;
-  chat.setMuted(true);
-  theirs.send({ t: "msg", text: "after mute" });
+  assert.equal(panel.forgetVisible, false, "online chat hides forget me");
+  theirs.send({ t: "msg", text: "still shown" });
   await settle();
-  assert.equal(panel.log.length, before);
-  assert.ok(chat.reportPayload().messages.includes("after mute"), "muted lines can still be reported");
-  chat.block();
-  assert.equal(mine.closed, true);
-  assert.ok(panel.panel.querySelector(".chat-mute") && panel.panel.querySelector(".chat-block"), "mute and block buttons were mounted");
+  assert.equal(panel.log.at(-1).text, "still shown");
+  assert.ok(chat.reportPayload().messages.includes("still shown"), "lines can be reported");
   chat.dispose();
-  assert.equal(panel.panel.querySelector(".chat-mute"), null, "disposing chat removes its controls");
 });
 
 test("peer chat survives a reconnect: the log is kept and a reconnected line is added (REVIEW §2.5)", async () => {
   const [mine, theirs] = channelPair();
   const panel = fakePanel(doc.createElement("div"));
-  const chat = new PeerChatController({ panel, i18n, doc, randomId: () => "id2" });
+  const chat = new PeerChatController({ panel, i18n, randomId: () => "id2" });
   chat.start({ channel: mine, peerName: "Bob" });
   panel.submit("before the drop");
   await settle();

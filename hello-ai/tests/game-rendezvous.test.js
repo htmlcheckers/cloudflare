@@ -53,7 +53,7 @@ function makeRoomSide({ dom, rtc, color, name, storage, fetchImpl, seed }) {
   const bus = new EventBus();
   const session = new GameSession({ bus, scheduler: manualScheduler() });
   const panel = {
-    clear() {}, activate() {}, setPersona() {}, setPending() {}, setPresence() {}, onSubmit() {}, onForget() {},
+    clear() {}, activate() {}, setPersona() {}, setPending() {}, setPresence() {}, setForgetVisible() {}, onSubmit() {}, onForget() {},
     addMessage() {}, focusIfOpen() {}
   };
   const online = createOnline({

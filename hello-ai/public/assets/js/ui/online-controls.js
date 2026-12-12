@@ -19,41 +19,16 @@ export class OnlineControls {
     i18n,
     remote,
     onRematchAgreed = () => {},
-    onCopyResume = null,
-    onLeaveLater = null,
     schedule = defaultSchedule
   }) {
     this.container = container;
     this.i18n = i18n;
     this.remote = remote;
-    this.onCopyResume = onCopyResume;
-    this.onLeaveLater = onLeaveLater;
     this.schedule = schedule;
     this.cancelConfirm = null;
     this.notice = el("div", { class: "online-notice", role: "status", "aria-live": "polite" });
     this.actionsEl = el("div", { class: "online-actions" });
-    this.resumeEl = null;
-    this.resumeInput = null;
-    const children = [this.notice, this.actionsEl];
-    if (typeof onCopyResume === "function") {
-      this.resumeInput = el("input", {
-        id: "online-resume-url",
-        class: "online-resume-url",
-        type: "text",
-        readonly: true,
-        hidden: true,
-        "aria-label": this.#t("onlineCopyResumeLink")
-      });
-      this.resumeEl = el(
-        "div",
-        { id: "online-resume-section", class: "online-resume-section" },
-        this.#button("onlineCopyResumeLink", () => this.#copyResume(), "online-copy-resume"),
-        el("p", { id: "online-resume-warning", class: "online-resume-warning" }, this.#t("onlineResumeLinkWarning")),
-        this.resumeInput
-      );
-      children.push(this.resumeEl);
-    }
-    this.content = el("div", { id: "online-controls", class: "online-controls" }, ...children);
+    this.content = el("div", { id: "online-controls", class: "online-controls" }, this.notice, this.actionsEl);
     this.root = el(
       "details",
       { id: "online-controls-menu", class: "online-controls-menu" },
@@ -62,22 +37,6 @@ export class OnlineControls {
     );
     container.appendChild(this.root);
     this.showIdle();
-  }
-
-  async #copyResume() {
-    if (!this.onCopyResume) return;
-    const result = await this.onCopyResume();
-    if (!result) return;
-    if (result.copied) {
-      if (this.resumeInput) this.resumeInput.hidden = true;
-      this.setNotice("onlineResumeLinkCopied");
-    } else if (result.url && this.resumeInput) {
-      this.resumeInput.value = result.url;
-      this.resumeInput.hidden = false;
-      this.resumeInput.focus();
-      this.resumeInput.select();
-      this.setNotice("onlineCopyManual");
-    }
   }
 
   #t(key) {
@@ -102,17 +61,13 @@ export class OnlineControls {
   }
 
   showIdle() {
-    const actions = [
+    this.#setActions(
       this.#button("resign", () => this.#askResign(), "online-resign"),
       this.#button("offerDraw", () => {
         this.remote.offerDraw();
         this.setNotice("onlineDrawSent");
       }, "online-draw")
-    ];
-    if (typeof this.onLeaveLater === "function") {
-      actions.push(this.#button("onlineLeaveContinue", () => this.onLeaveLater(), "online-leave-later"));
-    }
-    this.#setActions(...actions);
+    );
   }
 
   /** First click on Resign: ask "Resign the game?" and revert by itself after a few seconds. */
@@ -148,7 +103,6 @@ export class OnlineControls {
   /** Remove the game buttons once the game is over (rematch is offered by the overlay). */
   gameOver() {
     this.#setActions();
-    if (this.resumeEl) this.resumeEl.hidden = true;
     this.root.open = false;
   }
 

@@ -201,7 +201,6 @@ export function createApp({
     log: byId("chat-log"),
     personaLabel: byId("chat-persona"),
     aiBadge: byId("chat-ai-badge"),
-    forgetButton: byId("chat-forget"),
     form: byId("chat-form"),
     input: byId("chat-input"),
     sendButton: byId("chat-send"),

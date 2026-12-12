@@ -8,7 +8,7 @@ import { mac as makeMoveMac } from "../net/crypto-suite.js";
 /**
  * Builds the remote opponent objects. `rematch` holds the rematch handlers from createRematchOps.
  */
-export function createRemoteOps({ state, store, session, opponentBar, panel, doc, i18n, rematch }) {
+export function createRemoteOps({ state, store, session, opponentBar, panel, i18n, rematch }) {
   const { trackRematch, startRematch, handleRematchReady, handleRematchStart } = rematch;
 
   function readPendingMoves(gameId) {
@@ -148,7 +148,7 @@ export function createRemoteOps({ state, store, session, opponentBar, panel, doc
 
   // One chat controller per game: a reconnect re-attaches the new channel and keeps the conversation (REVIEW §2.5).
   function startPeerChat(channels, peerName) {
-    if (!state.chat) state.chat = new PeerChatController({ panel, i18n, doc });
+    if (!state.chat) state.chat = new PeerChatController({ panel, i18n });
     state.chat.start({ channel: channels.chat, peerName });
     state.chat.setPresence(opponentBar.connectionState);
   }

@@ -149,9 +149,6 @@ export const fr = {
   rematchOffered: "Votre adversaire propose une revanche.",
   rematchDeclined: "Revanche refusée.",
   rematchFailed: "La revanche n’a pas pu démarrer. Vérifiez votre connexion et réessayez.",
-  mute: "Masquer",
-  unmute: "Réafficher",
-  block: "Bloquer",
   chatFiltered: "[message masqué : lien ou numéro]",
   onlineCopyManual: "Appuyez sur Ctrl+C (ou maintenez appuyé sur le champ) pour copier le lien.",
   onlineShare: "Partager",
@@ -159,9 +156,6 @@ export const fr = {
   resignYes: "Oui, abandonner",
   resignNo: "Non, continuer",
   onlineJoiningInvite: "Connexion à la partie de votre ami…",
-  onlineCopyResumeLink: "Copier mon lien de reprise",
-  onlineResumeLinkCopied: "Lien de reprise copié",
-  onlineResumeLinkWarning: "Toute personne disposant de ce lien peut jouer votre camp. Gardez-le privé.",
   onlineResumeSyncing: "Vérification de la partie enregistrée…",
   onlineResumeOffline: "Le serveur est inaccessible. Vous pouvez continuer depuis la partie enregistrée sur cet appareil.",
   onlineResumeWaiting: "En attente de la reconnexion de votre adversaire. Les coups sont enregistrés et synchronisés dès que possible.",
@@ -177,7 +171,5 @@ export const fr = {
   onlineYouAreOffline: "Vous êtes hors ligne. Les coups joués sont enregistrés sur cet appareil et envoyés à la reconnexion.",
   onlineServerUnreachable: "Le serveur de jeu ne répond pas. Vos coups restent sur cet appareil et sont envoyés dès son retour.",
   onlineMovePending: "Coup en attente",
-  onlineLeaveContinue: "Quitter et continuer plus tard",
-  onlineLeaveContinued: "Votre partie est enregistrée. Elle reprendra à votre retour.",
   capturedCount: "Pièces capturées : {count}"
 };
