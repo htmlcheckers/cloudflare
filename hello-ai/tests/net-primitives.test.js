@@ -132,7 +132,7 @@ test("a listing names its room and claim together, or neither", async () => {
 
 test("quick match takes room listings only through the room join", async () => {
   const roomListing = { owner: "owner1", id: "abc12345", room: "room1234", claim: "c".repeat(16), ruleset: "british", exp: 2 };
-  const node = Object.create(OnlineNode.prototype);
+  const node = new OnlineNode({ suite: {}, api: {}, connectors: {}, clock: { now: () => 0, after: () => () => {} } });
   node.identity = { id: "me" };
   node.mesh = { listings: () => [roomListing] };
   await assert.rejects(node.quickMatch({ ruleset: "british" }), /none-available/, "no room join supplied: skipped");
