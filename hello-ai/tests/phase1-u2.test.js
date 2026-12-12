@@ -42,7 +42,7 @@ test("remote turns say whose turn it is and local games keep their colour wordin
   let headerMessage = "";
   remote.presenter.setOpponentBar({ setTurnMessage: (message) => { headerMessage = message; } });
   remote.presenter.refreshTurn();
-  assert.equal(headerMessage, 'waitingFor{"name":"Bob"}');
+  assert.equal(headerMessage, 'opponentTurn{"name":"Bob"}');
   assert.equal(messages.textContent, "");
 
   remote.presenter.session.isHumanTurn = () => true;

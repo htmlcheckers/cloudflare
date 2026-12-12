@@ -106,7 +106,7 @@ export const fr = {
   onlineConnectionDisconnected: "Déconnecté",
   onlineGameActions: "Actions de la partie",
   yourTurn: "À vous de jouer",
-  waitingFor: "En attente de {name}…",
+  opponentTurn: "Tour de {name}",
   onlineYou: "(vous)",
   onlineInviteLabel: "Collez un lien d'invitation",
   onlineInviteJoin: "Rejoindre avec le lien",

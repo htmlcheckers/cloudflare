@@ -10,6 +10,7 @@ export class OpponentBar {
     this.i18n = i18n;
     this.onPresence = onPresence;
     this.presence = null;
+    this.myTurn = false;
     this.root = null;
     this.unsubscribe = i18n.onChange ? i18n.onChange(() => this.#render()) : null;
     this.resetConnection();
@@ -100,8 +101,11 @@ export class OpponentBar {
     this.#render();
   }
 
-  setTurnMessage(message) {
+  /** `myTurn` marks the header (edge highlight) when the local player is to move. */
+  setTurnMessage(message, { myTurn = false } = {}) {
+    this.myTurn = Boolean(myTurn);
     if (this.turnEl) this.turnEl.textContent = message || "";
+    this.#render();
   }
 
   handleEvent(event) {
@@ -129,6 +133,7 @@ export class OpponentBar {
     this.#notifyPresence();
     if (!this.root) return;
     this.root.dataset.connection = this.connectionState;
+    this.root.classList.toggle("is-my-turn", this.myTurn === true);
     this.colorEl.textContent = this.#t(this.color);
     this.nameEl.textContent = this.name;
     this.playerColorEl.textContent = this.#t(this.playerColor);

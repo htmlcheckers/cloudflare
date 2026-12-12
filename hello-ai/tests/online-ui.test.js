@@ -225,8 +225,11 @@ test("opponent bar reflects connection events without a claim button", () => {
   );
   assert.ok(root.querySelector(".opponent-piece-black"));
   assert.equal(root.querySelector(".opponent-bar").dataset.connection, "connected");
-  bar.setTurnMessage('waitingFor{"name":"Bob"}');
-  assert.equal(root.querySelector(".opponent-turn").textContent, 'waitingFor{"name":"Bob"}');
+  bar.setTurnMessage('opponentTurn{"name":"Bob"}');
+  assert.equal(root.querySelector(".opponent-turn").textContent, 'opponentTurn{"name":"Bob"}');
+  assert.equal(root.querySelector(".opponent-bar").classList.contains("is-my-turn"), false);
+  bar.setTurnMessage("yourTurn", { myTurn: true });
+  assert.equal(root.querySelector(".opponent-bar").classList.contains("is-my-turn"), true);
 
   bar.handleEvent({ type: "disconnected", kind: "timeout" });
   assert.equal(root.querySelector(".opponent-bar").dataset.connection, "reconnecting");

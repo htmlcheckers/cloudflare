@@ -113,6 +113,7 @@
 .opponent-name,
 .opponent-player-name { max-width: 12em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .opponent-vs { opacity: 0.7; }
+.opponent-bar.is-my-turn { border-color: rgba(98, 216, 121, 0.9); box-shadow: 0 0 0 1px rgba(98, 216, 121, 0.45); }
 .opponent-turn { max-width: 12em; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
 .opponent-turn:not(:empty)::before { content: "·"; margin-right: 0.35em; }
 .opponent-connection-dot { width: 0.55em; height: 0.55em; border-radius: 50%; background: #62d879; }

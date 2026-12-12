@@ -114,7 +114,9 @@ export class GamePresenter {
     const session = this.session;
     if (session.status !== "playing") return;
     let message = "";
+    let myTurn = false;
     if (session.isHumanTurn()) {
+      myTurn = true;
       const legal = session.getLegalMoves();
       this.boardView.setInteractive({
         movable: [...legal.keys()],
@@ -130,13 +132,13 @@ export class GamePresenter {
       if (session.frozen) {
         message = this.i18n.t("gameFrozen");
       } else if (session.opponentKind === "remote") {
-        message = this.i18n.t("waitingFor", {
+        message = this.i18n.t("opponentTurn", {
           name: session.opponent.peerName || this.i18n.t("onlineOpponent")
         });
       }
     }
     if (session.opponentKind === "remote" && this.opponentBar) {
-      this.opponentBar.setTurnMessage(message);
+      this.opponentBar.setTurnMessage(message, { myTurn });
       this.messagesEl.textContent = "";
     } else {
       this.messagesEl.textContent = message;
