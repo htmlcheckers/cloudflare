@@ -1,9 +1,9 @@
-// Game room WebSocket (WEBSOCKET_SIGNALING_PROPOSAL §6). The socket is a change notifier:
-// the server says "something changed" and GameRendezvous syncs over REST. Only the reply
-// to `hello` carries a snapshot.
+// Game room WebSocket (WEBSOCKET_SIGNALING_PROPOSAL §6). The server says "something changed"
+// and GameRendezvous syncs over REST. Signaling frames (`sig`) travel over the socket both ways;
+// REST stays the fallback. Only the reply to `hello` carries a snapshot.
 
-/** Server messages that mean "sync now". */
-export const ROOM_NOTICES = new Set(["sig", "tail", "peer", "over", "changed"]);
+/** Server messages that mean "sync now". `sig` is handled by its own path. */
+export const ROOM_NOTICES = new Set(["tail", "peer", "over", "changed"]);
 
 const HELLO_TIMEOUT_MS = 8000;
 
@@ -24,6 +24,7 @@ export class RoomSocket {
     this.onClose = onClose;
     this.socket = null;
     this.closed = false;
+    this.ready = false;
   }
 
   /** Resolves with the room snapshot (the `state` reply) once the server accepted the seat. */
@@ -51,11 +52,12 @@ export class RoomSocket {
         if (!settled) {
           if (message.t !== "state" || !message.snapshot || typeof message.snapshot !== "object") return;
           settled = true;
+          this.ready = true;
           clearTimeout(timer);
           resolve(message.snapshot);
           return;
         }
-        if (ROOM_NOTICES.has(message.t)) this.onMessage(message);
+        if (message.t === "sig" || ROOM_NOTICES.has(message.t)) this.onMessage(message);
       });
       socket.addEventListener("error", () => fail(new Error("websocket-failed")));
       socket.addEventListener("close", () => {
@@ -72,10 +74,23 @@ export class RoomSocket {
     });
   }
 
+  /** Sends one frame on the ready socket. Returns false when it cannot, so the caller can use REST. */
+  send(message) {
+    const socket = this.socket;
+    if (this.closed || !this.ready || !socket || socket.readyState !== 1) return false;
+    try {
+      socket.send(JSON.stringify(message));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   /** Leaves the room: `bye` lets the server release the seat's presence at once. */
   close() {
     if (this.closed) return;
     this.closed = true;
+    this.ready = false;
     const socket = this.socket;
     this.socket = null;
     if (!socket) return;

@@ -35,7 +35,9 @@ test("everything except session and keys needs a valid token", async () => {
     assert.equal((await call(path, { method: "POST", body: "{}", headers: { Authorization: "Bearer a.b.9999999999999.c" } })).status, 401);
   }
   const peer = await newPeer(env, keys);
-  const tampered = peer.client.token.replace(/.$/, (c) => (c === "A" ? "B" : "A"));
+  // Change a signature character that carries all 6 bits; the last one has 2 padding bits and may not change the signature.
+  const at = peer.client.token.length - 2;
+  const tampered = peer.client.token.slice(0, at) + (peer.client.token[at] === "A" ? "B" : "A") + peer.client.token.slice(at + 1);
   assert.equal((await call("/api/bootstrap/join", { method: "POST", body: "{}", headers: { Authorization: `Bearer ${tampered}` } })).status, 401);
   assert.equal((await call("/api/bootstrap/join", { method: "POST", body: "{}", headers: { Authorization: `Bearer ${peer.client.token}` } })).status, 200);
   // expired

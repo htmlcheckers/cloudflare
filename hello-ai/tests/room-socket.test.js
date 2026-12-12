@@ -46,7 +46,15 @@ function manualClock() {
   };
 }
 
-function rendezvous({ wsEnabled = true, WebSocketCtor, games, clock = manualClock() } = {}) {
+function rendezvous({
+  wsEnabled = true,
+  WebSocketCtor,
+  games,
+  suite = { async verifyCert() { return null; }, sharedKey() {} },
+  connector = { offer() {}, answer() {} },
+  seat = "white",
+  clock = manualClock()
+} = {}) {
   const calls = { sync: 0, errors: [], snapshots: [] };
   const rv = new GameRendezvous({
     games: {
@@ -54,11 +62,11 @@ function rendezvous({ wsEnabled = true, WebSocketCtor, games, clock = manualCloc
       async signal() { return { n: 1 }; },
       ...games
     },
-    suite: { async verifyCert() { return null; }, sharedKey() {} },
+    suite,
     identity: { id: "me-identity-01", cert: "CERT" },
-    connector: { offer() {}, answer() {} },
+    connector,
     id: ID,
-    seat: "white",
+    seat,
     secret: SECRET,
     clock,
     api,
@@ -218,5 +226,116 @@ test("a connected game closes the room socket with bye", async () => {
   rv.kick();
   await flush();
   assert.equal(sockets.length, 1, "a connected game opens no new socket");
+  rv.stop();
+});
+
+// Signaling over the room socket: a fake suite that "encrypts" by prefixing, and a peer that is "PEER_CERT".
+const PEER = { id: "peer-identity-01", ap: "PEER_AP" };
+const CRYPTO = {
+  async verifyCert(cert) { return cert === "PEER_CERT" ? { id: PEER.id, ap: PEER.ap } : null; },
+  sharedKey() { return "KEY"; },
+  randomId() { return "offer-cid-0001"; },
+  async encrypt(key, plain) { return `BOX:${plain}`; },
+  async decrypt(key, box) { return box.slice(4); }
+};
+const PEER_SNAPSHOT = { ...SNAPSHOT, peer: { cert: "PEER_CERT", name: "Opp", lastSeenAt: 0 } };
+
+function peerEnvelope(type, cid) {
+  const payload = { v: 1, type, gameId: ID, cid, from: PEER.id, to: "me-identity-01", sdp: `${type.toUpperCase()}_SDP` };
+  return JSON.stringify({ v: 1, type, cid, box: `BOX:${JSON.stringify(payload)}` });
+}
+
+test("white sends its offer as a sig frame on the room socket, not over REST", async () => {
+  const { sockets, WebSocketCtor } = fakeSockets();
+  const signals = [];
+  const connector = { offer: async () => ({ sdp: "OFFER_SDP", finish() {}, cancel() {} }), answer() {} };
+  const { rv, calls } = rendezvous({
+    WebSocketCtor,
+    suite: CRYPTO,
+    connector,
+    games: { async signal(id, body) { signals.push(body); return { n: 1 }; } }
+  });
+  const started = rv.start();
+  sockets[0].open();
+  sockets[0].receive({ t: "state", snapshot: PEER_SNAPSHOT });
+  await started;
+  await flush();
+
+  const frames = sockets[0].sent.filter((m) => m.t === "sig");
+  assert.equal(frames.length, 1);
+  assert.equal(JSON.parse(frames[0].enc).type, "offer");
+  assert.deepEqual(signals, [], "REST signal not used while the socket is open");
+  assert.equal(calls.errors.length, 0);
+  rv.stop();
+});
+
+test("black answers a sig frame pushed by the socket and does not sync for it", async () => {
+  const { sockets, WebSocketCtor } = fakeSockets();
+  const answered = [];
+  const connector = {
+    offer() {},
+    async answer(peerId, sdp) {
+      answered.push([peerId, sdp]);
+      return { sdp: "ANSWER_SDP", channels: new Promise(() => {}), cancel() {} };
+    }
+  };
+  const item = { n: 5, enc: peerEnvelope("offer", "offer-cid-0001") };
+  let syncs = 0;
+  const { rv } = rendezvous({
+    WebSocketCtor,
+    suite: CRYPTO,
+    connector,
+    seat: "black",
+    games: { async sync() { syncs++; return { ...PEER_SNAPSHOT, signals: [item] }; } }
+  });
+  const started = rv.start();
+  sockets[0].open();
+  sockets[0].receive({ t: "state", snapshot: PEER_SNAPSHOT });
+  await started;
+  await flush();
+
+  sockets[0].receive({ t: "sig", n: 5, enc: item.enc });
+  await flush();
+  await flush();
+  assert.deepEqual(answered, [[PEER.id, "OFFER_SDP"]]);
+  assert.equal(syncs, 0, "a pushed signal is handled without a REST sync");
+  const answers = sockets[0].sent.filter((m) => m.t === "sig");
+  assert.equal(answers.length, 1);
+  assert.equal(JSON.parse(answers[0].enc).type, "answer");
+
+  // A later sync returns the same mailbox item: it is recognised and not answered twice.
+  sockets[0].receive({ t: "changed" });
+  await flush();
+  await flush();
+  assert.equal(syncs, 1);
+  assert.deepEqual(answered, [[PEER.id, "OFFER_SDP"]]);
+  rv.stop();
+});
+
+test("with no ready socket the signal goes over REST", async () => {
+  const { sockets, WebSocketCtor } = fakeSockets();
+  const signals = [];
+  const connector = { offer: async () => ({ sdp: "OFFER_SDP", finish() {}, cancel() {} }), answer() {} };
+  const { rv } = rendezvous({
+    WebSocketCtor,
+    suite: CRYPTO,
+    connector,
+    games: { async signal(id, body) { signals.push(body); return { n: 1 }; } }
+  });
+  const started = rv.start();
+  const ws = sockets[0];
+  ws.open();
+  const send = ws.send.bind(ws);
+  ws.send = (text) => {
+    if (text.includes('"sig"')) throw new Error("socket send failed");
+    send(text);
+  };
+  ws.receive({ t: "state", snapshot: PEER_SNAPSHOT });
+  await started;
+  await flush();
+
+  assert.equal(signals.length, 1);
+  assert.equal(signals[0].seat, "white");
+  assert.equal(JSON.parse(signals[0].enc).type, "offer");
   rv.stop();
 });

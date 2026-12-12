@@ -202,14 +202,15 @@ export class GameRendezvous {
     }
   }
 
-  // Room socket (WEBSOCKET_SIGNALING_PROPOSAL §6): the server pushes "something changed" and we
-  // answer with a REST sync. A blocked or dropped socket only costs the push, not the polling.
+  // Room socket (WEBSOCKET_SIGNALING_PROPOSAL §6): signals go over the socket when it is open,
+  // the server pushes "something changed" and we answer with a REST sync. A blocked or dropped
+  // socket only costs the push, not the polling.
   async #openRoom() {
     if (!this.wsEnabled || this.stopped || this.connected || this.room || this.wsFailures >= MAX_ROOM_SOCKET_FAILURES) return false;
     const room = new RoomSocket({
       api: this.api,
       WebSocketCtor: this.WebSocketCtor,
-      onMessage: () => this.#requestPoll(room),
+      onMessage: (message) => this.#onRoomMessage(room, message),
       onClose: () => this.#roomDropped(room)
     });
     this.room = room;
@@ -264,6 +265,22 @@ export class GameRendezvous {
     } finally {
       this.#endSync();
     }
+  }
+
+  #onRoomMessage(room, message) {
+    if (message.t !== "sig") return this.#requestPoll(room);
+    this.#onRoomSignal(room, message).catch((error) => this.#error(error));
+  }
+
+  // A pushed signal is the same mailbox item a sync returns, so it goes through the same dedupe.
+  // Without a verifiable peer record the sync path handles it instead.
+  async #onRoomSignal(room, message) {
+    if (this.room !== room || this.stopped || this.connected) return;
+    const peer = this.snapshot && this.snapshot.peer;
+    if (!peer || !Number.isInteger(message.n) || typeof message.enc !== "string") return this.#requestPoll(room);
+    if (this.seenSignals.has(message.n)) return;
+    this.#rememberSignal(message.n);
+    await this.#receiveSignal({ n: message.n, enc: message.enc }, { ...peer, lastSeenAt: this.clock.now() });
   }
 
   #requestPoll(room) {
@@ -421,6 +438,8 @@ export class GameRendezvous {
     }), aad(this.id, this.identity.id, peer.id, type, cid));
     if (this.stopped) return;
     const enc = JSON.stringify({ v: 1, type, cid, box });
+    // The server stores a socket signal in the same mailbox as REST, so the peer still gets it on sync.
+    if (this.room && this.room.send({ t: "sig", enc })) return;
     await this.games.signal(this.id, { seat: this.seat, secret: this.secret, enc });
   }
 
