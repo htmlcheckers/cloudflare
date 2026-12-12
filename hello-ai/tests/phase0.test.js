@@ -35,11 +35,7 @@ test("ICE provider setting and docs agree (production uses metered)", () => {
   assert.equal(value("wrangler.jsonc"), "metered");
   assert.equal(value("wrangler.online.snippet.jsonc"), value("wrangler.jsonc"), "snippet drifted from wrangler.jsonc");
   const stale = [
-    ["ONLINE_README.md", /remains `ICE_PROVIDER=stun`/],
-    ["docs/turn-provider.md", /leaves the kill switch at/],
-    ["CHANGELOG_ONLINE.md", /provider remains off/],
-    ["README.md", /uses public STUN, not TURN/],
-    ["MULTIPLAYER_IMPROVEMENT_PLAN.md", /production remains on `ICE_PROVIDER=stun`/]
+    ["README.md", /uses public STUN, not TURN/]
   ];
   for (const [file, pattern] of stale) {
     if (existsSync(join(root, file))) assert.doesNotMatch(read(file), pattern, `${file} still describes the old STUN-only default`);

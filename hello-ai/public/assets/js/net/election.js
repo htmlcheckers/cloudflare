@@ -14,7 +14,6 @@ export function lotteryValue(peerId, shard, epoch) {
 /**
  * Anchor election, layer 1 (ranking). Pure functions: no DOM, no network.
  * Every node that has seen the same candidate records computes the same order.
- * See WEBSOCKET_SIGNALING_PROPOSAL.md section 5.4.
  */
 export const ELECTION_DEFAULTS = Object.freeze({
   uptimeFullMs: 10 * 60 * 1000,

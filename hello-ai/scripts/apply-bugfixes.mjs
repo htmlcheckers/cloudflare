@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Applies BUGFIX_PLAN.md items 3, 5, 6 and 7 with small exact-match edits.
+// Applies bugfix items 3, 5, 6 and 7 with small exact-match edits.
 //   node scripts/apply-bugfixes.mjs <repo-root> [--check]
 // All anchors are verified first; if any is missing or ambiguous nothing is written.
 // Running it twice is safe (already-applied edits are skipped).
