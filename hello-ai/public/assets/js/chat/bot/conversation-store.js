@@ -8,6 +8,8 @@
  * - Oldest messages are summarised in two steps: beginCompaction() hands out a
  *   ticket (a copy), commitCompaction() removes those ids only once a summary
  *   exists. A failure or a page refresh in between loses nothing.
+ * - clear() ("Forget me") bumps an epoch, so a summary that was already in
+ *   flight can never write the forgotten conversation back.
  * - Storage stays bounded even if summarising never succeeds (hard limits).
  */
 const VERSION = 2;
@@ -45,6 +47,7 @@ export class ConversationStore {
     this.legacyKey = legacyKey;
     this.limits = { ...DEFAULT_LIMITS, ...limits };
     this.inFlight = null; // Set of message ids currently being summarised
+    this.epoch = 0; // bumped by clear(): tickets from an older epoch are void
 
     const loaded = this.#load();
     this.state = loaded.state;
@@ -129,12 +132,15 @@ export class ConversationStore {
     return {
       ids: [...this.inFlight],
       messages: batch.map(({ role, content }) => ({ role, content })),
-      previousSummary: this.state.summary
+      previousSummary: this.state.summary,
+      epoch: this.epoch
     };
   }
 
   /** Success path: replace the batch by the new summary, then persist. */
   commitCompaction(ticket, summary) {
+    // The conversation was cleared ("Forget me") while the summary was being written.
+    if (ticket.epoch !== undefined && ticket.epoch !== this.epoch) return false;
     this.inFlight = null;
     const text = String(summary || "").trim().slice(0, this.limits.maxSummaryChars);
     if (!text) return false;
@@ -146,11 +152,14 @@ export class ConversationStore {
   }
 
   /** Failure path: keep everything exactly as it was. */
-  abortCompaction() {
+  abortCompaction(ticket = null) {
+    if (ticket && ticket.epoch !== undefined && ticket.epoch !== this.epoch) return;
+    if (ticket && (!this.inFlight || ticket.ids.some((id) => !this.inFlight.has(id)))) return;
     this.inFlight = null;
   }
 
   clear() {
+    this.epoch++;
     this.inFlight = null;
     this.state = { v: VERSION, seq: 0, summary: "", lastActivityAt: 0, messages: [] };
     this.storage.remove(this.key);
@@ -166,19 +175,16 @@ export class ConversationStore {
   }
 
   #save() {
-    const write = () => this.storage.set(this.key, JSON.stringify(this.state));
+    const write = () => this.storage.set(this.key, JSON.stringify(this.state)) !== false;
     try {
-      write();
+      if (write()) return;
     } catch {
-      // Quota exceeded: halve the hot window and retry once.
-      const { messages } = this.state;
-      this.state.messages = messages.slice(Math.floor(messages.length / 2));
-      try {
-        write();
-      } catch {
-        /* storage unavailable: memory-only for this session */
-      }
+      // Some storage adapters report quota errors by throwing instead of false.
     }
+    // Quota exceeded: halve the hot window and retry once.
+    const { messages } = this.state;
+    this.state.messages = messages.slice(Math.floor(messages.length / 2));
+    try { write(); } catch { /* storage unavailable: memory-only for this session */ }
   }
 
   #load() {

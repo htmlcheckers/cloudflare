@@ -58,7 +58,9 @@ export class LlmClient {
    * @returns {Promise<string|null>}
    */
   async summarize({ messages = [], previousSummary = "" }) {
-    if (!this.endpoint || !this.fetchImpl || messages.length === 0) return null;
+    const firstUser = messages.findIndex((message) => message && message.role === "user");
+    if (!this.endpoint || !this.fetchImpl || firstUser < 0) return null;
+    messages = messages.slice(firstUser);
     try {
       const data = await this.#post({
         action: "historic",

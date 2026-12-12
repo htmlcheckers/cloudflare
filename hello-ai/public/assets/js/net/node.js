@@ -58,12 +58,22 @@ export class OnlineNode {
     this.pendingAnchorSocket = null;
     this.anchorResignTimer = null;
     this.successionTimers = new Map();
+    this.listingSeenAt = new Map();
     this.anchorRetryAt = 0;
     this.starting = null;
   }
 
   get id() {
     return this.identity ? this.identity.id : null;
+  }
+
+  #rememberListings(listings) {
+    const now = this.clock.now();
+    for (const listing of listings) {
+      if (listing && typeof listing.id === "string" && !this.listingSeenAt.has(listing.id)) {
+        this.listingSeenAt.set(listing.id, now);
+      }
+    }
   }
 
   async start() {
@@ -86,6 +96,7 @@ export class OnlineNode {
         onAnchorCall: (call) => this.#onAnchorCall(call),
         onServerRelay: (envelope) => this.socket?.role === "anchor" ? this.socket.relay(envelope) : false,
         onChange: (listings) => {
+          this.#rememberListings(listings);
           this.onListings(listings);
           this.#refreshStatus();
           if (this.socket && this.socket.role === "joiner" && this.mesh.degree > 0) {
@@ -408,10 +419,11 @@ export class OnlineNode {
    * (supplied by the caller). Listings without a room cannot be joined.
    */
   async quickMatch({ ruleset = null, joinRoom = null } = {}) {
-    const candidates = this.mesh
-      .listings()
+    const listings = this.mesh.listings();
+    this.#rememberListings(listings);
+    const candidates = listings
       .filter((l) => l.owner !== this.identity.id && l.room !== undefined && (!ruleset || l.ruleset === ruleset))
-      .sort((a, b) => a.exp - b.exp);
+      .sort((a, b) => (this.listingSeenAt.get(a.id) ?? a.exp) - (this.listingSeenAt.get(b.id) ?? b.exp));
     for (const listing of joinRoom ? candidates : []) {
       try {
         return await joinRoom(listing);

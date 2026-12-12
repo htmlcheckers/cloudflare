@@ -96,7 +96,10 @@ test("S5 a host can push its own move while the invite is waiting, and a joiner 
     seat: "white",
     secret: hostSecret,
     baseRev: 1,
-    steps: [{ from: 18, to: 14, mac: await mac(hostSecret, id, 2, 18, 14) }]
+    steps: [
+      { from: 40, to: 33, mac: await mac(hostSecret, id, 1, 40, 33) },
+      { from: 18, to: 14, mac: await mac(hostSecret, id, 2, 18, 14) }
+    ]
   });
   assert.equal(secondMove.status, 422);
   // The server replays legal moves only (RESUMABLE_GAMES_PLAN §5.3); 18 is empty, so the out-of-turn push is refused.

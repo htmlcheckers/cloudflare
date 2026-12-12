@@ -86,7 +86,12 @@ export async function serveChatBot(request, env) {
     if (request.method !== 'POST') return respond({ error: 'method' }, 405, { Allow: 'POST, OPTIONS' });
 
     let session = null;
-    if (env.SESSION_SECRET) {
+    if (!env.SESSION_SECRET) {
+        if (env.ALLOW_ANON_CHAT !== 'true') return respond({ error: 'unavailable' }, 503);
+        if (await limited(request, env, 'chat', 20, Date.now())) {
+            return respond({ error: 'slow-down' }, 429);
+        }
+    } else {
         session = await readToken(env, request, Date.now());
         if (!session) return respond({ error: 'unauthorized' }, 401);
         if (await limited(request, env, 'chat', 60, Date.now(), session.id)) {

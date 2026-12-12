@@ -103,6 +103,7 @@ export function createRemoteOps({ state, store, session, opponentBar, panel, doc
 
   function createOfflineRemote(record) {
     const { id: gameId, myColor, seatSecret } = record;
+    let macChain = Promise.resolve();
     const outbox = new MoveOutbox({
       send: () => { throw new Error("peer is not connected"); },
       push: (steps) => {
@@ -126,11 +127,12 @@ export function createRemoteOps({ state, store, session, opponentBar, panel, doc
       onTurnStart() {},
       onLocalMove({ from, to }) {
         const rev = session.state.revision;
-        const saveAndQueue = (mac) => {
-          if (mac) store.setMoveMac(gameId, rev, mac);
-          outbox.sendMove({ rev, from, to, mac }, {});
-        };
-        Promise.resolve(makeMoveMac(seatSecret, gameId, rev, from, to)).then(saveAndQueue, () => saveAndQueue(""));
+        macChain = macChain.then(async () => {
+          let moveMac = "";
+          try { moveMac = await makeMoveMac(seatSecret, gameId, rev, from, to) || ""; } catch {}
+          if (moveMac) store.setMoveMac(gameId, rev, moveMac);
+          outbox.sendMove({ rev, from, to, mac: moveMac }, {});
+        }).catch(() => {});
       },
       flushOutbox: () => outbox.flush(),
       dispose: () => outbox.close(),

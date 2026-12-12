@@ -17,6 +17,7 @@ const request = (origin) => new Request("https://worker.test/chat", {
 test("ALLOWED_ORIGINS wildcard accepts local origins", async () => {
   const response = await serveChatBot(request("http://localhost:8787"), {
     ALLOWED_ORIGINS: "*",
+    ALLOW_ANON_CHAT: "true",
     AI: { run: async () => ({ response: "hello" }) }
   });
 
@@ -27,6 +28,7 @@ test("ALLOWED_ORIGINS wildcard accepts local origins", async () => {
 test("ALLOWED_ORIGINS still restricts requests to configured origins", async () => {
   const env = {
     ALLOWED_ORIGINS: "https://hello-ai.example, https://another.example",
+    ALLOW_ANON_CHAT: "true",
     AI: { run: async () => ({ response: "hello" }) }
   };
 
@@ -59,10 +61,17 @@ function post(body, { ip = nextIp(), origin = "https://app.example", method = "P
   });
 }
 
-const env = (ai, extra = {}) => ({ ALLOWED_ORIGINS: "*", AI: ai, ...extra });
+const env = (ai, extra = {}) => ({ ALLOWED_ORIGINS: "*", AI: ai, ALLOW_ANON_CHAT: "true", ...extra });
 const userBody = (content, context = {}) => ({ messages: [{ role: "user", content }], context });
 
 // --- handler ------------------------------------------------------------------
+
+test("without SESSION_SECRET the chat is unavailable unless ALLOW_ANON_CHAT is set (503, BUGFIX_PLAN §10)", async () => {
+  const ai = fakeAi();
+  const res = await serveChatBot(post(userBody("Salut")), { ALLOWED_ORIGINS: "*", AI: ai });
+  assert.equal(res.status, 503);
+  assert.equal(ai.calls.length, 0);
+});
 
 test("GET no longer runs the model (405)", async () => {
   const ai = fakeAi();
@@ -176,7 +185,7 @@ test("ordinary messages (including game talk) still reach the model", async () =
 });
 
 test("replies that leak the prompt are replaced by an empty reply (client falls back)", async () => {
-  const ai = fakeAi("Règles : tu es un compagnon de jeu");
+  const ai = fakeAi("Rules: - You are an AI, a computer program");
   const res = await serveChatBot(post(userBody("hello")), env(ai));
   assert.deepEqual(await res.json(), { reply: "" });
 });
@@ -190,7 +199,7 @@ test("upstream failure -> 502, hanging model -> 504", async () => {
 
 test("without ALLOWED_ORIGINS only same-origin requests are accepted", async () => {
   const ai = fakeAi();
-  const e = { AI: ai };
+  const e = { AI: ai, ALLOW_ANON_CHAT: "true" };
   const same = await serveChatBot(post(userBody("hi"), { origin: "https://worker.test" }), e);
   assert.equal(same.status, 200);
   assert.equal(same.headers.get("Access-Control-Allow-Origin"), "https://worker.test");
@@ -220,7 +229,9 @@ test("sanitizeSummary / cleanReply / isUnsafeReply", () => {
   assert.equal(sanitizeSummary("a <b> c"), "a b c");
   assert.equal(cleanReply("Assistant: **Bien** joué 🎉"), "Bien joué");
   assert.ok(cleanReply("Ok. ".repeat(200)).length <= 400);
-  assert.equal(isUnsafeReply("Contexte : secret"), true);
+  assert.equal(isUnsafeReply("Rules: - You are an AI, a computer program"), true);
+  assert.equal(isUnsafeReply("Context: you are playing chess"), true);
+  assert.equal(isUnsafeReply("Contexte : secret"), false);
   assert.equal(isUnsafeReply("Un bon coup, bravo."), false);
 });
 

@@ -19,8 +19,9 @@ import { ComputerOpponent } from "./opponent.js";
  *                    capturedByColor, revision }
  *  game:turn       { turn, color, continuing, revision }
  *  game:frozen     { reason }  a sync conflict stopped move intake (see freeze)
- *  game:over       { winner, winnerColor, reason }
+ *  game:over       { winner, winnerColor, reason, resumed? }
  *                    winner is null for a draw or an aborted game;
+ *                    resumed is true when restore() re-opens an already finished game;
  *                    reason: pieces | no-moves | resign | abandon | draw | limit | desync | illegal-move
  *
  * `by` / `turn` / `winner` are roles ("player" | "computer"), never CSS classes.
@@ -90,6 +91,7 @@ export class GameSession {
   }
 
   roleOf(color) {
+    if (color == null) return null; // draw or aborted game: nobody won
     return color === this.humanColor ? "player" : "computer";
   }
 
@@ -225,7 +227,8 @@ export class GameSession {
       this.bus.emit("game:over", {
         winner: this.roleOf(replayed.outcome.winnerColor),
         winnerColor: replayed.outcome.winnerColor,
-        reason: replayed.outcome.reason
+        reason: replayed.outcome.reason,
+        resumed: true
       });
       return;
     }

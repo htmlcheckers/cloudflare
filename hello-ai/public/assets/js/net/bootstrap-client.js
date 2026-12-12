@@ -13,6 +13,9 @@ export class BootstrapClient {
     this.localNow = now;
     this.serverOffset = 0;
     this.token = null;
+    this.expiresAt = 0;
+    this.keysUsed = null;
+    this.refreshing = null;
     this.iceEntry = null;
   }
 
@@ -20,9 +23,12 @@ export class BootstrapClient {
     return this.localNow() + this.serverOffset;
   }
 
-  async request(path, { method = "POST", body, auth = true, timeoutMs = 0, keepalive = false } = {}) {
+  async request(path, { method = "POST", body, auth = true, timeoutMs = 10000, keepalive = false, _retried = false } = {}) {
     if (typeof path !== "string" || !path.startsWith("/")) throw new TypeError("path must be an absolute URL path");
     if (!Number.isFinite(timeoutMs) || timeoutMs < 0) throw new TypeError("timeoutMs must be a non-negative number");
+    if (auth && this.token && path !== "/api/session" && this.expiresAt && this.expiresAt - this.now() < 60_000) {
+      await this.#refresh();
+    }
     const headers = { "Content-Type": "application/json" };
     if (auth && this.token) headers.Authorization = `Bearer ${this.token}`;
     const controller = timeoutMs > 0 && typeof globalThis.AbortController === "function" ? new globalThis.AbortController() : null;
@@ -61,6 +67,10 @@ export class BootstrapClient {
         const midpoint = requestStartedAt + (requestFinishedAt - requestStartedAt) / 2;
         this.serverOffset = data.now - midpoint;
       }
+      if (res.status === 401 && auth && !_retried && this.keysUsed) {
+        await this.#refresh();
+        return this.request(path, { method, body, auth, timeoutMs, keepalive, _retried: true });
+      }
       if (!res.ok) {
         const code = data && typeof data.error === "string" ? data.error : `http ${res.status}`;
         const error = new Error(code);
@@ -91,9 +101,24 @@ export class BootstrapClient {
   async session({ sp, ap }) {
     const turnstileToken = this.getTurnstileToken ? await this.getTurnstileToken() : undefined;
     const data = await this.request("/api/session", { body: { sp, ap, turnstileToken }, auth: false });
+    this.keysUsed = { sp, ap };
     this.token = data.token;
+    this.expiresAt = Number.isFinite(data.expiresAt) ? data.expiresAt : 0;
     this.iceEntry = null;
     return data;
+  }
+
+  async freshToken() {
+    if (this.keysUsed && this.expiresAt && this.expiresAt - this.now() < 60_000) await this.#refresh();
+    return this.token;
+  }
+
+  async #refresh() {
+    if (!this.keysUsed) return;
+    if (!this.refreshing) {
+      this.refreshing = this.session(this.keysUsed).finally(() => { this.refreshing = null; });
+    }
+    await this.refreshing;
   }
 
   /** Fetch once per credential lifetime; a failed TURN request falls back to public STUN. */

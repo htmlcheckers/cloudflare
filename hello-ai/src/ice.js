@@ -50,7 +50,10 @@ export async function getIceServers(env, { fetch: fetchImpl = globalThis.fetch, 
   let succeeded = provider === "stun";
   try {
     let remote = [];
-    if (provider === "metered") remote = await fromMetered(env, fetchImpl);
+    if (provider === "metered") {
+      remote = await fromMetered(env, fetchImpl);
+      ttl = 3600;
+    }
     else if (provider === "cloudflare") {
       remote = await fromCloudflare(env, fetchImpl);
       ttl = 86400;

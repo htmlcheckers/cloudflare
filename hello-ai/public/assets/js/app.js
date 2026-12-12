@@ -118,6 +118,7 @@ export function createApp({
     setGameHash(computerGameId, { locationRef, historyRef });
   });
   bus.on("game:over", (result) => {
+    if (result.resumed) return; // re-opening a finished game changes nothing
     if (session.opponentKind === "computer" && computerGameId) gameStore.markOver(computerGameId, result);
   });
   let chat = null;
@@ -183,7 +184,8 @@ export function createApp({
     doc,
     messagesEl: byId("messages")
   });
-  bus.on("game:over", ({ winner }) => {
+  bus.on("game:over", ({ winner, resumed }) => {
+    if (resumed) return; // a restored finished game must not score again
     if (session.opponentKind !== "computer") return; // online results are not verified
     scores.increment(winner);
     scores.incrementForPersona(winner, chat.persona);
@@ -259,7 +261,7 @@ export function createApp({
     getPersonaChoice: () => chat.personaChoice,
     setPersonaChoice: (choice) => chat.setPersonaChoice(choice),
     getComputerGames: () => gameStore.list()
-      .filter((entry) => entry.opponentKind === "computer")
+      .filter((entry) => entry.opponentKind === "computer" && entry.status === "playing")
       .map((entry) => gameStore.get(entry.id))
       .filter(Boolean),
     onResumeComputerGame: (id) => {

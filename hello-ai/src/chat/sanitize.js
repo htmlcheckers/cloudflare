@@ -96,7 +96,7 @@ export function cleanHistoric(text) {
 
 // Replies that echo the prompt or its delimiters are discarded (the client then
 // falls back to its built-in replies).
-const LEAK = /(?:^|\s)(?:r[èe]gles|contexte)\s*:|<\/?memoire>|system prompt|instructions? syst[èe]me/i;
+const LEAK = /(?:^|\s)(?:rules|context)\s*:\s*(?:[-•]|\w+ are\b)|(?:^|\s)(?:r[èe]gles|contexte)\s*:\s*(?:[-•]|\w+ (?:sont|êtes)\b)|<\/?memoire>|system prompt|instructions? syst[èe]me/i;
 
 export function isUnsafeReply(text) {
     return LEAK.test(String(text ?? ''));
