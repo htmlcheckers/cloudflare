@@ -118,10 +118,39 @@ export class Menu {
     return select;
   }
 
-  setupComputerGame() {
+  #setupScreen(title, ...children) {
     const menu = this.doc.getElementById("menu");
     menu.classList.remove("menu-main");
     menu.classList.add("menu-setup");
+    menu.replaceChildren(el("div", { class: "menu-title" }, title), ...children);
+  }
+
+  #setupBack(handler) {
+    return el("button", { class: "submenu setup-back", id: "setup-back", type: "button", onclick: this.#click(handler) }, this.#t("back"));
+  }
+
+  /** Step 1 of "Against computer": continue a saved game (greyed when none) or start a new one. */
+  setupComputerGame() {
+    const hasGames = this.#computerGames().length > 0;
+    this.#setupScreen(
+      this.#t("vsComputer"),
+      el("button", { class: "menu-item menu-action", id: "continue-computer", type: "button", disabled: !hasGames, onclick: this.#click(() => this.showComputerGames()) }, this.#t("onlineContinue")),
+      el("button", { class: "menu-item menu-action", id: "new-computer", type: "button", onclick: this.#click(() => this.showNewComputerGame()) }, this.#t("computerNew")),
+      this.#setupBack(() => this.#backToMenu())
+    );
+  }
+
+  /** Saved computer games the player can continue. */
+  showComputerGames() {
+    this.#setupScreen(
+      this.#t("onlineContinue"),
+      this.#computerGamesSection(),
+      this.#setupBack(() => this.setupComputerGame())
+    );
+  }
+
+  /** Step 2 of "Against computer": play as, difficulty, variant and opponent, then start. */
+  showNewComputerGame() {
     const session = this.session;
 
     const colorSelect = this.#select(
@@ -166,25 +195,23 @@ export class Menu {
       },
       this.#t("startGame")
     );
-    const newGameSection = el("details", { class: "computer-new-game" },
-      el("summary", {}, this.#t("computerNewGame")),
+    this.#setupScreen(
+      this.#t("computerSettings"),
+      el("div", { class: "setup-control", id: "player-color-control" }, el("label", { class: "submenu", for: "player-color-select" }, this.#t("playerColor")), colorSelect),
       el("div", { class: "setup-control", id: "difficulty-control" }, el("label", { class: "submenu", for: "difficulty-select" }, this.#t("difficulty")), difficultySelect),
       el("div", { class: "setup-control", id: "ruleset-control" }, el("label", { class: "submenu", for: "ruleset-select" }, this.#t("ruleset")), rulesetSelect),
-      el("div", { class: "setup-control", id: "persona-control" }, el("label", { class: "submenu", for: "persona-select" }, this.#t("playAgainst")), personaSelect)
-    );
-
-    menu.replaceChildren(
-      el("div", { class: "menu-title" }, this.#t("computerSettings")),
-      this.#computerGamesSection(),
-      el("div", { class: "setup-control computer-play-as", id: "player-color-control" }, el("label", { class: "submenu", for: "player-color-select" }, this.#t("playerColor")), colorSelect),
-      newGameSection,
+      el("div", { class: "setup-control", id: "persona-control" }, el("label", { class: "submenu", for: "persona-select" }, this.#t("playAgainst")), personaSelect),
       startGameButton,
-      el("button", { class: "submenu setup-back", id: "setup-back", type: "button", onclick: this.#click(() => this.#backToMenu()) }, this.#t("back"))
+      this.#setupBack(() => this.setupComputerGame())
     );
   }
 
+  #computerGames() {
+    return this.getComputerGames().filter((game) => game && game.opponentKind === "computer");
+  }
+
   #computerGamesSection() {
-    const games = this.getComputerGames().filter((game) => game && game.opponentKind === "computer");
+    const games = this.#computerGames();
     const rows = games.length
       ? games.map((game) => {
           const opponent = game.persona || this.#t("computer");
@@ -289,7 +316,7 @@ export class Menu {
   #rematch() {
     if (this.session.opponentKind === "remote") return; // online rematches are agreed with the opponent
     this.setNextPersona(this.getPersona());
-    this.gameEl.querySelector("#game-over")?.remove();
+    this.presenter.closeGameOver();
     this.doc.querySelectorAll(".menu-hidden").forEach((button) => button.remove());
     this.clearMenu();
     this.session.start();

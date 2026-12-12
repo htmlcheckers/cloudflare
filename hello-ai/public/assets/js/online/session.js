@@ -73,7 +73,7 @@ export function createSessionOps({ doc, config, state, view, nodeOptions, RTC, g
       const urls = Array.isArray(server.urls) ? server.urls : [server.urls];
       return urls.some((url) => typeof url === "string" && (url.startsWith("turn:") || url.startsWith("turns:")));
     });
-    state.hideIp = false;
+    state.hideIp = state.turnAvailable;
     view.setHideIpAvailable(state.turnAvailable);
     view.setHideIp(state.hideIp);
     return node;

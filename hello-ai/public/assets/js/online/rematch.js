@@ -6,11 +6,30 @@ import { opposite, randomGameId, randomSecret } from "./util.js";
 /**
  * Rematch flow. `startRendezvous` is the rendezvous entry point owned by online.js.
  */
-export function createRematchOps({ state, session, store, opponentBar, gameEl, i18n, presenter, locationRef, historyRef, ensureGameContext, createGamesClient, startRendezvous }) {
+export function createRematchOps({ state, session, store, opponentBar, i18n, presenter, locationRef, historyRef, ensureGameContext, createGamesClient, startRendezvous }) {
   const resetRematch = () => {
     state.rematchRequested = false;
     state.rematchIncoming = false;
   };
+
+  /** Shows a failed rematch in the game-over dialog and frees its button. */
+  function showRematchFailed() {
+    resetRematch();
+    if (state.controls) state.controls.setNotice("rematchFailed");
+    if (presenter) {
+      presenter.setGameOverNotice(i18n.t("rematchFailed"));
+      presenter.setRematchLabel("");
+      presenter.disableRematch(false);
+    }
+  }
+
+  /** A rematch that cannot finish: forget its seats and tell the peer, so neither side waits forever. */
+  function abortRematch(setup) {
+    if (state.rematchSetup !== setup) return;
+    state.rematchSetup = null;
+    if (state.remote) state.remote.answerRematch(false);
+    showRematchFailed();
+  }
 
   /** Mirror rematch events into the game-over dialog (the overlay hides #online-controls). */
   function trackRematch(event) {
@@ -21,7 +40,12 @@ export function createRematchOps({ state, session, store, opponentBar, gameEl, i
         presenter.setRematchLabel(i18n.t("drawAccept"));
         presenter.disableRematch(false);
       }
+    } else if (event.type === "disconnected" && (state.rematchRequested || state.rematchIncoming || state.rematchSetup)) {
+      // A drop voids an offer that was cut off, and a rematch whose rooms were not yet linked. Free the button.
+      state.rematchSetup = null;
+      showRematchFailed();
     } else if (event.type === "rematch-declined") {
+      state.rematchSetup = null;
       resetRematch();
       if (presenter) {
         presenter.setGameOverNotice(i18n.t("rematchDeclined"));
@@ -32,9 +56,9 @@ export function createRematchOps({ state, session, store, opponentBar, gameEl, i
   }
 
   function startRematch() {
-    if (state.rematchSetup) return;
-    const overlay = gameEl.querySelector("#game-over");
-    if (overlay) overlay.remove();
+    // The game-over overlay exists only after the last game ended, so a setup still here is stale: replace it.
+    state.rematchSetup = null;
+    presenter?.closeGameOver();
     resetRematch();
     opponentBar.resetConnection();
     state.controls.setNotice("");
@@ -57,7 +81,7 @@ export function createRematchOps({ state, session, store, opponentBar, gameEl, i
       maybeCreateRematchRoom(setup);
     }).catch((error) => {
       console.warn("Could not prepare rematch:", error);
-      if (state.controls) state.controls.setNotice("onlineResumeOffline");
+      abortRematch(setup);
     });
   }
 
@@ -89,9 +113,8 @@ export function createRematchOps({ state, session, store, opponentBar, gameEl, i
       state.remote.sendRematchStart(setup.id);
       finishRematch(setup, context);
     })().catch((error) => {
-      setup.creating = false;
       console.warn("Could not create rematch room:", error);
-      if (state.controls) state.controls.setNotice("onlineResumeOffline");
+      abortRematch(setup);
     });
   }
 
@@ -106,7 +129,7 @@ export function createRematchOps({ state, session, store, opponentBar, gameEl, i
     }
     ensureGameContext().then((context) => finishRematch(setup, context)).catch((error) => {
       console.warn("Could not start rematch room:", error);
-      if (state.controls) state.controls.setNotice("onlineResumeOffline");
+      abortRematch(setup);
     });
   }
 

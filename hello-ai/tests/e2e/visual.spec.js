@@ -43,6 +43,7 @@ test("menu: main", async ({ page }) => {
 test("menu: computer setup", async ({ page }) => {
   await openMenu(page);
   await page.locator("#vs-computer").click();
+  await page.locator("#new-computer").click();
   await page.locator("#start-computer").waitFor();
   await shot(page, "menu-setup");
 });
@@ -64,6 +65,7 @@ test("menu: rules", async ({ page }) => {
 test("game: start (British, White)", async ({ page }) => {
   await openMenu(page);
   await page.locator("#vs-computer").click();
+  await page.locator("#new-computer").click();
   await page.locator("#start-computer").click();
   await expect(page.locator("#messages")).toHaveText("White's turn");
   await expect(page.locator("#game .square")).toHaveCount(64);
@@ -73,6 +75,7 @@ test("game: start (British, White)", async ({ page }) => {
 test("game: piece selected with its targets", async ({ page }) => {
   await openMenu(page);
   await page.locator("#vs-computer").click();
+  await page.locator("#new-computer").click();
   await page.locator("#start-computer").click();
   await expect(page.locator("#messages")).toHaveText("White's turn");
   await page.locator("#game .piece-white").first().click();

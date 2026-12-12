@@ -53,7 +53,13 @@ export class GamePresenter {
   dispose() {
     this.timers.forEach((timer) => clearTimeout(timer));
     this.timers.clear();
+    this.closeGameOver();
+  }
+
+  /** Removes the game-over dialog (it is attached to the document body, not to the game container). */
+  closeGameOver() {
     this.gameEl.ownerDocument.getElementById("game-over")?.remove();
+    this.#resetGameOverState();
   }
 
   /** Feedback line inside the game-over dialog (online rematch). Remembered until the next game starts. */
@@ -96,7 +102,7 @@ export class GamePresenter {
   }
 
   #onStarted({ resumed = false } = {}) {
-    if (!resumed) this.#resetGameOverState();
+    if (!resumed) this.closeGameOver();
     if (this.boardView.squares.length !== this.session.state.squares.length) {
       this.boardView.buildGrid(this.session.ruleset);
     }

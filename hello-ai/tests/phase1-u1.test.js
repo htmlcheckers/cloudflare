@@ -85,10 +85,9 @@ test("the compact lobby restores and remembers game selections", () => {
   assert.equal(root.querySelector("#lobby-ruleset").value, "british");
   assert.equal(root.querySelector("#lobby-color").value, "black");
   assert.equal(root.querySelector("#lobby-visibility").value, "private");
-  assert.ok(root.querySelector(".lobby-play"));
-  assert.ok(root.querySelector(".lobby-host"));
+  assert.ok(root.querySelector("#lobby-create-button"));
   assert.ok(root.querySelector(".lobby-invite"));
-  assert.equal(root.querySelector(".lobby-host").open, false);
+  assert.equal(root.querySelector("#lobby-create-game-screen").hidden, true);
 
   root.querySelector("#lobby-ruleset").value = "international";
   root.querySelector("#lobby-ruleset").dispatchEvent(new dom.window.Event("change"));

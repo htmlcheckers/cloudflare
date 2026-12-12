@@ -198,8 +198,6 @@ export function createOnline({
       }, "onlineFailed"),
     onCancelHost: () => run(cancelHosted, "onlineCancelFailed"),
     onWaitingTimeout: () => run(cancelHosted, "onlineCancelFailed"),
-    onQuickMatch: (ruleset) =>
-      run(async () => (await ensureNode()).quickMatch({ ruleset, joinRoom: claimRoomListing }), (error) => (error.message === "none-available" ? "onlineNoMatch" : "onlineFailed")),
     async onJoin(listing) {
       view.setJoining(listing.key);
       try {
@@ -263,7 +261,7 @@ export function createOnline({
     doc, config, state, view, nodeOptions, RTC, getTurnstileToken, trackedFetch
   });
   const { resetRematch, trackRematch, startRematch, handleRematchReady, handleRematchStart } = createRematchOps({
-    state, session, store, opponentBar, gameEl, i18n, presenter, locationRef, historyRef,
+    state, session, store, opponentBar, i18n, presenter, locationRef, historyRef,
     ensureGameContext, createGamesClient,
     // Late-bound: the rendezvous needs the remote factory, which needs rematch.
     startRendezvous: (...args) => rendezvous.startRendezvous(...args)
@@ -295,14 +293,25 @@ export function createOnline({
     createOfflineRemote, mountGame, startRendezvous, freezeOnConflict, resetRematch
   });
 
+  // Finished or vanished online games are not resumable, so they leave local storage as soon as the lobby sees them.
   async function refreshMyGames() {
     const listed = typeof store.list === "function" ? store.list() : null;
     const local = Array.isArray(listed)
       ? listed
       : (listed && Array.isArray(listed.kept) ? listed.kept : []);
     const remoteGames = local.filter((game) => game.opponentKind !== "computer");
-    view.setMyGames(remoteGames);
-    const active = remoteGames.filter((game) => game.status === "playing").slice(0, 10);
+    const remaining = [];
+    for (const game of remoteGames) {
+      if (game.status === "over") store.remove(game.id);
+      else remaining.push(game);
+    }
+    view.setMyGames(remaining);
+    // The list holds index entries without the seat secret, so the summary reads full records.
+    const active = remaining
+      .filter((game) => game.status === "playing")
+      .map((game) => store.get(game.id))
+      .filter((record) => record && record.seatSecret)
+      .slice(0, 10);
     if (!active.length) return;
     if (!state.games) {
       try {
@@ -318,23 +327,40 @@ export function createOnline({
         seat: game.myColor,
         secret: game.seatSecret
       })));
-      const merged = remoteGames.map((game) => {
+      const merged = [];
+      for (const game of remaining) {
         const summary = summaries.find((item) => item.id === game.id);
-        if (!summary || !summary.found) return game;
-        return {
+        if (!summary || !summary.found) {
+          // The server no longer has this room, so the local copy cannot be resumed.
+          if (summary) dropRemoteGame(game.id);
+          else merged.push(game);
+          continue;
+        }
+        if (summary.status === "over") {
+          dropRemoteGame(game.id, { confirm: true });
+          continue;
+        }
+        merged.push({
           ...game,
-          status: summary.status === "over" ? "over" : "playing",
+          status: "playing",
           myTurn: summary.status === "playing" && summary.turn === game.myColor,
           opponentName: summary.peer?.name && summary.peer.name !== "Opponent"
             ? summary.peer.name
             : game.opponentName,
           updatedAt: summary.lastMoveAt || game.updatedAt
-        };
-      });
+        });
+      }
       view.setMyGames(merged);
     } catch {
-      view.setMyGames(remoteGames);
+      view.setMyGames(remaining);
     }
+  }
+
+  // Removes a finished or vanished game from local storage. With confirm, the server is told this seat has seen the result.
+  function dropRemoteGame(id, { confirm = false } = {}) {
+    const record = store.get(id);
+    store.remove(id);
+    if (confirm && record) confirmFinishedGame(record);
   }
 
   function checkpointOnlineStep(entry) {
@@ -484,6 +510,11 @@ export function createOnline({
     /** Rematch button of the game-over dialog during an online game. */
     rematch() {
       if (!state.remote) return;
+      if (state.remote.lost) {
+        // The link is down, so an offer would never arrive: say so instead of waiting for nothing.
+        state.controls.setNotice("rematchFailed");
+        return;
+      }
       state.controls.setNotice("rematchWaiting");
       if (presenter) {
         presenter.setGameOverNotice(i18n.t("rematchWaiting"));

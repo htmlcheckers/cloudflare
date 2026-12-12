@@ -774,7 +774,8 @@ body {
   font-size: clamp(16px, 4vmin, 22px);
 }
 
-.menu-main #vs-computer {
+.menu-main #vs-computer,
+.menu-setup #new-computer {
   margin-top: 16px;
   padding: 14px 18px;
   border: 1px solid #fff5e3;
@@ -788,7 +789,8 @@ body {
   text-shadow: none;
 }
 
-.menu-main #vs-computer::after {
+.menu-main #vs-computer::after,
+.menu-setup #new-computer::after {
   content: "\203A";
   float: right;
   color: #713b1e;
@@ -796,14 +798,16 @@ body {
   line-height: 0.8;
 }
 
-.menu-main #vs-computer:hover {
+.menu-main #vs-computer:hover,
+.menu-setup #new-computer:hover {
   transform: translateY(-1px);
   background: #fffaf0;
   box-shadow: 0 5px 0 #c6a575, 0 9px 16px rgba(0, 0, 0, 0.28);
 }
 
 .menu-main #vs-local:disabled,
-.menu-main #vs-online:disabled {
+.menu-main #vs-online:disabled,
+.menu-setup #continue-computer {
   margin-top: 8px;
   padding: 11px 18px;
   border: 1px solid rgba(255, 255, 255, 0.2);
@@ -980,10 +984,6 @@ body {
 .computer-saved-game-actions button { min-height: 0; padding: 0.35rem 0.55rem; border: 1px solid rgba(255,255,255,0.28); border-radius: 6px; background: rgba(255,255,255,0.08); font-size: 0.76rem; line-height: 1.1; text-shadow: none; }
 .computer-saved-game-actions .computer-resume { border-color: rgba(255,245,227,0.75); background: rgba(255,245,227,0.16); }
 .computer-saved-game-actions .computer-remove { opacity: 0.72; }
-.computer-play-as { margin-top: 0.9em !important; }
-.computer-new-game { margin-top: 0.75em; padding: 0.55em 0.7em; border: 1px solid rgba(255,255,255,0.22); border-radius: 10px; background: rgba(255,255,255,0.05); }
-.computer-new-game > summary { cursor: pointer; font-weight: 700; }
-.computer-new-game[open] > summary { margin-bottom: 0.5em; }
 .computer-start-game { display: block; width: 100%; margin-top: 0.7em; }
 
 #language-select:hover,

@@ -53,7 +53,6 @@ test("My games renders turn badges and resume/remove actions", () => {
       onResumeGame: (id) => calls.push(["resume", id]),
       onRemoveGame: (id) => calls.push(["remove", id]),
       onHost() {},
-      onQuickMatch() {},
       onJoin() {},
       onJoinInvite() {},
       onRetry() {},
@@ -106,12 +105,23 @@ test("lobby view renders listings, hides my own game and reports choices", () =>
   ], "me");
   assert.equal(root.querySelectorAll(".lobby-game").length, 2);
   assert.equal(root.querySelectorAll(".lobby-join").length, 1, "no join button on my own game");
+  assert.equal(root.querySelector("#lobby-open").hidden, false, "open games shows when listings exist");
+  assert.equal(root.querySelector("#lobby-my-games-button").hidden, true, "my games hides without a game to play");
   assert.equal(root.querySelectorAll(".lobby-piece-icon").length, 2);
   assert.equal(root.querySelectorAll(".lobby-ruleset-badge").length, 2);
   assert.equal(root.querySelector(".lobby-ruleset-badge").textContent, "8x8");
   assert.match(root.querySelector(".lobby-play-color").textContent, /onlineYouPlay/);
   assert.match(root.querySelector(".lobby-play-color").textContent, /black/);
   assert.equal(root.querySelector(".lobby-your-game").textContent, "onlineYourGame");
+  view.setMyGames([{ id: "g1", status: "playing", myTurn: true, ruleset: "british", opponentName: "Bob" }]);
+  assert.equal(root.querySelector("#lobby-my-games-button").hidden, false);
+  root.querySelector("#lobby-my-games-button").click();
+  assert.equal(root.querySelector("#lobby-main-screen").hidden, true);
+  assert.equal(root.querySelector("#lobby-my-games-screen").hidden, false);
+  assert.ok(root.querySelector("#lobby-my-games .lobby-resume"));
+  root.querySelector("#lobby-return-my-games").click();
+  assert.equal(root.querySelector("#lobby-main-screen").hidden, false);
+  assert.equal(root.querySelector("#lobby-my-games-screen").hidden, true);
   assert.match(root.querySelector(".lobby-join").getAttribute("aria-label"), /Bob/);
   root.querySelector(".lobby-join").click();
   assert.deepEqual(calls.at(-1)[0], "onJoin");
@@ -128,16 +138,20 @@ test("lobby view renders listings, hides my own game and reports choices", () =>
   root.querySelector("#lobby-host").click();
   assert.deepEqual(calls.at(-1).slice(0, 2), ["onHost", { ruleset: "british", color: "white", visibility: "private" }]);
   view.setListings([], "me");
-  assert.ok(root.querySelector(".lobby-empty"));
-  assert.ok(root.querySelector(".lobby-host-shortcut"));
-  root.querySelector(".lobby-host-shortcut").click();
-  assert.equal(root.querySelector(".lobby-host").open, true);
+  assert.equal(root.querySelector("#lobby-open").hidden, false, "open games stays visible when there are none");
+  assert.equal(root.querySelector("#lobby-open .lobby-empty").textContent, "onlineNoGamesAvailable");
+  assert.equal(root.querySelector("#lobby-quick"), null, "no quick match");
+  root.querySelector("#lobby-create-button").click();
+  assert.equal(root.querySelector("#lobby-create-game-screen").hidden, false);
+  assert.equal(root.querySelector("#lobby-main-screen").hidden, true);
+  root.querySelector("#lobby-return-create-game").click();
+  assert.equal(root.querySelector("#lobby-main-screen").hidden, false);
+  root.querySelector("#lobby-create-button").click();
   view.setWaiting(true, "https://game.test/#join=abc");
   assert.equal(root.querySelector(".lobby-invite-url").value, "https://game.test/#join=abc");
   assert.ok(root.querySelector(".lobby-waiting-card"));
   assert.ok(root.querySelector(".lobby-waiting-spinner"));
   assert.equal(root.querySelector("#lobby-host").disabled, true);
-  assert.equal(root.querySelector("#lobby-quick").disabled, true);
   assert.equal(root.querySelector("#lobby-join-invite").disabled, true);
   root.querySelector("#lobby-cancel").click();
   assert.equal(calls.at(-1)[0], "onCancelHost");
@@ -470,7 +484,7 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
     const store = new Map([["onlineName", name]]);
     let started = 0;
     const online = createOnline({
-      doc, config: {}, session, bus, i18n, panel, gameEl, center,
+      doc, config: { ws: true }, session, bus, i18n, panel, gameEl, center,
       storage: { get: (k, d) => (store.has(k) ? store.get(k) : d), set: (k, v) => store.set(k, v) },
       fetchImpl: recording,
       RTC: rtc.FakePC,
@@ -488,11 +502,11 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
   try {
     A.online.open();
     await until(() => /onlineStatusSeed|onlineStatusOnline/.test(A.gameEl.querySelector(".lobby-status")?.textContent || ""), 5000, "A lobby ready");
-    await until(() => A.gameEl.querySelector("#lobby-hide-ip") && !A.gameEl.querySelector("#lobby-hide-ip").checked, 5000, "A starts with direct ICE (Hide my IP is opt-in)");
+    await until(() => A.gameEl.querySelector("#lobby-hide-ip") && A.gameEl.querySelector("#lobby-hide-ip").checked, 5000, "A starts with Hide my IP on (TURN available)");
     await new Promise((r) => setTimeout(r, 300));
     B.online.open();
     await until(() => /onlineStatusOnline/.test(B.gameEl.querySelector(".lobby-status")?.textContent || ""), 10000, "B connected");
-    await until(() => B.gameEl.querySelector("#lobby-hide-ip") && !B.gameEl.querySelector("#lobby-hide-ip").checked, 5000, "B starts with direct ICE (Hide my IP is opt-in)");
+    await until(() => B.gameEl.querySelector("#lobby-hide-ip") && B.gameEl.querySelector("#lobby-hide-ip").checked, 5000, "B starts with Hide my IP on (TURN available)");
 
     A.gameEl.querySelector("#lobby-ruleset").value = "british";
     A.gameEl.querySelector("#lobby-color").value = "white";
@@ -503,7 +517,7 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
     B.gameEl.querySelector(".lobby-join").click();
 
     await until(() => A.session.status === "playing" && B.session.status === "playing", 10000, "both games started");
-    assert.ok(rtc.created.filter((pc) => pc.channels.length === 2).every((pc) => pc.config.iceTransportPolicy === "all"), "game connections default to direct ICE");
+    assert.ok(rtc.created.filter((pc) => pc.channels.length === 2).every((pc) => pc.config.iceTransportPolicy === "relay"), "game connections relay when Hide my IP is on");
     assert.ok(rtc.created.filter((pc) => pc.channels.length === 1).every((pc) => pc.config.iceTransportPolicy === "all"), "mesh connections stay direct-capable");
     assert.equal(A.session.opponentKind, "remote");
     assert.equal(A.session.ruleset, "british");
@@ -564,6 +578,9 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
     await until(() => gameRequests.some((request) => request.url.endsWith("/api/games") && request.body.id === rematchA.id && request.status === 200), 5000, "new rematch room created");
     assert.ok(gameRequests.some((request) => request.url.endsWith(`/api/games/${rematchA.id}/sync`) && request.status === 200), "rematch credentials authenticate with the new room");
     await until(() => rtc.created.filter((pc) => pc.channels.length === 2).length >= 4, 5000, "rematch rendezvous connects");
+    const [rf, rm] = [...B.session.getLegalMoves()][0];
+    assert.equal(B.session.tryMove(rf, rm[0].to).valid, true);
+    await until(() => A.session.state.toNotation() === B.session.state.toNotation(), 5000, "A sees the first rematch move");
   } finally {
     A.online.stop(); B.online.stop();
     A.session.dispose(); B.session.dispose();
