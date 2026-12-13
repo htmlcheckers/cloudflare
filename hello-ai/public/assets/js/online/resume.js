@@ -203,12 +203,15 @@ export function createResumeOps({ state, session, store, view, locationRef, hist
     if (action.type === "conflict") freezeOnConflict();
     if (state.controls) state.controls.setNotice(notice);
     // A draw offer persisted on the server: the opponent gets the question, the offerer sees it was sent.
-    if (state.controls && server && server.drawOffer && server.status !== "over" && action.type !== "conflict") {
-      if (server.drawOffer.by === serverSeat) state.controls.setNotice("onlineDrawSent");
-      else state.controls.handle({ type: "draw-offer" });
+    let drawNotice = "";
+    if (server && server.drawOffer && server.status !== "over" && action.type !== "conflict") {
+      if (server.drawOffer.by === serverSeat) drawNotice = "onlineDrawSent";
+      else drawNotice = "drawOffered";
     }
+    if (drawNotice === "onlineDrawSent" && state.controls) state.controls.setNotice(drawNotice);
+    if (drawNotice === "drawOffered" && state.controls) state.controls.handle({ type: "draw-offer" });
     if (context && server.status !== "over" && nextRecord.status !== "over" && action.type !== "conflict") {
-      startRendezvous(nextRecord, serverSeat, context, server, notice);
+      startRendezvous(nextRecord, serverSeat, context, server, drawNotice || notice);
     }
     return { ok: true, id };
   }
