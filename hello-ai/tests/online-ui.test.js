@@ -386,6 +386,40 @@ test("chat-open layout state follows the chat panel visibility", () => {
   assert.equal(overlayPanel.hidden, false, "the chat toggle opens the overlay on short mobile screens");
 });
 
+test("small screens: a tap outside the chat closes it, but not inside or on the toggle; minimize closes it", () => {
+  const center = doc.createElement("div");
+  const toggleButton = doc.createElement("button");
+  const minimizeButton = doc.createElement("button");
+  const panel = doc.createElement("section");
+  const inner = doc.createElement("input");
+  const outside = doc.createElement("div");
+  panel.appendChild(minimizeButton);
+  panel.appendChild(inner);
+  doc.body.append(center, toggleButton, panel, outside);
+  const cleanup = () => [center, toggleButton, panel, outside].forEach((el) => el.remove());
+  const chat = new ChatPanel({
+    center, toggleButton, panel, minimizeButton, log: doc.createElement("div"),
+    personaLabel: doc.createElement("span"), form: doc.createElement("form"), input: doc.createElement("input"),
+    sendButton: doc.createElement("button"), i18n,
+    matchMedia: (query) => ({ matches: query === "(max-width: 600px)", addEventListener() {} })
+  });
+  const tap = (el) => el.dispatchEvent(new doc.defaultView.Event("pointerdown", { bubbles: true, composed: true }));
+  chat.activate();
+  assert.equal(panel.hidden, false, "chat opens by default on a tall phone");
+  tap(inner);
+  assert.equal(panel.hidden, false, "taps inside the chat keep it open");
+  tap(toggleButton);
+  assert.equal(panel.hidden, false, "the toggle button is left to flip the chat");
+  tap(outside);
+  assert.equal(panel.hidden, true, "tapping outside closes the chat");
+  toggleButton.click();
+  assert.equal(panel.hidden, false);
+  minimizeButton.click();
+  assert.equal(panel.hidden, true, "the minimize button closes the chat");
+  assert.equal(minimizeButton.getAttribute("aria-label"), i18n.t("chatHide"));
+  cleanup();
+});
+
 // Toolbar behaviour is covered in tests/phase0.test.js (the mobile tools toggle was removed in R0.1).
 
 test("peer chat: validates, filters links, rate limits and hides forget", async () => {

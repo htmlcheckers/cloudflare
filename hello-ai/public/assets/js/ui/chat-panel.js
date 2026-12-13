@@ -6,7 +6,7 @@ const PRESENCE_KEYS = {
 };
 
 export class ChatPanel {
-  constructor({ center, toggleButton, panel, log, personaLabel, aiBadge = null, forgetButton = null, form, input, sendButton, i18n, matchMedia = globalThis.matchMedia }) {
+  constructor({ center, toggleButton, panel, log, personaLabel, aiBadge = null, forgetButton = null, minimizeButton = null, form, input, sendButton, i18n, matchMedia = globalThis.matchMedia }) {
     this.center = center;
     this.toggleButton = toggleButton;
     this.panel = panel;
@@ -14,6 +14,7 @@ export class ChatPanel {
     this.personaLabel = personaLabel;
     this.aiBadge = aiBadge;
     this.forgetButton = forgetButton;
+    this.minimizeButton = minimizeButton;
     this.form = form;
     this.input = input;
     this.sendButton = sendButton;
@@ -29,9 +30,13 @@ export class ChatPanel {
     this.tallPhone = mediaQuery("(max-width: 600px) and (min-height: 800px)");
     this.stackedViewport = mediaQuery("(min-height: 650px)");
     this.mobileOverlay = mediaQuery("(max-width: 600px) and (max-height: 720px)");
+    this.smallScreen = mediaQuery("(max-width: 600px)");
 
     toggleButton.addEventListener("click", () => this.toggle());
     forgetButton?.addEventListener("click", () => this.forgetHandler?.());
+    minimizeButton?.addEventListener("click", () => this.setOpen(false));
+    // On small screens the chat is a sheet: a tap outside it closes it (the toggle button is excluded so it can still flip it).
+    globalThis.document?.addEventListener("pointerdown", (event) => this.#closeOnOutsidePointer(event));
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       const text = this.input.value.trim();
@@ -154,6 +159,13 @@ export class ChatPanel {
       (!this.mobileOverlay.matches && (this.stackedViewport.matches || !this.compact.matches));
   }
 
+  #closeOnOutsidePointer(event) {
+    if (!this.active || this.panel.hidden || !this.smallScreen.matches) return;
+    const path = event.composedPath();
+    if (path.includes(this.panel) || path.includes(this.toggleButton)) return;
+    this.setOpen(false);
+  }
+
   applyLanguage() {
     const t = (key) => this.i18n.t(key);
     this.panel.lang = this.i18n.language;
@@ -166,6 +178,7 @@ export class ChatPanel {
     this.sendButton.textContent = t("chatSend");
     if (this.aiBadge) this.aiBadge.textContent = t("chatAiBadge");
     if (this.forgetButton) this.forgetButton.textContent = t("chatForget");
+    if (this.minimizeButton) this.minimizeButton.setAttribute("aria-label", t("chatHide"));
     this.toggleButton.setAttribute("aria-label", t(this.panel.hidden ? "chatShow" : "chatHide"));
     const thinking = this.thinking;
     if (thinking) thinking.textContent = t("chatThinking");
