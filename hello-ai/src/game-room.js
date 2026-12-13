@@ -18,7 +18,10 @@ export const OVER_RETENTION_MS = 7 * 24 * 3600 * 1000;
 export const CONFIRMED_RETENTION_MS = 24 * 3600 * 1000;
 export const DEFAULT_ASYNC_MOVE_TIMEOUT_MS = 3 * 24 * 3600 * 1000;
 export const DEFAULT_LIVE_ABANDON_MS = 24 * 3600 * 1000;
-export const WAITING_IDLE_MS = 60 * 60 * 1000;
+// Open invites live in one index object (fixed id, never a valid room id) so the lobby can list them.
+export const OPEN_INDEX_ID = "open index";
+const OPEN_LIST_LIMIT = 100;
+const openKey = (createdAt, id) => `open:${String(Math.trunc(createdAt)).padStart(16, "0")}:${id}`;
 
 const opposite = (color) => (color === "white" ? "black" : "white");
 // Sent to sockets when the room changed over REST: the client answers with a sync (WEBSOCKET_SIGNALING_PROPOSAL §6).
@@ -113,11 +116,8 @@ export class GameRoom {
   /** When the room expires. Once a seat confirmed a finished game, the 24 h fallback applies. */
   #expiresAt(room) {
     if (room.status === "over" && room.confirmedAt) return room.confirmedAt + CONFIRMED_RETENTION_MS;
-    if (room.status === "waiting" && room.log.length === 0) {
-      // Q4 (S7): an invite with no joiner and no move expires 1 h after the creator was last seen.
-      const creator = room.seats.white || room.seats.black;
-      return (creator?.lastSeenAt || room.createdAt) + WAITING_IDLE_MS;
-    }
+    // An open invite (no joiner, no move) never expires: it stays joinable until it is taken or cancelled.
+    if (room.status === "waiting" && room.log.length === 0) return Infinity;
     const ttl = room.status === "over" ? this.overRetentionMs : this.activeRetentionMs;
     return room.updatedAt + ttl;
   }
@@ -137,10 +137,49 @@ export class GameRoom {
       return { ok: false, status: 413, error: "record-too-large" };
     }
     await this.storage.put("game", room);
-    if (typeof this.storage.setAlarm === "function") {
-      await this.storage.setAlarm(this.#expiresAt(room));
-    }
+    await this.#setAlarm(this.#expiresAt(room));
     return { ok: true };
+  }
+
+  /** Arms the alarm for a finite time; an infinite expiry clears it (socket deadlines re-arm it in alarm()). */
+  async #setAlarm(at) {
+    if (Number.isFinite(at)) {
+      if (typeof this.storage.setAlarm === "function") await this.storage.setAlarm(at);
+    } else if (typeof this.storage.deleteAlarm === "function") {
+      await this.storage.deleteAlarm();
+    }
+  }
+
+  /** Talks to the open-invite index object; a create fails (and can be retried) if this throws. */
+  async #indexCall(op, payload) {
+    const games = this.env?.GAMES;
+    if (!games) throw new Error("index-unavailable");
+    const res = await games.get(games.idFromName(OPEN_INDEX_ID)).fetch(
+      new Request(`https://games/${op}`, { method: "POST", body: JSON.stringify(payload) })
+    );
+    if (!res.ok) throw new Error("index-failed");
+  }
+
+  /** Removes an open invite from the index once it is taken or cancelled. Best effort: a stale entry only answers 409 on join. */
+  async #unlist(room) {
+    try {
+      await this.#indexCall("open-delete", { createdAt: room.createdAt, id: room.id });
+    } catch (error) {
+      console.log("open index", error && error.message);
+    }
+  }
+
+  /** Index object only: stores, deletes or lists open-invite entries (newest first). */
+  async #openIndex(op, request) {
+    if (op === "open-list") {
+      const entries = await this.storage.list({ prefix: "open:", reverse: true, limit: OPEN_LIST_LIMIT });
+      return Response.json([...entries.values()]);
+    }
+    const body = await request.json();
+    const key = openKey(body.createdAt, body.id);
+    if (op === "open-put") await this.storage.put(key, body.entry);
+    else await this.storage.delete(key);
+    return Response.json({ ok: true });
   }
 
   async #authenticate(room, seatColor, secret) {
@@ -184,25 +223,8 @@ export class GameRoom {
       }
     }
     if (now < expiresAt) {
-      if (typeof this.storage.setAlarm === "function") await this.storage.setAlarm(nextAlarm);
+      await this.#setAlarm(nextAlarm);
       return;
-    }
-    // A waiting invite whose creator still holds an open socket is not abandoned (WEBSOCKET_SIGNALING_PROPOSAL §6.2).
-    if (room.status === "waiting" && room.log.length === 0) {
-      const live = this.#liveSeats();
-      if (live.length) {
-        for (const seat of live) if (room.seats[seat]) room.seats[seat].lastSeenAt = now;
-        await this.#save(room, now);
-        nextAlarm = this.#expiresAt(room);
-        for (const ws of this.state.getWebSockets()) {
-          const attachment = ws.deserializeAttachment() || {};
-          if (!attachment.authenticated) {
-            nextAlarm = Math.min(nextAlarm, (attachment.seenAt || now) + UNAUTHENTICATED_SOCKET_TTL_MS);
-          }
-        }
-        if (typeof this.storage.setAlarm === "function") await this.storage.setAlarm(nextAlarm);
-        return;
-      }
     }
     await this.#destroy();
   }
@@ -224,6 +246,7 @@ export class GameRoom {
       }
       return new Response(null, { status: 101, webSocket: client });
     }
+    if (op === "open-list" || op === "open-put" || op === "open-delete") return this.#openIndex(op, request);
     const body = await request.json();
     const now = Number.isFinite(body._now) ? body._now : Date.now();
 
@@ -335,9 +358,6 @@ export class GameRoom {
   #sendSocket(ws, data) { try { ws.send(JSON.stringify(data)); } catch {} }
   #broadcastSeat(seat, data) { for (const { ws, attachment } of this.#roomSockets()) if (attachment.seat === seat) this.#sendSocket(ws, data); }
   #broadcastAll(data) { for (const { ws } of this.#roomSockets()) this.#sendSocket(ws, data); }
-  #liveSeats() {
-    return [...new Set(this.#roomSockets().map(({ attachment }) => attachment.seat))];
-  }
 
   /** Passes a successful REST write on to the room's sockets; errors are returned unchanged. */
   #notified(response, notify) {
@@ -406,6 +426,10 @@ export class GameRoom {
         ? Math.min(Number(body.abandonAfterMs), 30 * 24 * 3600 * 1000)
         : DEFAULT_LIVE_ABANDON_MS;
 
+    // Only a public invite whose claim matches its hash is listed; the claim is what a joiner presents.
+    const listed =
+      isInvite && body.listed === true && isSecret(body.inviteSecret) &&
+      equalStrings(await hashSecret(body.inviteSecret), body.inviteSecretHash);
     const initial = GameState.initial(body.ruleset);
     const room = {
       v: 1,
@@ -431,6 +455,18 @@ export class GameRoom {
       updatedAt: now
     };
 
+    if (listed) {
+      const seat = room.seats.white || room.seats.black;
+      const entry = {
+        id: room.id,
+        name: seat.name,
+        ruleset: room.ruleset,
+        color: room.seats.white ? "white" : "black",
+        claim: body.inviteSecret,
+        createdAt: now
+      };
+      await this.#indexCall("open-put", { createdAt: now, id: room.id, entry });
+    }
     const saved = await this.#save(room, now);
     if (!saved.ok) return Response.json({ error: saved.error }, { status: saved.status });
     return Response.json({ id: room.id });
@@ -466,6 +502,7 @@ export class GameRoom {
 
     const saved = await this.#save(room, now);
     if (!saved.ok) return Response.json({ error: saved.error }, { status: saved.status });
+    await this.#unlist(room);
     return Response.json({ seat: openSeat, game: sanitizeRoomForSeat(room, openSeat) });
   }
 
@@ -722,8 +759,10 @@ export class GameRoom {
    */
   /** Creator only (the sole seat of a waiting room): delete an invite nobody joined and no move was played. */
   async #cancel(room) {
-    if (room.status !== "waiting" || room.log.length) return Response.json({ error: "not-cancellable" }, { status: 409 });
+    // Cancel is for the creator while the seat is still open: a first move the host played does not block it.
+    if (room.status !== "waiting") return Response.json({ error: "not-cancellable" }, { status: 409 });
     await this.#destroy();
+    await this.#unlist(room);
     return Response.json({ deleted: true });
   }
 

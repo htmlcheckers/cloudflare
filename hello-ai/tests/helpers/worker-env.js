@@ -25,6 +25,11 @@ function memoryDoState() {
       async setAlarm(time) {
         alarmAt = typeof time === "number" ? time : time.getTime();
       },
+      async list({ prefix = "", reverse = false, limit = Infinity } = {}) {
+        const keys = [...data.keys()].filter((key) => key.startsWith(prefix)).sort();
+        if (reverse) keys.reverse();
+        return new Map(keys.slice(0, limit).map((key) => [key, structuredClone(data.get(key))]));
+      },
       async getAlarm() {
         return alarmAt;
       },

@@ -34,9 +34,10 @@ export class OpponentBar {
     this.#render();
   }
 
-  show({ name, color, playerName, playerColor, actions = null }) {
+  show({ name, color, playerName, playerColor, seatOpen = false, actions = null }) {
     this.hide();
     this.name = name || this.#t("onlineOpponent");
+    this.seatOpen = Boolean(seatOpen);
     this.color = color === "black" ? "black" : "white";
     this.playerName = playerName || this.#t("onlineYou");
     this.playerColor = playerColor === "black" ? "black" : "white";
@@ -98,8 +99,17 @@ export class OpponentBar {
     this.#render();
   }
 
+  /** A joiner took the seat: the name replaces "Seat open". */
   setOpponentName(name) {
-    if (name) this.name = name;
+    if (!name) return;
+    this.name = name;
+    this.seatOpen = false;
+    this.#render();
+  }
+
+  /** Creator's room with nobody seated yet. */
+  setSeatOpen(open) {
+    this.seatOpen = Boolean(open);
     this.#render();
   }
 
@@ -137,8 +147,9 @@ export class OpponentBar {
     if (!this.root) return;
     this.root.dataset.connection = this.connectionState;
     this.root.classList.toggle("is-my-turn", this.myTurn === true);
+    this.root.classList.toggle("is-seat-open", this.seatOpen === true);
     this.colorEl.textContent = this.#t(this.color);
-    this.nameEl.textContent = this.name;
+    this.nameEl.textContent = this.seatOpen ? this.#t("onlineSeatOpen") : this.name;
     this.playerColorEl.textContent = this.#t(this.playerColor);
     this.playerNameEl.textContent = this.playerName;
     const stateKey = this.connectionState === "connected"

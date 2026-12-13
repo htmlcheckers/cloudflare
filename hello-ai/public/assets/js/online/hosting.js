@@ -3,26 +3,20 @@ import { inviteSecretHash } from "../net/games-client.js";
 import { clearGameHash } from "../services/game-url.js";
 import { randomGameId, randomSecret } from "./util.js";
 
-/** Take the hosted game off the lobby and clear its waiting view (cancel, timeout, or start). */
-export async function withdrawHosted({ state, view }) {
-  const listingId = state.hostId;
-  state.hostId = null;
+/** The seat is taken, cancelled, or gone: the invite leaves the game header. The server index follows the room. */
+export async function withdrawHosted({ state }) {
   state.hostRoom = false;
-  try {
-    if (listingId && state.node) await state.node.withdraw(listingId);
-  } finally {
-    view.setWaiting(false);
-  }
+  if (state.controls) state.controls.hideInvite();
 }
 
 
 /**
  * Builds the hosting helpers.
  */
-export function createHostingOps({ state, store, view, locationRef, historyRef, ensureGameContext, createGamesClient, createOfflineRemote, mountGame, startRendezvous, onGameCancelled }) {
+export function createHostingOps({ state, store, locationRef, historyRef, ensureGameContext, createGamesClient, createOfflineRemote, mountGame, startRendezvous, onGameCancelled }) {
 
   /** Create the server room this browser waits in: seat, invite secret hash, and log all live on the room. */
-  async function createHostedRoom({ ruleset, color }) {
+  async function createHostedRoom({ ruleset, color, listed = false }) {
     const context = await ensureGameContext();
     state.games = createGamesClient(context);
     const id = randomGameId();
@@ -34,6 +28,8 @@ export function createHostingOps({ state, store, view, locationRef, historyRef, 
       ruleset,
       mode: "live",
       inviteSecretHash: inviteHash,
+      inviteSecret,
+      listed,
       seats: {
         [color]: { name: state.name, secret: seatSecret, cert: context.identity.cert }
       }
@@ -49,6 +45,7 @@ export function createHostingOps({ state, store, view, locationRef, historyRef, 
       myColor: color,
       myName: state.name,
       opponentName: "Opponent",
+      seatOpen: true,
       seatSecret,
       log: [],
       macs: [],
@@ -59,7 +56,7 @@ export function createHostingOps({ state, store, view, locationRef, historyRef, 
       status: "playing"
     }, { myTurn: color === "white" }).record;
     const remote = createOfflineRemote(saved);
-    mountGame({ id, ruleset, myColor: color, log: [], macs: [] }, remote, { opponentName: "Opponent", myName: state.name });
+    mountGame({ id, ruleset, myColor: color, log: [], macs: [] }, remote, { opponentName: "Opponent", myName: state.name, seatOpen: true });
     startRendezvous(saved, color, context);
     return { id, inviteSecret };
   }
@@ -70,7 +67,7 @@ export function createHostingOps({ state, store, view, locationRef, historyRef, 
    * link and its rendezvous go, and the app leaves the game.
    */
   async function cancelHosted() {
-    if (!state.hostRoom) return withdrawHosted({ state, view });
+    if (!state.hostRoom) return withdrawHosted({ state });
     const id = state.gameId;
     const record = store.get(id);
     if (record) {
@@ -83,7 +80,7 @@ export function createHostingOps({ state, store, view, locationRef, historyRef, 
     store.remove(id);
     if (state.rendezvous) state.rendezvous.stop();
     clearGameHash({ locationRef, historyRef });
-    await withdrawHosted({ state, view }).catch(() => {});
+    await withdrawHosted({ state }).catch(() => {});
     onGameCancelled();
   }
 

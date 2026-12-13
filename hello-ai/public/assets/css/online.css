@@ -79,10 +79,8 @@
 .lobby-piece-white { background: #fff8dc; }
 .lobby-piece-black { background: #262626; }
 .lobby-ruleset-badge,
-.lobby-your-game,
 .lobby-play-color,
 .lobby-turn-badge { padding: 0.15em 0.5em; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.35); font-size: 0.78em; white-space: nowrap; }
-.lobby-your-game { font-weight: 700; }
 .lobby-turn-badge { background: rgba(255, 255, 255, 0.12); border-color: transparent; }
 .lobby-turn-own { background: rgba(98, 216, 121, 0.25); color: #dcffe3; }
 

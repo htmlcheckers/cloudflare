@@ -20,11 +20,11 @@ export function createRendezvousOps({ state, session, store, opponentBar, view, 
   }
 
   function applyRendezvousSnapshot(snapshot) {
-    if (snapshot.status === "playing" && state.hostRoom) {
-      // The opponent has taken the seat: close the lobby, as a mesh game start does.
-      withdrawHosted({ state, view }).catch(() => {});
-      view.hide();
-    }
+    // The joiner's name shows once seated; the invite leaves the header with the seat.
+    if (snapshot.peer && snapshot.peer.name) opponentBar.setOpponentName(snapshot.peer.name);
+    else if (snapshot.status === "waiting") opponentBar.setSeatOpen(true);
+    if (snapshot.peer && state.hostRoom) withdrawHosted({ state }).catch(() => {});
+    if (snapshot.status === "playing") view.hide();
     if (snapshot.status === "over") {
       if (session.status === "playing") {
         const result = snapshot.result || {};
@@ -76,7 +76,7 @@ export function createRendezvousOps({ state, session, store, opponentBar, view, 
       onSnapshot: applyRendezvousSnapshot,
       onStatus: (status) => {
         // The room is gone: take a still-listed public invite off the lobby so nobody claims it.
-        if (status === "expired" && state.hostId) withdrawHosted({ state, view }).catch((error) => console.warn("Withdraw failed:", error));
+        if (status === "expired" && state.hostRoom) withdrawHosted({ state }).catch((error) => console.warn("Withdraw failed:", error));
         const presence = {
           "waiting-opponent": "disconnected",
           "connecting-peer": "reconnecting",
@@ -103,9 +103,9 @@ export function createRendezvousOps({ state, session, store, opponentBar, view, 
         const peerName = peer.name && peer.name !== "Opponent"
           ? peer.name
           : record.opponentName || "Opponent";
-        if (peerName !== "Opponent" && peerName !== record.opponentName) {
-          const current = store.get(record.id);
-          if (current) store.save({ ...current, opponentName: peerName });
+        const current = store.get(record.id);
+        if (current && (current.seatOpen || peerName !== record.opponentName)) {
+          store.save({ ...current, opponentName: peerName, seatOpen: false });
         }
         const remote = createRemoteOpponent({
           channel: channels.game,

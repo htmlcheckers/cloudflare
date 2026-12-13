@@ -159,6 +159,32 @@ test("G5 sync and signal mailbox route use TTL and sequence limits", async () =>
   assert.equal(badSignal.status, 400);
 });
 
+test("a resignation or draw offer persisted on the server is seen by the other seat when it resumes", async () => {
+  const { env } = await makeEnv();
+  const id = "persistresign01";
+  const white = "white-seat-secret-123456";
+  const black = "black-seat-secret-123456";
+  const room = await roomFor(env, id);
+  await postRoom(room, "create", {
+    id,
+    ruleset: "british",
+    mode: "async",
+    seats: { white: { name: "White", secret: white }, black: { name: "Black", secret: black } }
+  });
+  const offer = await postRoom(room, "event", { seat: "black", secret: black, type: "draw", action: "offer", _now: 1000 });
+  assert.equal(offer.status, 200);
+  const sync = await postRoom(room, "sync", { seat: "white", secret: white, haveRev: 0, _now: 1500 });
+  assert.equal(sync.status, 200);
+  assert.equal((await sync.json()).drawOffer.by, "black", "the white seat sees the pending draw offer on resume");
+
+  const resign = await postRoom(room, "event", { seat: "white", secret: white, type: "resign", _now: 2000 });
+  assert.equal(resign.status, 200);
+  const after = await postRoom(room, "sync", { seat: "black", secret: black, haveRev: 0, _now: 2500 });
+  const body = await after.json();
+  assert.equal(body.status, "over");
+  assert.deepEqual(body.result, { winnerColor: "black", reason: "resign" }, "the black seat sees that it wins on resume");
+});
+
 test("S6 both seats confirming a finished game deletes the room and its alarm", async () => {
   const { env, gameStates } = await makeEnv();
   const id = "s6confirm001";
@@ -216,7 +242,7 @@ test("S6 confirm needs a seat secret, is refused while waiting, and a playing ro
   assert.equal(await state.storage.getAlarm(), 1000 + 14 * 24 * 3600 * 1000);
 });
 
-test("S8 the creator cancels a waiting invite that nobody joined; a joined or moved room is refused", async () => {
+test("S8 the creator cancels a waiting invite that nobody joined, even after a first move; a joined room is refused", async () => {
   const { env, gameStates } = await makeEnv();
   const inviteSecret = "invite-secret-s8-123456";
   const hostSecret = "host-seat-secret-s8-123456";
@@ -262,16 +288,17 @@ test("S8 the creator cancels a waiting invite that nobody joined; a joined or mo
     steps: [{ from: 40, to: 33, mac: await mac(hostSecret, movedId, 1, 40, 33) }]
   });
   assert.equal(pushed.status, 200);
-  const afterMove = await postRoom(movedRoom, "cancel", { seat: "white", secret: hostSecret });
-  assert.equal(afterMove.status, 409);
+  const afterMove = await postRoom(movedRoom, "cancel", { seat: "white", secret: hostSecret, _now: 2000 });
+  assert.equal(afterMove.status, 200, "the host cancels after playing a first move while nobody joined");
+  assert.deepEqual(await afterMove.json(), { deleted: true });
+  assert.equal(await gameStates.get(movedId).storage.get("game"), undefined);
 });
 
-test("S7 a waiting invite with no joiner and no move expires 1 h after the creator's last poll", async () => {
+test("an open invite never expires: no alarm, and the alarm keeps it", async () => {
   const { env, gameStates, gameRooms } = await makeEnv();
-  const id = "s7waiting001";
-  const hostSecret = "host-seat-secret-s7-123456";
-  const inviteSecret = "invite-secret-s7-123456";
-  const hour = 3600 * 1000;
+  const id = "openforever01";
+  const hostSecret = "host-seat-secret-open-123456";
+  const inviteSecret = "invite-secret-open-123456";
   const inviteHash = toB64u(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(inviteSecret))));
   const room = await roomFor(env, id);
 
@@ -285,20 +312,15 @@ test("S7 a waiting invite with no joiner and no move expires 1 h after the creat
   });
   assert.equal(created.status, 200);
   const state = gameStates.get(id);
-  assert.equal(await state.storage.getAlarm(), 1000 + hour);
+  assert.equal(await state.storage.getAlarm(), null, "no expiry alarm for an open invite");
 
-  // Each creator poll moves the expiry forward from that poll.
-  const polled = await postRoom(room, "sync", { seat: "white", secret: hostSecret, haveRev: 0, _now: 600000 });
-  assert.equal(polled.status, 200);
-  assert.equal(await state.storage.getAlarm(), 600000 + hour);
-
-  // Creator gone for over an hour: the alarm deletes the room.
+  // Long after the old one-hour window, the alarm keeps the invite.
   const stored = await state.storage.get("game");
-  stored.seats.white.lastSeenAt = 0;
   stored.updatedAt = 0;
+  stored.seats.white.lastSeenAt = 0;
   await state.storage.put("game", stored);
   await gameRooms.get(id).alarm();
-  assert.equal(await state.storage.get("game"), undefined);
+  assert.equal((await state.storage.get("game")).status, "waiting");
 });
 
 test("S7 a waiting room with a move, and a joined game, keep the 14-day active retention", async () => {
@@ -408,7 +430,7 @@ test("H1 frequent polls that change nothing skip the full write; a poll after 15
   assert.equal((await poll(35000)).status, 200);
   assert.equal(puts, 2);
   assert.equal((await handle.storage.get("game")).seats.white.lastSeenAt, 35000);
-  assert.equal(await handle.storage.getAlarm(), 35000 + 3600 * 1000);
+  assert.equal(await handle.storage.getAlarm(), null, "an open invite keeps no expiry alarm");
 
   // Creator still polls within the window after that write: no extra write.
   assert.equal((await poll(36000)).status, 200);
@@ -464,4 +486,72 @@ test("H2 the Worker sets the room clock; a client-supplied _now in the body is i
   assert.equal(polled.status, 200);
   assert.equal((await polled.json()).now, 5000);
   assert.equal((await state.storage.get("game")).seats.white.lastSeenAt, 5000);
+});
+
+async function signedInFetch(env, keys) {
+  const { client, suite } = clientFor(env, keys);
+  const identity = await suite.generateIdentity();
+  await client.session({ sp: identity.sp, ap: identity.ap });
+  const raw = workerFetch(env);
+  return (url, init = {}) => raw(url, { ...init, headers: { Authorization: `Bearer ${client.token}`, ...(init.headers || {}) } });
+}
+
+test("a public open invite is listed until it is joined, a private one never is, and cancel removes it", async () => {
+  const { env, keys } = await makeEnv();
+  const fetchFor = await signedInFetch(env, keys);
+  const listing = async () => (await (await fetchFor("/api/games/open")).json());
+  const hash = async (secret) => toB64u(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(secret))));
+  const create = async (id, listed, inviteSecret) => fetchFor("/api/games", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      id, ruleset: "british", mode: "live", listed,
+      seats: { white: { name: "Ann", secret: "host-seat-secret-" + id + "-123456" } },
+      inviteSecret, inviteSecretHash: await hash(inviteSecret)
+    })
+  });
+
+  assert.equal((await create("listopen001", true, "claim-secret-public-001")).status, 200);
+  assert.equal((await create("listpriv001", false, "claim-secret-private-01")).status, 200);
+  const open = await listing();
+  assert.deepEqual(open.map((entry) => entry.id), ["listopen001"]);
+  assert.equal(open[0].name, "Ann");
+  assert.equal(open[0].color, "white");
+  assert.equal(open[0].claim, "claim-secret-public-001");
+
+  // Joining takes the seat and removes the listing.
+  const joined = await fetchFor("/api/games/listopen001/join", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ inviteSecret: "claim-secret-public-001", seatSecret: "joiner-seat-secret-123456", name: "Bo" })
+  });
+  assert.equal(joined.status, 200);
+  assert.deepEqual(await listing(), []);
+
+  // A cancelled public invite is removed too.
+  assert.equal((await create("listopen002", true, "claim-secret-public-002")).status, 200);
+  assert.deepEqual((await listing()).map((entry) => entry.id), ["listopen002"]);
+  const cancelled = await fetchFor("/api/games/listopen002/cancel", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ seat: "white", secret: "host-seat-secret-listopen002-123456" })
+  });
+  assert.equal(cancelled.status, 200);
+  assert.deepEqual(await listing(), []);
+});
+
+test("a listing whose claim does not match the invite hash is refused, not listed", async () => {
+  const { env, keys } = await makeEnv();
+  const fetchFor = await signedInFetch(env, keys);
+  const res = await fetchFor("/api/games", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      id: "badclaim0001", ruleset: "british", mode: "live", listed: true,
+      seats: { white: { name: "Ann", secret: "host-seat-secret-badclaim-123456" } },
+      inviteSecret: "claim-secret-wrong-0001", inviteSecretHash: toB64u(new Uint8Array(32))
+    })
+  });
+  assert.equal(res.status, 200);
+  assert.deepEqual(await (await fetchFor("/api/games/open")).json(), []);
 });

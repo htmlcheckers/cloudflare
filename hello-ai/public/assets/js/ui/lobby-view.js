@@ -9,7 +9,8 @@ import { el } from "./dom.js";
  * computer-setup look (setup-control rows, start-button, setup-back).
  *
  * actions: { onHost({ruleset, color, visibility}), onJoin(listing), onRetry(),
- *            onJoinInvite(text), onCancelHost(), onName(name), onBack(), onCopy(url), onShare(url) }
+ *            onJoinInvite(text), onCancelHost(), onName(name), onBack(), onCopy(url), onShare(url),
+ *            onAbandonGame(id), onProposeDraw(id) } (the last two resolve to true once the server has recorded them)
  *
  * Messages: `setError` (red, role="alert") and `setNotice` (neutral, role="status") are
  * mutually exclusive: showing one clears the other.
@@ -38,7 +39,7 @@ export class LobbyView {
     this.root = null;
     this.inviteField = null;
     this.listings = [];
-    this.myId = null;
+    this.drawOffered = new Set();
     this.busy = false;
     this.joiningKey = null;
     this.screens = null;
@@ -278,14 +279,19 @@ export class LobbyView {
     this.#renderListings();
   }
 
-  setListings(listings, myId) {
+  setListings(listings) {
     this.listings = listings;
-    this.myId = myId;
     this.#renderListings();
   }
 
   setMyGames(games) {
     this.myGames = Array.isArray(games) ? games : [];
+    this.#renderMyGames();
+  }
+
+  // The server recorded a draw offer for this game: the row shows it until the game ends.
+  markDrawOffered(id) {
+    this.drawOffered.add(id);
     this.#renderMyGames();
   }
 
@@ -297,14 +303,52 @@ export class LobbyView {
       return;
     }
     const rows = this.myGames.map((game) => {
+      const seatOpen = game.status === "playing" && game.seatOpen === true;
       const status = game.status === "over"
         ? this.#t("onlineGameFinished")
-        : game.myTurn
-          ? this.#t("yourTurn")
-          : this.#t("onlineWaitingOpponent");
+        : seatOpen
+          ? this.#t("onlineSeatOpen")
+          : game.myTurn
+            ? this.#t("yourTurn")
+            : this.#t("onlineWaitingOpponent");
       const rulesetBadge = game.ruleset === "british" ? "8x8" : "10x10";
-      const name = game.opponentName || this.#t("onlineOpponent");
+      const name = seatOpen
+        ? game.myName
+        : game.opponentName || this.#t("onlineOpponent");
       const resumeLabel = this.#t("onlineResume");
+      // An open seat can be deleted; a game with a seat taken must be finished, abandoned or drawn.
+      const actions = [];
+      if (game.status === "playing") {
+        actions.push(el("button", {
+          class: "lobby-resume",
+          type: "button",
+          "aria-label": `${resumeLabel}: ${name}`,
+          onclick: () => this.actions.onResumeGame(game.id)
+        }, resumeLabel));
+      }
+      if (seatOpen) {
+        actions.push(el("button", {
+          class: "lobby-remove-game",
+          type: "button",
+          "aria-label": `${this.#t("onlineRemoveGame")}: ${name}`,
+          onclick: () => this.actions.onRemoveGame(game.id)
+        }, this.#t("onlineRemove")));
+      } else if (game.status === "playing") {
+        const drawSent = this.drawOffered.has(game.id);
+        actions.push(el("button", {
+          class: "lobby-abandon-game",
+          type: "button",
+          "aria-label": `${this.#t("onlineAbandon")}: ${name}`,
+          onclick: () => this.#abandonGame(game.id)
+        }, this.#t("onlineAbandon")));
+        actions.push(el("button", {
+          class: "lobby-draw-game",
+          type: "button",
+          disabled: drawSent,
+          "aria-label": `${this.#t("offerDraw")}: ${name}`,
+          onclick: () => this.#offerDraw(game.id)
+        }, drawSent ? this.#t("onlineDrawSent") : this.#t("offerDraw")));
+      }
       return el(
         "li",
         { class: "lobby-my-game", "data-game-id": game.id },
@@ -313,31 +357,24 @@ export class LobbyView {
           el("span", { class: "lobby-ruleset-badge" }, rulesetBadge),
           el("span", { class: game.myTurn ? "lobby-turn-badge lobby-turn-own" : "lobby-turn-badge" }, status)
         ),
-        el("div", { class: "lobby-my-game-actions" },
-          game.status === "playing"
-            ? el("button", {
-                class: "lobby-resume",
-                type: "button",
-                "aria-label": `${resumeLabel}: ${name}`,
-                onclick: () => this.actions.onResumeGame(game.id)
-              }, resumeLabel)
-            : null,
-          el("button", {
-            class: "lobby-remove-game",
-            type: "button",
-            "aria-label": `${this.#t("onlineRemoveGame")}: ${name}`,
-            onclick: () => this.actions.onRemoveGame(game.id)
-          }, this.#t("onlineRemove"))
-        )
+        el("div", { class: "lobby-my-game-actions" }, ...actions)
       );
     });
     this.myGamesEl.replaceChildren(...rows);
   }
 
+  async #abandonGame(id) {
+    if (await this.actions.onAbandonGame(id) !== true) this.setError("onlineFailed");
+  }
+
+  async #offerDraw(id) {
+    if (await this.actions.onProposeDraw(id) === true) this.markDrawOffered(id);
+    else this.setError("onlineFailed");
+  }
+
   #renderListings() {
     if (!this.root) return;
     const rows = this.listings.map((l) => {
-      const mine = l.owner === this.myId;
       const hostColor = l.color === "black" ? "black" : "white";
       const joinerColor = hostColor === "white" ? "black" : "white";
       const joinerPlay = this.#t("onlineYouPlay", { color: this.#t(joinerColor) });
@@ -347,9 +384,7 @@ export class LobbyView {
         { class: "lobby-game-details" },
         el("span", { class: "lobby-game-name" }, l.name),
         el("span", { class: "lobby-ruleset-badge" }, rulesetBadge),
-        mine
-          ? el("span", { class: "lobby-your-game" }, this.#t("onlineYourGame"))
-          : el("span", { class: "lobby-play-color" }, joinerPlay)
+        el("span", { class: "lobby-play-color" }, joinerPlay)
       );
       const icon = el("span", {
         class: `lobby-piece-icon lobby-piece-${hostColor}`,
@@ -361,7 +396,7 @@ export class LobbyView {
         "li",
         { class: "lobby-game", "data-key": l.key },
         el("div", { class: "lobby-game-main" }, icon, details),
-        mine ? null : el("button", {
+        el("button", {
           class: "lobby-join",
           type: "button",
           disabled: this.busy,

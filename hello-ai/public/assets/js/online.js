@@ -16,6 +16,7 @@ import { OpponentBar } from "./ui/opponent-bar.js";
 
 // After this seat confirmed a finished game, ask the server again this often until the peer confirms.
 const FINISHED_CONFIRM_RETRY_MS = 5 * 60 * 1000;
+const LISTINGS_REFRESH_MS = 20 * 1000;
 // The server keeps a confirmed room for 24 h (CONFIRMED_RETENTION_MS); no point asking longer.
 const FINISHED_CONFIRM_MAX_MS = 24 * 3600 * 1000;
 
@@ -55,7 +56,6 @@ export function createOnline({
     node: null,
     remote: null,
     controls: null,
-    hostId: null,
     gameId: null,
     onBack: () => view.hide(),
     name: sanitizeName(storage ? storage.get("onlineName", "") : "", "Player"),
@@ -161,14 +161,57 @@ export function createOnline({
     }
   };
 
+  /** Header invite (the game is already on screen): copy and share report back to the controls, not the hidden lobby. */
+  const copyText = async (url) => {
+    try {
+      if (!clipboard || typeof clipboard.writeText !== "function") return false;
+      await clipboard.writeText(url);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const shareLink = async (url) => {
+    if (!share) return;
+    try {
+      await share({ url, title: i18n.t("title") });
+    } catch {
+      /* cancelled by the player: nothing to report */
+    }
+  };
+
   const actions = {
     onResumeGame(id) {
       view.hide();
       return state.resumeHandler ? state.resumeHandler(id) : null;
     },
-    onRemoveGame(id) {
+    // Only an open seat can be deleted: the server cancels the room, which also takes it off the lobby.
+    async onRemoveGame(id) {
+      const record = store.get(id);
+      if (record && record.seatSecret) {
+        try {
+          const games = await ensureGames();
+          await games.cancel(id, { seat: record.myColor, secret: record.seatSecret });
+        } catch (error) {
+          if (!error || error.status !== 404) {
+            view.setError("onlineCancelFailed");
+            refreshMyGames();
+            return;
+          }
+        }
+      }
       store.remove(id);
       refreshMyGames();
+    },
+    // Lobby actions on a game in progress are recorded on the server, so an offline opponent sees them on resume.
+    onAbandonGame(id) {
+      return postMyGameEvent(id, { type: "resign" }).then(() => {
+        refreshMyGames();
+        return true;
+      }, () => false);
+    },
+    onProposeDraw(id) {
+      return postMyGameEvent(id, { type: "draw", action: "offer" }).then(() => true, () => false);
     },
     onHideIp(enabled) {
       state.hideIp = state.turnAvailable && Boolean(enabled);
@@ -179,22 +222,21 @@ export function createOnline({
       if (storage) storage.set("onlineName", state.name);
       if (state.node) state.node.name = state.name;
     },
+    // The game starts at once; the invite waits in its header until someone takes the open seat.
+    // Public invites are also listed in the server index (open-list), so they stay joinable while open.
     onHost: ({ ruleset, color, visibility }) =>
       run(async () => {
-        if (visibility === "private") {
-          const { id, inviteSecret } = await createHostedRoom({ ruleset, color });
-          state.hostRoom = true;
-          const link = `${locationRef.origin}${locationRef.pathname}#join=${encodeURIComponent(`${id}.${inviteSecret}`)}`;
-          view.setWaiting(true, link);
-          return;
-        }
-        // Public: the seat is claimed through the server room; the mesh listing only names the room.
-        const node = await ensureNode();
-        const { id, inviteSecret } = await createHostedRoom({ ruleset, color });
+        const { id, inviteSecret } = await createHostedRoom({ ruleset, color, listed: visibility !== "private" });
+        // The game is mounted now: take the lobby off it so the host can play. The invite stays in the game header.
+        view.hide();
         state.hostRoom = true;
-        const listing = await node.hostGame({ ruleset, color, room: { id, claim: inviteSecret } });
-        state.hostId = listing.id;
-        view.setWaiting(true, null);
+        const link = `${locationRef.origin}${locationRef.pathname}#join=${encodeURIComponent(`${id}.${inviteSecret}`)}`;
+        state.controls.showInvite(link, {
+          canShare: Boolean(share),
+          onCopy: copyText,
+          onShare: shareLink,
+          onCancel: () => cancelHosted().catch(() => { if (state.controls) state.controls.setNotice("onlineCancelFailed"); })
+        });
       }, "onlineFailed"),
     onCancelHost: () => run(cancelHosted, "onlineCancelFailed"),
     onWaitingTimeout: () => run(cancelHosted, "onlineCancelFailed"),
@@ -204,6 +246,7 @@ export function createOnline({
         await run(() => claimRoomListing(listing), inviteErrorKey);
       } finally {
         view.setJoining(null);
+        refreshListings();
       }
     },
     onJoinInvite: (text) =>
@@ -226,7 +269,6 @@ export function createOnline({
         if (state.visibilityHandler) doc.removeEventListener("visibilitychange", state.visibilityHandler);
         state.visibilityHandler = null;
         state.node = null;
-        state.hostId = null;
         view.setWaiting(false);
         await ensureNode();
       }, "onlineFailed"),
@@ -240,14 +282,7 @@ export function createOnline({
         view.setNotice("onlineCopyManual");
       }
     },
-    async onShare(url) {
-      if (!share) return;
-      try {
-        await share({ url, title: i18n.t("title") });
-      } catch {
-        /* cancelled by the player: nothing to report */
-      }
-    },
+    onShare: shareLink,
     onBack() {
       if (state.node) state.node.stop();
       state.node = null;
@@ -294,6 +329,21 @@ export function createOnline({
   });
 
   // Finished or vanished online games are not resumable, so they leave local storage as soon as the lobby sees them.
+  async function ensureGames() {
+    if (!state.games) {
+      const context = await ensureGameContext();
+      state.games = createGamesClient(context);
+    }
+    return state.games;
+  }
+
+  async function postMyGameEvent(id, event) {
+    const record = store.get(id);
+    if (!record || !record.seatSecret) throw new Error("missing seat");
+    const games = await ensureGames();
+    return games.event(id, { seat: record.myColor, secret: record.seatSecret, ...event });
+  }
+
   async function refreshMyGames() {
     const listed = typeof store.list === "function" ? store.list() : null;
     const local = Array.isArray(listed)
@@ -343,6 +393,7 @@ export function createOnline({
         merged.push({
           ...game,
           status: "playing",
+          seatOpen: game.seatOpen === true && !summary.peer,
           myTurn: summary.status === "playing" && summary.turn === game.myColor,
           opponentName: summary.peer?.name && summary.peer.name !== "Opponent"
             ? summary.peer.name
@@ -465,6 +516,26 @@ export function createOnline({
     attempt();
   }
 
+  // Open seats come from the server index, so a public invite stays joinable while its creator is offline.
+  async function refreshListings() {
+    if (state.stopped) return;
+    try {
+      const context = await ensureGameContext();
+      const open = await createGamesClient(context).openGames();
+      // The creator's own open games are not listed back to them; they see them under My games.
+      view.setListings(open.filter((game) => !store.get(game.id)).map((game) => ({
+        key: game.id,
+        room: game.id,
+        claim: game.claim,
+        name: game.name,
+        ruleset: game.ruleset,
+        color: game.color
+      })));
+    } catch {
+      /* keep the last list; the next refresh retries */
+    }
+  }
+
   const api = {
     async ensureChatSession() {
       const context = await ensureGameContext();
@@ -475,6 +546,7 @@ export function createOnline({
       state.onBack = onBack;
       view.show();
       refreshMyGames();
+      if (!state.listingsTimer) state.listingsTimer = setInterval(() => { if (view.visible) refreshListings(); }, LISTINGS_REFRESH_MS);
       view.setStatus({ state: "connecting" });
       const pending = locationRef && locationRef.hash && locationRef.hash.startsWith("#join=")
         ? locationRef.hash
@@ -504,6 +576,7 @@ export function createOnline({
           }
         } else {
           await ensureNode();
+          refreshListings();
         }
       }, (error) => joining ? inviteErrorKey(error) : "onlineFailed");
     },
@@ -538,6 +611,8 @@ export function createOnline({
         win.removeEventListener("online", state.onlineHandler);
       }
       for (const timer of state.confirmTimers || []) clearTimeout(timer);
+      if (state.listingsTimer) clearInterval(state.listingsTimer);
+      state.listingsTimer = null;
       if (state.confirmTimers) state.confirmTimers.clear();
       if (state.pagehideHandler && win && typeof win.removeEventListener === "function") {
         win.removeEventListener("pagehide", state.pagehideHandler);

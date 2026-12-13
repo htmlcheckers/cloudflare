@@ -127,7 +127,7 @@ export async function handleOnline(request, env, deps = {}) {
   const url = new URL(request.url);
   const path = url.pathname;
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
-  const originlessKeyRead = !request.headers.has("Origin") && request.method === "GET" && path === "/api/keys";
+  const originlessKeyRead = !request.headers.has("Origin") && request.method === "GET" && (path === "/api/keys" || path === "/api/games/open");
   if (!ok && !originlessKeyRead) return jsonResponse(cors, { error: "origin" }, 403);
 
   try {

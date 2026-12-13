@@ -8,7 +8,7 @@ import { opposite } from "./util.js";
  */
 export function createMountOps({ state, session, center, i18n, opponentBar, locationRef, historyRef, onGameStarted }) {
   /** Controls and opponent bar for a remote: the one place that builds OnlineControls (REVIEW §3.3). */
-  function mountControls(remote, { opponentName, myColor, playerName }) {
+  function mountControls(remote, { opponentName, myColor, playerName, seatOpen = false }) {
     if (state.controls) state.controls.dispose();
     state.remote = remote;
     state.controls = new OnlineControls({
@@ -26,9 +26,9 @@ export function createMountOps({ state, session, center, i18n, opponentBar, loca
   }
 
   /** Mount a stored game (record: id, ruleset, myColor, log, macs) and restore the session onto it. */
-  function mountGame(record, remote, { opponentName, myName }) {
+  function mountGame(record, remote, { opponentName, myName, seatOpen = false }) {
     state.gameId = record.id;
-    mountControls(remote, { opponentName, myColor: record.myColor, playerName: myName });
+    mountControls(remote, { opponentName, myColor: record.myColor, playerName: myName, seatOpen });
     setGameHash(record.id, { locationRef, historyRef });
     session.restore({ ruleset: record.ruleset, humanColor: record.myColor, log: record.log, macs: record.macs, opponent: remote });
     onGameStarted();

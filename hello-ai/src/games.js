@@ -1,3 +1,5 @@
+import { OPEN_INDEX_ID } from "./game-room.js";
+
 const ROOM_ID_RE = /^\/api\/games\/([A-Za-z0-9_-]{8,64})\/(join|push|sync|signal|event|confirm|cancel)$/;
 const ROOM_WS_RE = /^\/api\/games\/([A-Za-z0-9_-]{8,64})\/ws$/;
 
@@ -14,6 +16,12 @@ export async function handleGamesRoutes(request, env, { path, cors, jsonResponse
     if (await limited(request, env, "games-sync", 60, now, session && session.id)) return jsonResponse(cors, { error: "slow-down" }, 429);
     const stub = env.GAMES.get(env.GAMES.idFromName(wsMatch[1]));
     return stub.fetch(new Request("https://games/ws", request));
+  }
+  if (path === "/api/games/open" && request.method === "GET") {
+    if (await limited(request, env, "games-open", 30, now, session && session.id)) return jsonResponse(cors, { error: "slow-down" }, 429);
+    const index = env.GAMES.get(env.GAMES.idFromName(OPEN_INDEX_ID));
+    const res = await index.fetch(new Request("https://games/open-list"));
+    return jsonResponse(cors, await res.json(), 200);
   }
   if (request.method !== "POST") return null;
 
