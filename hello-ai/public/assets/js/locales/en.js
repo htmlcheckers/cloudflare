@@ -7,7 +7,6 @@ export const en = {
   menu: "Menu",
   playMode: "Choose a game mode",
   vsComputer: "Against computer",
-  vsLocal: "Against local player (coming soon)",
   vsOnline: "Against online player",
   computerSettings: "Computer game setup",
   computerNew: "New",

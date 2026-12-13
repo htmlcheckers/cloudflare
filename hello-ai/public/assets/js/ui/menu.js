@@ -93,7 +93,6 @@ export class Menu {
       menu.append(
         el("div", { class: "menu-title" }, this.#t("playMode")),
         el("button", { class: "menu-item menu-action", id: "vs-computer", type: "button", onclick: this.#click(() => this.setupComputerGame()) }, this.#t("vsComputer")),
-        el("button", { class: "menu-item menu-action", id: "vs-local", type: "button", disabled: true }, this.#t("vsLocal")),
         el("button", { class: "menu-item menu-action", id: "vs-online", type: "button", disabled: !this.onOnline, onclick: this.#click(() => this.onOnline && this.onOnline()) }, this.#t("vsOnline")),
         el("div", { class: "menu-divider" }),
         el(

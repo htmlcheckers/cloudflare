@@ -49,7 +49,6 @@ export function createApp({ config }) {
   }
   createMenu() {
       menu.append(
-        el("button", { class: "menu-item menu-action", id: "vs-local", type: "button", disabled: true }, this.#t("vsLocal")),
         el("button", { class: "menu-item menu-action", id: "vs-online", type: "button", disabled: true }, this.#t("vsOnline")),
       );
   }
