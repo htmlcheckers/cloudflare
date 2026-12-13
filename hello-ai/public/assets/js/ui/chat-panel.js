@@ -1,4 +1,6 @@
 /** DOM side of the chat: panel, message log, input form. No bot logic here. */
+const CHIP_KEYS = ["chatChipGreet", "chatChipGoodGame", "chatChipTip"];
+
 const PRESENCE_KEYS = {
   connected: "onlineConnectionConnected",
   reconnecting: "onlineConnectionReconnecting",
@@ -6,7 +8,7 @@ const PRESENCE_KEYS = {
 };
 
 export class ChatPanel {
-  constructor({ center, toggleButton, panel, log, personaLabel, aiBadge = null, forgetButton = null, minimizeButton = null, form, input, sendButton, i18n, matchMedia = globalThis.matchMedia }) {
+  constructor({ center, toggleButton, panel, log, personaLabel, aiBadge = null, forgetButton = null, minimizeButton = null, chips = null, form, input, sendButton, i18n, matchMedia = globalThis.matchMedia }) {
     this.center = center;
     this.toggleButton = toggleButton;
     this.panel = panel;
@@ -15,6 +17,7 @@ export class ChatPanel {
     this.aiBadge = aiBadge;
     this.forgetButton = forgetButton;
     this.minimizeButton = minimizeButton;
+    this.chips = chips;
     this.form = form;
     this.input = input;
     this.sendButton = sendButton;
@@ -78,6 +81,15 @@ export class ChatPanel {
     this.setOpen(this.#shouldOpenByDefault());
   }
 
+  /** Called when the game is abandoned: hides the chat until the next game. */
+  deactivate() {
+    this.active = false;
+    this.setForgetVisible(false);
+    this.center.classList.remove("chat-active");
+    this.toggleButton.hidden = true;
+    this.setOpen(false);
+  }
+
   clear() {
     this.log.replaceChildren();
     this.thinking = null;
@@ -92,6 +104,7 @@ export class ChatPanel {
   setPending(pending) {
     this.pending = pending;
     this.#updateSend();
+    this.chips?.querySelectorAll("button").forEach((button) => { button.disabled = pending; });
   }
 
   /** Opponent link state in the header: "connected", "reconnecting", "disconnected", or null to hide. */
@@ -106,6 +119,7 @@ export class ChatPanel {
 
   setOpen(open) {
     this.panel.hidden = !open;
+    if (open) delete this.toggleButton.dataset.unread;
     this.center.classList.toggle("chat-open", open);
     this.toggleButton.setAttribute("aria-expanded", String(open));
     this.toggleButton.setAttribute("aria-label", this.i18n.t(open ? "chatHide" : "chatShow"));
@@ -117,6 +131,7 @@ export class ChatPanel {
     element.className = `chat-message chat-message-${author}`;
     if (author === "thinking") element.classList.add("chat-thinking");
     element.textContent = text;
+    if (author === "computer" && this.active && this.panel.hidden) this.toggleButton.dataset.unread = "true";
     this.log.appendChild(element);
     this.log.scrollTop = this.log.scrollHeight;
     return element;
@@ -155,6 +170,25 @@ export class ChatPanel {
     if (!this.panel.hidden) this.input.focus();
   }
 
+  /** Quick replies: each sends its text as if typed. Rebuilt on language change. */
+  #renderChips() {
+    if (!this.chips) return;
+    const doc = this.panel.ownerDocument;
+    this.chips.replaceChildren(...CHIP_KEYS.map((key) => {
+      const text = this.i18n.t(key);
+      const button = doc.createElement("button");
+      button.type = "button";
+      button.className = "chat-chip";
+      button.textContent = text;
+      button.disabled = this.pending;
+      button.addEventListener("click", () => {
+        if (this.pending || !this.submitHandler) return;
+        this.submitHandler(text);
+      });
+      return button;
+    }));
+  }
+
   #shouldOpenByDefault() {
     return this.tallPhone.matches ||
       (!this.mobileOverlay.matches && (this.stackedViewport.matches || !this.compact.matches));
@@ -177,6 +211,7 @@ export class ChatPanel {
     if (label) label.textContent = t("chatInputLabel");
     this.input.setAttribute("placeholder", t("chatPlaceholder"));
     this.sendButton.textContent = t("chatSend");
+    this.#renderChips();
     if (this.aiBadge) this.aiBadge.textContent = t("chatAiBadge");
     if (this.forgetButton) this.forgetButton.textContent = t("chatForget");
     if (this.minimizeButton) this.minimizeButton.setAttribute("aria-label", t("chatHide"));

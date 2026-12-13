@@ -24,10 +24,12 @@ export class GamePresenter {
 
     bus.on("game:configured", (e) => this.#onConfigured(e));
     bus.on("game:started", (e) => this.#onStarted(e));
+    bus.on("game:undone", () => this.#onStarted({ resumed: true }));
     bus.on("game:move", (e) => this.#onMove(e));
     bus.on("game:turn", () => this.refreshTurn());
     bus.on("game:frozen", () => this.refreshTurn());
     bus.on("game:over", (e) => this.#onOver(e));
+    bus.on("game:stopped", () => this.#onStopped());
     i18n.onChange(() => this.refreshTurn());
   }
 
@@ -110,9 +112,23 @@ export class GamePresenter {
     this.boardView.render(this.session.state);
   }
 
+  #onStopped() {
+    this.dispose();
+    this.boardView.setInteractive({ movable: [], forced: [] });
+    this.boardView.render(this.session.state);
+    this.messagesEl.textContent = "";
+  }
+
   #onMove(move) {
     this.sound.play(move.captures.length > 0 ? "take" : "move");
-    this.boardView.render(this.session.state);
+    this.boardView.render(this.session.state, move);
+    this.boardView.announce(this.#describeMove(move));
+  }
+
+  #describeMove(move) {
+    const player = this.i18n.t(move.color === "black" ? "black" : "white");
+    const key = move.captures.length > 0 ? "moveAnnouncedCapture" : "moveAnnounced";
+    return this.i18n.t(key, { player, from: move.from, to: move.to, count: move.captures.length });
   }
 
   /** Who may move what, plus the "your turn" message. */
@@ -141,6 +157,8 @@ export class GamePresenter {
         message = this.i18n.t("opponentTurn", {
           name: session.opponent.peerName || this.i18n.t("onlineOpponent")
         });
+      } else {
+        message = this.i18n.t("computerThinking");
       }
     }
     if (session.opponentKind === "remote" && this.opponentBar) {
@@ -195,6 +213,24 @@ export class GamePresenter {
     restartButton.addEventListener("click", () => this.onExit());
     this.overNoticeEl = noticeEl;
     this.overRematchButton = rematchButton;
+    overlay.addEventListener("keydown", (event) => {
+      if (event.key !== "Tab") return;
+      const buttons = [rematchButton, restartButton].filter((button) => !button.disabled);
+      if (!buttons.length) {
+        event.preventDefault();
+        return;
+      }
+      const first = buttons[0];
+      const last = buttons[buttons.length - 1];
+      const active = overlay.ownerDocument.activeElement;
+      if (event.shiftKey && (active === first || !buttons.includes(active))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (active === last || !buttons.includes(active))) {
+        event.preventDefault();
+        first.focus();
+      }
+    });
     this.#applyGameOverState();
     rematchButton.focus();
   }

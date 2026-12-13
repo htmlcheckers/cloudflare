@@ -8,7 +8,7 @@
 .menu-lobby .lobby-status {
   display: inline-flex; align-items: center; gap: 0.45em; max-width: 100%; min-height: 24px; box-sizing: border-box;
   padding: 3px 9px; border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 999px;
-  background: rgba(55, 29, 14, 0.2); color: #fff; font-size: 11px; line-height: 1.25; overflow-wrap: anywhere;
+  background: rgba(55, 29, 14, 0.2); color: #fff; font-size: 13px; line-height: 1.25; overflow-wrap: anywhere;
 }
 .menu-lobby .lobby-status::before { content: ""; flex: 0 0 0.5rem; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: #d7d7d7; }
 .menu-lobby .lobby-status[data-state="connecting"]::before,
@@ -127,8 +127,8 @@
 @media (prefers-reduced-motion: reduce) { .lobby-waiting-spinner, .lobby-join-spinner { animation: none; } }
 
 /* footer: privacy + hide IP */
-.menu-lobby .lobby-privacy { margin: 10px 0 0; font-size: 11px; line-height: 1.35; opacity: 0.75; text-align: center; }
-.menu-lobby .lobby-hide-ip { display: flex; align-items: center; justify-content: center; gap: 0.4rem; margin: 8px 0 0; color: #fff; font-size: 12px; opacity: 0.85; }
+.menu-lobby .lobby-privacy { margin: 10px 0 0; font-size: 13px; line-height: 1.4; opacity: 0.9; text-align: center; }
+.menu-lobby .lobby-hide-ip { display: flex; align-items: center; justify-content: center; gap: 0.4rem; margin: 8px 0 0; color: #fff; font-size: 13px; opacity: 0.9; }
 .menu-lobby .lobby-hide-ip input { width: auto; margin: 0; }
 
 @media (max-height: 520px), (max-width: 380px) {
@@ -136,14 +136,7 @@
   .menu-lobby .lobby-privacy { display: none; }
 }
 
-@keyframes lobby-status-pulse {
-  50% { opacity: 0.35; }
-}
-@media (prefers-reduced-motion: no-preference) {
-  .menu-lobby .lobby-status[data-state="connecting"]::before {
-    animation: lobby-status-pulse 1.2s ease-in-out infinite;
-  }
-}
+/* lobby-status-pulse is defined once, near the lobby status styles above. */
 
 .online-controls-menu { position: relative; width: max-content; margin: 0; color: #fff; }
 .online-controls-menu > summary { display: block; width: fit-content; margin: 0 0 0 auto; padding: 0.3em 0.75em; border: 1px solid rgba(255, 255, 255, 0.45); border-radius: 999px; background: rgba(30, 30, 30, 0.8); cursor: pointer; font-size: 0.8rem; list-style: none; white-space: nowrap; }

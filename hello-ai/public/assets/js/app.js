@@ -11,6 +11,7 @@ import { createChatContextBuilder } from "./app/chat-context.js";
 import { BoardView } from "./ui/board-view.js";
 import { GamePresenter } from "./ui/game-presenter.js";
 import { LastMoveView } from "./ui/last-move-view.js";
+import { GameTools } from "./ui/game-tools.js";
 import { Toolbar } from "./ui/toolbar.js";
 import { Menu } from "./ui/menu.js";
 import { ChatPanel } from "./ui/chat-panel.js";
@@ -38,8 +39,16 @@ export function createApp({
   createOnlineImpl = createOnline
 } = {}) {
   const byId = (id) => doc.getElementById(id);
+  // Restart: a computer game is abandoned in place (no reload); idle or online sessions still reload.
   const restart = () => {
     clearGameHash({ locationRef, historyRef });
+    if (session.status !== "idle" && session.opponentKind === "computer") {
+      computerGameId = null;
+      session.stop();
+      menu.clearMenu();
+      menu.createMenu();
+      return;
+    }
     reload();
   };
 
@@ -159,6 +168,11 @@ export function createApp({
     onMove: (from, to) => {
       const result = session.tryMove(from, to);
       if (!result.valid) presenter.refreshTurn();
+    },
+    labels: {
+      piece: ({ color, king, square }) =>
+        i18n.t("pieceLabel", { color: i18n.t(color), kind: i18n.t(king ? "kingPiece" : "manPiece"), square }),
+      target: (square) => i18n.t("moveTargetLabel", { square })
     }
   });
   const presenter = new GamePresenter({
@@ -176,6 +190,15 @@ export function createApp({
   });
   presenter.init();
   new LastMoveView({ bus, i18n, doc });
+  new GameTools({
+    bus,
+    session,
+    boardView,
+    i18n,
+    root: byId("game-tools"),
+    undoButton: byId("undo-move"),
+    hintButton: byId("hint-move")
+  });
   new Toolbar({
     soundButton: byId("sound-toggle"),
     fullscreenButton: byId("fullscreen-toggle"),
@@ -202,6 +225,7 @@ export function createApp({
     personaLabel: byId("chat-persona"),
     aiBadge: byId("chat-ai-badge"),
     minimizeButton: byId("chat-minimize"),
+    chips: byId("chat-chips"),
     form: byId("chat-form"),
     input: byId("chat-input"),
     sendButton: byId("chat-send"),
@@ -276,7 +300,7 @@ export function createApp({
     onOnline: online ? () => { menu.clearMenu(); online.open({ onBack: () => menu.createMenu() }); } : undefined,
     hasContinue: () => {
       const record = gameStore && gameStore.getLastGame();
-      return Boolean(record && record.opponentKind !== "computer" && online);
+      return Boolean(record && (record.opponentKind === "computer" || online));
     },
     onContinue: () => {
       const record = gameStore && gameStore.getLastGame();

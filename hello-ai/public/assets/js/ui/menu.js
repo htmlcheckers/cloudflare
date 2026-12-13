@@ -90,8 +90,10 @@ export class Menu {
         el("button", { class: "menu-item menu-action menu-restart", id: "restart-game", type: "button", onclick: () => this.onRestart() }, this.#t("restartGame"))
       );
     } else {
+      const canContinue = this.hasContinue();
       menu.append(
         el("div", { class: "menu-title" }, this.#t("playMode")),
+        ...(canContinue ? [el("button", { class: "menu-item menu-action", id: "main-continue", type: "button", onclick: this.#click(() => this.onContinue && this.onContinue()) }, this.#t("onlineContinue"))] : []),
         el("button", { class: "menu-item menu-action", id: "vs-computer", type: "button", onclick: this.#click(() => this.setupComputerGame()) }, this.#t("vsComputer")),
         el("button", { class: "menu-item menu-action", id: "vs-online", type: "button", disabled: !this.onOnline, onclick: this.#click(() => this.onOnline && this.onOnline()) }, this.#t("vsOnline")),
         el("div", { class: "menu-divider" }),
@@ -333,7 +335,7 @@ export class Menu {
     const kingText = this.session.ruleset === "international" ? "internationalKingText" : "britishKingText";
     menu.replaceChildren(
       this.#closeButton(),
-      el("div", { class: "menu-item new-page", id: "options" }, this.#t("rules")),
+      el("div", { class: "menu-item new-page", id: "rules-title" }, this.#t("rules")),
       el("p", { class: "text-g" }, this.#t("simpleMove")),
       el("p", {}, this.#t("simpleMoveText")),
       el("p", { class: "text-g" }, this.#t("jump")),
@@ -343,7 +345,7 @@ export class Menu {
       el("p", { class: "text-g" }, this.#t("endOfGame")),
       el("p", {}, this.#t("endOfGameText")),
       el(
-        "div",
+        "button",
         { class: "submenu", id: "rules-back", type: "button", "aria-label": this.#t("back"), onclick: this.#click(() => this.#backToMenu()) },
         icon("backward")
       )
@@ -362,7 +364,7 @@ export class Menu {
     const computerLine = el("p", { class: "submenu results-menu", id: "computer-score" }, `${this.#t("computer")}  ${personaScore ? Number(personaScore.computer) || 0 : score.computer}`);
     menu.replaceChildren(
       this.#closeButton(),
-      el("div", { class: "menu-item new-page", id: "results" }, activePersona ? `${this.#t("results")} — ${activePersona.firstName}` : this.#t("results")),
+      el("div", { class: "menu-item new-page", id: "results-title" }, activePersona ? `${this.#t("results")} — ${activePersona.firstName}` : this.#t("results")),
       playerLine,
       computerLine,
       el(
@@ -381,7 +383,7 @@ export class Menu {
       ),
       el(
         "button",
-        { class: "submenu results-menu", id: "rules-back", type: "button", "aria-label": this.#t("back"), onclick: this.#click(() => this.#backToMenu()) },
+        { class: "submenu results-menu", id: "results-back", type: "button", "aria-label": this.#t("back"), onclick: this.#click(() => this.#backToMenu()) },
         icon("backward")
       )
     );
