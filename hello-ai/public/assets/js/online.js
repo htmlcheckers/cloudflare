@@ -46,7 +46,8 @@ export function createOnline({
   getTurnstileToken = null,
   nodeOptions = {},
   rendezvousOptions = {},
-  gameStore = null
+  gameStore = null,
+  webSocketCtor = globalThis.WebSocket
 }) {
   if (!RTC || !globalThis.crypto || !globalThis.crypto.subtle) return null;
 
@@ -74,6 +75,9 @@ export function createOnline({
     games: null,
     gameContext: null,
     rendezvous: null,
+    openGamesWatcher: null,
+    openGamesWsLive: false,
+    lastListingsRestAt: 0,
     chat: null,
     hideIp: false,
     turnAvailable: false
@@ -182,6 +186,7 @@ export function createOnline({
 
   const actions = {
     onResumeGame(id) {
+      stopOpenGamesWatcher();
       view.hide();
       return state.resumeHandler ? state.resumeHandler(id) : null;
     },
@@ -284,6 +289,7 @@ export function createOnline({
     },
     onShare: shareLink,
     onBack() {
+      stopOpenGamesWatcher();
       if (state.node) state.node.stop();
       state.node = null;
       view.hide();
@@ -293,7 +299,7 @@ export function createOnline({
 
   const view = new LobbyView({ gameEl, i18n, actions, name: state.name, canShare: Boolean(share), storage });
   const { ensureNode, ensureGameContext, createGamesClient } = createSessionOps({
-    doc, config, state, view, nodeOptions, RTC, getTurnstileToken, trackedFetch
+    doc, config, state, view, nodeOptions, RTC, getTurnstileToken, trackedFetch, locationRef
   });
   const { resetRematch, trackRematch, startRematch, handleRematchReady, handleRematchStart } = createRematchOps({
     state, session, store, opponentBar, i18n, presenter, locationRef, historyRef,
@@ -460,6 +466,10 @@ export function createOnline({
     doc.addEventListener("visibilitychange", state.flushVisibilityHandler);
   }
 
+  bus.on("game:started", () => {
+    if (session.opponentKind === "remote") stopOpenGamesWatcher();
+  });
+
   bus.on("game:over", ({ winnerColor, reason } = {}) => {
     if (session.opponentKind !== "remote") return;
     if (state.rendezvous) state.rendezvous.stop();
@@ -516,21 +526,60 @@ export function createOnline({
     attempt();
   }
 
+  function applyOpenListings(open) {
+    // The creator's own open games are not listed back to them; they see them under My games.
+    view.setListings(open.filter((game) => !store.get(game.id)).map((game) => ({
+      key: game.id,
+      room: game.id,
+      claim: game.claim,
+      name: game.name,
+      ruleset: game.ruleset,
+      color: game.color
+    })));
+  }
+
+  function stopOpenGamesWatcher() {
+    state.openGamesWsLive = false;
+    if (state.openGamesWatcher) {
+      state.openGamesWatcher.close();
+      state.openGamesWatcher = null;
+    }
+  }
+
+  async function startOpenGamesWatcher() {
+    if (state.stopped || !view.visible || config.ws !== true || state.openGamesWatcher) return false;
+    if (typeof webSocketCtor !== "function") return false;
+    try {
+      const context = await ensureGameContext();
+      if (state.stopped || !view.visible || state.openGamesWatcher) return false;
+      state.openGamesWatcher = createGamesClient(context).watchOpenGames({
+        WebSocketCtor: webSocketCtor,
+        onListings: (open) => {
+          if (state.stopped || !view.visible) return;
+          applyOpenListings(open);
+        },
+        onState: (connected) => {
+          state.openGamesWsLive = connected;
+          if (!connected && !state.stopped && view.visible && Date.now() - state.lastListingsRestAt >= 2000) {
+            refreshListings();
+          }
+        }
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   // Open seats come from the server index, so a public invite stays joinable while its creator is offline.
+  // When the open-games WebSocket is live, REST polling pauses until the socket disconnects.
   async function refreshListings() {
-    if (state.stopped) return;
+    if (state.stopped || state.openGamesWsLive) return;
+    state.lastListingsRestAt = Date.now();
     try {
       const context = await ensureGameContext();
       const open = await createGamesClient(context).openGames();
-      // The creator's own open games are not listed back to them; they see them under My games.
-      view.setListings(open.filter((game) => !store.get(game.id)).map((game) => ({
-        key: game.id,
-        room: game.id,
-        claim: game.claim,
-        name: game.name,
-        ruleset: game.ruleset,
-        color: game.color
-      })));
+      applyOpenListings(open);
     } catch {
       /* keep the last list; the next refresh retries */
     }
@@ -576,7 +625,7 @@ export function createOnline({
           }
         } else {
           await ensureNode();
-          refreshListings();
+          if (!(await startOpenGamesWatcher())) refreshListings();
         }
       }, (error) => joining ? inviteErrorKey(error) : "onlineFailed");
     },
@@ -618,6 +667,7 @@ export function createOnline({
         win.removeEventListener("pagehide", state.pagehideHandler);
       }
       if (state.node) state.node.stop();
+      stopOpenGamesWatcher();
       if (state.rendezvous) state.rendezvous.stop();
       if (state.chat) state.chat.dispose();
       if (presenter) presenter.setOpponentBar(null);

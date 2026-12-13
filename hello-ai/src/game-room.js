@@ -4,6 +4,7 @@ import { RulesEngine } from "../public/assets/js/core/rules-engine.js";
 import { isRuleset } from "../public/assets/js/core/rulesets.js";
 import { fromB64u, sha256Bytes, toB64u } from "../public/assets/js/net/crypto-suite.js";
 import { sanitizeName } from "../public/assets/js/net/protocol.js";
+import { readToken } from "./session-auth.js";
 
 const encoder = new TextEncoder();
 
@@ -169,17 +170,56 @@ export class GameRoom {
     }
   }
 
+  async #openList() {
+    const entries = await this.storage.list({ prefix: "open:", reverse: true, limit: OPEN_LIST_LIMIT });
+    return [...entries.values()];
+  }
+
+  #openIndexSockets() {
+    if (typeof this.state.getWebSockets !== "function") return [];
+    return this.state.getWebSockets().flatMap((ws) => {
+      const attachment = ws.deserializeAttachment();
+      return attachment?.openIndex && attachment.authenticated ? [{ ws, attachment }] : [];
+    });
+  }
+
+  async #broadcastOpenIndex() {
+    const listings = await this.#openList();
+    for (const { ws } of this.#openIndexSockets()) this.#sendSocket(ws, { t: "snapshot", listings });
+  }
+
   /** Index object only: stores, deletes or lists open-invite entries (newest first). */
   async #openIndex(op, request) {
     if (op === "open-list") {
-      const entries = await this.storage.list({ prefix: "open:", reverse: true, limit: OPEN_LIST_LIMIT });
-      return Response.json([...entries.values()]);
+      return Response.json(await this.#openList());
     }
     const body = await request.json();
     const key = openKey(body.createdAt, body.id);
     if (op === "open-put") await this.storage.put(key, body.entry);
     else await this.storage.delete(key);
+    await this.#broadcastOpenIndex();
     return Response.json({ ok: true });
+  }
+
+  async #openIndexMessage(ws, message, attachment) {
+    let data;
+    try { data = JSON.parse(message); } catch { return ws.close(1003, "invalid JSON"); }
+    if (!attachment.authenticated) {
+      if (data.t !== "hello" || data.v !== 1 || typeof data.token !== "string" || data.token.length > 512) {
+        return ws.close(1008, "hello required");
+      }
+      const request = new Request("https://open-index.invalid", { headers: { Authorization: `Bearer ${data.token}` } });
+      const session = await readToken(this.env, request);
+      if (!session) return ws.close(1008, "unauthorized");
+      attachment = { openIndex: true, authenticated: true, peerId: session.id, seenAt: Date.now() };
+      ws.serializeAttachment(attachment);
+      this.#sendSocket(ws, { t: "snapshot", listings: await this.#openList() });
+      const hasUnauthenticated = this.state.getWebSockets().some((peer) => !peer.deserializeAttachment()?.authenticated);
+      if (!hasUnauthenticated && typeof this.storage.deleteAlarm === "function") await this.storage.deleteAlarm();
+      return;
+    }
+    if (data.t === "bye") return ws.close(1000, "bye");
+    return ws.close(1008, "unsupported message");
   }
 
   async #authenticate(room, seatColor, secret) {
@@ -208,11 +248,10 @@ export class GameRoom {
 
   async alarm() {
     const room = await this.#load();
-    if (!room) return;
     const now = Date.now();
-    const expiresAt = this.#expiresAt(room);
+    const expiresAt = room ? this.#expiresAt(room) : Infinity;
     let nextAlarm = expiresAt;
-    for (const ws of this.state.getWebSockets()) {
+    for (const ws of (this.state.getWebSockets?.() || [])) {
       const attachment = ws.deserializeAttachment() || {};
       if (attachment.authenticated) continue;
       const deadline = (attachment.seenAt || now) + UNAUTHENTICATED_SOCKET_TTL_MS;
@@ -222,7 +261,7 @@ export class GameRoom {
         nextAlarm = Math.min(nextAlarm, deadline);
       }
     }
-    if (now < expiresAt) {
+    if (!room || now < expiresAt) {
       await this.#setAlarm(nextAlarm);
       return;
     }
@@ -232,11 +271,11 @@ export class GameRoom {
   async fetch(request) {
     const url = new URL(request.url);
     const op = url.pathname.slice(1);
-    if (op === "ws" && request.method === "GET" && request.headers.get("Upgrade")?.toLowerCase() === "websocket") {
+    if ((op === "ws" || op === "open-ws") && request.method === "GET" && request.headers.get("Upgrade")?.toLowerCase() === "websocket") {
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
       this.state.acceptWebSocket(server);
-      server.serializeAttachment({ authenticated: false, seenAt: Date.now() });
+      server.serializeAttachment({ authenticated: false, openIndex: op === "open-ws", seenAt: Date.now() });
       const room = await this.#load();
       const deadline = Date.now() + UNAUTHENTICATED_SOCKET_TTL_MS;
       const currentAlarm = await this.storage.getAlarm?.();
@@ -274,22 +313,24 @@ export class GameRoom {
 
   async webSocketMessage(ws, message) {
     if (typeof message !== "string" || message.length > 20000) return ws.close(1009, "message too large");
+    const attachment = ws.deserializeAttachment() || { authenticated: false };
+    if (attachment.openIndex) return this.#openIndexMessage(ws, message, attachment);
     let data;
     try { data = JSON.parse(message); } catch { return ws.close(1003, "invalid JSON"); }
     const now = Date.now();
-    let attachment = ws.deserializeAttachment() || { authenticated: false };
+    let roomAttachment = attachment;
     let room = await this.#load();
     if (!room) return ws.close(4404, "game not found");
 
-    if (!attachment.authenticated) {
+    if (!roomAttachment.authenticated) {
       if (data.t !== "hello" || !["white", "black"].includes(data.seat) || typeof data.secret !== "string" || data.secret.length > 256 ||
           typeof data.cert !== "string" || data.cert.length > 1200 || !Number.isInteger(data.haveRev) || data.haveRev < 0 ||
           !Number.isInteger(data.signalSince) || data.signalSince < 0) return ws.close(1008, "invalid hello");
       const hadSecret = Boolean(room.seats?.[data.seat]?.secret);
       if (!await this.#authenticate(room, data.seat, data.secret)) return ws.close(1008, "unauthorized");
       if (!hadSecret && room.seats?.[data.seat]?.secret) await this.#save(room, now);
-      attachment = { authenticated: true, id: room.id, seat: data.seat, secret: data.secret, signalSince: data.signalSince, messages: 0, windowAt: now };
-      ws.serializeAttachment(attachment);
+      roomAttachment = { authenticated: true, id: room.id, seat: data.seat, secret: data.secret, signalSince: data.signalSince, messages: 0, windowAt: now };
+      ws.serializeAttachment(roomAttachment);
       const sync = await this.#sync(room, {
         seat: data.seat, secret: data.secret, haveRev: data.haveRev,
         signalSince: data.signalSince, presence: { cert: data.cert }
@@ -302,44 +343,44 @@ export class GameRoom {
       return;
     }
 
-    if (attachment.id !== room.id || !await this.#authenticate(room, attachment.seat, attachment.secret)) return ws.close(1008, "unauthorized");
-    if (now - attachment.windowAt >= 1000) { attachment.windowAt = now; attachment.messages = 0; }
-    attachment.messages++;
-    if (attachment.messages > 40) return ws.close(1008, "rate limited");
+    if (roomAttachment.id !== room.id || !await this.#authenticate(room, roomAttachment.seat, roomAttachment.secret)) return ws.close(1008, "unauthorized");
+    if (now - roomAttachment.windowAt >= 1000) { roomAttachment.windowAt = now; roomAttachment.messages = 0; }
+    roomAttachment.messages++;
+    if (roomAttachment.messages > 40) return ws.close(1008, "rate limited");
 
     if (data.t === "bye") return ws.close(1000, "bye");
     if (data.t === "sig" && typeof data.enc === "string" && data.enc.length <= 16384) {
-      const response = await this.#signal(room, { seat: attachment.seat, enc: data.enc }, now);
+      const response = await this.#signal(room, { seat: roomAttachment.seat, enc: data.enc }, now);
       if (response.status !== 200) return ws.close(1008, "signal rejected");
       const n = (await response.json()).n;
-      const target = opposite(attachment.seat);
+      const target = opposite(roomAttachment.seat);
       this.#broadcastSeat(target, { t: "sig", n, enc: data.enc });
-      attachment.signalSince = Math.max(attachment.signalSince, n);
-      ws.serializeAttachment(attachment);
+      roomAttachment.signalSince = Math.max(roomAttachment.signalSince, n);
+      ws.serializeAttachment(roomAttachment);
       return;
     }
     if (data.t === "push" && Number.isInteger(data.baseRev) && Array.isArray(data.steps)) {
       const response = await this.#push(room, {
-        seat: attachment.seat, secret: attachment.secret, baseRev: data.baseRev,
+        seat: roomAttachment.seat, secret: roomAttachment.secret, baseRev: data.baseRev,
         steps: data.steps, replace: data.replace === true, status: data.status, result: data.result
       }, now);
       const result = await response.json();
       if (response.status !== 200) return this.#sendSocket(ws, { t: "error", error: result });
-      this.#broadcastSeat(opposite(attachment.seat), { t: "tail", rev: result.rev, status: result.status });
+      this.#broadcastSeat(opposite(roomAttachment.seat), { t: "tail", rev: result.rev, status: result.status });
       return this.#sendSocket(ws, { t: "pushed", ...result });
     }
     if (data.t === "event" && ["resign", "draw", "claim-abandon"].includes(data.type)) {
-      const response = await this.#event(room, { seat: attachment.seat, type: data.type, action: data.action }, now);
+      const response = await this.#event(room, { seat: roomAttachment.seat, type: data.type, action: data.action }, now);
       const result = await response.json();
       this.#sendSocket(ws, { t: "event-result", ...result });
       if (result.status === "over") this.#broadcastAll({ t: "over", result: result.result });
-      else if (response.status === 200) this.#broadcastSeat(opposite(attachment.seat), CHANGED);
+      else if (response.status === 200) this.#broadcastSeat(opposite(roomAttachment.seat), CHANGED);
     }
   }
 
   webSocketClose(ws, code, reason) {
     const attachment = ws.deserializeAttachment();
-    if (attachment && attachment.authenticated) {
+    if (attachment && attachment.authenticated && !attachment.openIndex) {
       this.#load().then((room) => room && this.#broadcastPeer(room, attachment.seat, false)).catch(() => {});
     }
     if (code >= 1000 && code < 5000 && ![1004, 1005, 1006, 1015].includes(code)) ws.close(code, reason);
@@ -351,7 +392,7 @@ export class GameRoom {
   #roomSockets() {
     return this.state.getWebSockets().flatMap((ws) => {
       const attachment = ws.deserializeAttachment();
-      return attachment?.authenticated ? [{ ws, attachment }] : [];
+      return attachment?.authenticated && !attachment.openIndex ? [{ ws, attachment }] : [];
     });
   }
 

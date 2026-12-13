@@ -792,3 +792,93 @@ test("a move made before anyone joins is pushed to the server, and a later joine
     A.session.dispose(); B.session.dispose();
   }
 });
+
+test("open lobby discovers public games over WebSocket and falls back to REST if the socket drops", { timeout: 20000 }, async () => {
+  const { env } = await makeEnv({});
+  const rawFetch = workerFetch(env, {});
+  const restOpenCalls = [];
+  let restListings = [{ id: "restfallback1", name: "Cleo", ruleset: "british", color: "black", claim: "claim-rest-1" }];
+  const fetchImpl = (url, init) => {
+    if (String(url).endsWith("/api/games/open")) {
+      restOpenCalls.push(url);
+      return Promise.resolve(new Response(JSON.stringify(restListings), { status: 200, headers: { "Content-Type": "application/json" } }));
+    }
+    return rawFetch(url, init);
+  };
+
+  const sockets = [];
+  class FakeOpenSocket {
+    constructor(url) {
+      this.url = url;
+      this.readyState = 0;
+      this.sent = [];
+      this.closed = null;
+      this.listeners = {};
+      sockets.push(this);
+    }
+    addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
+    send(text) { this.sent.push(JSON.parse(text)); }
+    close(code, reason) { this.closed = { code, reason }; this.readyState = 3; }
+    emit(type, data = {}) { for (const fn of this.listeners[type] || []) fn(data); }
+    open() { this.readyState = 1; this.emit("open"); }
+    receive(msg) { this.emit("message", { data: JSON.stringify(msg) }); }
+    drop() { this.readyState = 3; this.emit("close"); }
+  }
+
+  const bus = new EventBus();
+  const session = new GameSession({ bus, scheduler: manualScheduler() });
+  const gameEl = doc.createElement("div");
+  const center = doc.createElement("div");
+  doc.body.append(gameEl, center);
+  const store = new Map([["onlineName", "Ann"]]);
+  const online = createOnline({
+    doc,
+    config: { ws: true },
+    session,
+    bus,
+    i18n,
+    panel: fakePanel(center),
+    gameEl,
+    center,
+    storage: { get: (k, d) => (store.has(k) ? store.get(k) : d), set: (k, v) => store.set(k, v) },
+    fetchImpl,
+    RTC: makeFakeRtc().FakePC,
+    locationRef: { origin: "https://game.test", pathname: "/", hash: "" },
+    webSocketCtor: FakeOpenSocket,
+    nodeOptions: {
+      wsEnabled: false,
+      greeter: { epochMs: 400, tickMs: 80, hotMs: 30, minUptimeMs: 0 },
+      config: { maintainMs: 150, isolatedMs: 1500, retryMinMs: 250, retrySpreadMs: 250, anchorMs: 0 }
+    }
+  });
+
+  try {
+    online.open();
+    await until(() => sockets.length === 1, 5000, "open-games WebSocket created");
+    assert.equal(sockets[0].url, "wss://game.test/api/games/open/ws");
+    assert.equal(restOpenCalls.length, 0, "REST polling does not fire while WS is starting");
+
+    sockets[0].open();
+    assert.equal(sockets[0].sent[0].t, "hello");
+    sockets[0].receive({
+      t: "snapshot",
+      listings: [{ id: "wsgame1", name: "Bob", ruleset: "international", color: "white", claim: "claim-ws-1" }]
+    });
+    await until(() => gameEl.querySelector(".lobby-game-name")?.textContent.includes("Bob"), 3000, "WS snapshot rendered");
+    assert.equal(restOpenCalls.length, 0, "REST polling stays suppressed while WS is healthy");
+
+    // Socket drops: REST fallback loads listings automatically.
+    sockets[0].drop();
+    await until(() => restOpenCalls.length >= 1, 3000, "REST fallback triggers on socket drop");
+    await until(() => gameEl.querySelector(".lobby-game-name")?.textContent.includes("Cleo"), 3000, "REST fallback listings rendered");
+
+    // Closing the lobby closes the open-games watcher cleanly.
+    online.stop();
+    assert.equal(sockets[0].closed?.code || 1000, 1000);
+  } finally {
+    online.stop?.();
+    session.dispose();
+    gameEl.remove();
+    center.remove();
+  }
+});

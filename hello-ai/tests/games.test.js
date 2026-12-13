@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { GameRoom } from "../src/game-room.js";
+import { GameRoom, OPEN_INDEX_ID } from "../src/game-room.js";
 import { createSuite, toB64u } from "../public/assets/js/net/crypto-suite.js";
 import { makeEnv, workerFetch, clientFor } from "./helpers/worker-env.js";
 
@@ -554,4 +554,120 @@ test("a listing whose claim does not match the invite hash is refused, not liste
   });
   assert.equal(res.status, 200);
   assert.deepEqual(await (await fetchFor("/api/games/open")).json(), []);
+});
+
+test("open-games WebSocket authenticates hello, sends snapshots, and broadcasts live updates", async () => {
+  const { env, keys, gameRooms, gameStates } = await makeEnv();
+  const { client, suite } = clientFor(env, keys);
+  const identity = await suite.generateIdentity();
+  const session = await client.session({ sp: identity.sp, ap: identity.ap });
+
+  // Ensure OPEN_INDEX_ID room exists with socket-capable state.
+  const sockets = [];
+  const data = new Map();
+  let alarmAt = 12345;
+  let loadGets = 0;
+  const indexState = {
+    storage: {
+      async get(key) {
+        if (key === "game") loadGets++;
+        return data.has(key) ? structuredClone(data.get(key)) : undefined;
+      },
+      async put(key, value) { data.set(key, structuredClone(value)); },
+      async delete(key) { return data.delete(key); },
+      async list({ prefix = "", reverse = false, limit = Infinity } = {}) {
+        const keysList = [...data.keys()].filter((k) => k.startsWith(prefix)).sort();
+        if (reverse) keysList.reverse();
+        return new Map(keysList.slice(0, limit).map((k) => [k, structuredClone(data.get(k))]));
+      },
+      async setAlarm(at) { alarmAt = at; },
+      async deleteAlarm() { alarmAt = null; },
+      async getAlarm() { return alarmAt; }
+    },
+    getWebSockets() { return sockets.filter((s) => !s.closed); }
+  };
+  const indexRoom = new GameRoom(indexState, env);
+  gameStates.set(OPEN_INDEX_ID, indexState);
+  gameRooms.set(OPEN_INDEX_ID, indexRoom);
+
+  const makeWs = (attachment = { authenticated: false, openIndex: true, seenAt: Date.now() }) => {
+    const ws = {
+      attachment: structuredClone(attachment),
+      sent: [],
+      closed: null,
+      serializeAttachment(v) { this.attachment = structuredClone(v); },
+      deserializeAttachment() { return structuredClone(this.attachment); },
+      send(text) { this.sent.push(JSON.parse(text)); },
+      close(code, reason) { this.closed = { code, reason }; }
+    };
+    sockets.push(ws);
+    return ws;
+  };
+
+  // Bad token / non-hello rejected with 1008.
+  const badWs = makeWs();
+  await indexRoom.webSocketMessage(badWs, JSON.stringify({ t: "join" }));
+  assert.equal(badWs.closed.code, 1008);
+
+  const wrongTokenWs = makeWs();
+  await indexRoom.webSocketMessage(wrongTokenWs, JSON.stringify({ t: "hello", v: 1, token: "bad.token.1.2" }));
+  assert.equal(wrongTokenWs.closed.code, 1008);
+
+  // Valid hello authenticates, sends immediate snapshot, and clears the unauthenticated alarm.
+  const ws = makeWs();
+  await indexRoom.webSocketMessage(ws, JSON.stringify({ t: "hello", v: 1, token: session.token }));
+  assert.equal(ws.closed, null);
+  assert.equal(alarmAt, null);
+  assert.deepEqual(ws.sent.at(-1), { t: "snapshot", listings: [] });
+
+  // Creating a public invite broadcasts a snapshot; joining removes it and broadcasts again.
+  const fetchFor = await signedInFetch(env, keys);
+  const hash = async (secret) => toB64u(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(secret))));
+  const inviteSecret = "ws-invite-secret-0001";
+  const created = await fetchFor("/api/games", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      id: "wsopen0001", ruleset: "british", mode: "live", listed: true,
+      seats: { white: { name: "Ann", secret: "host-seat-secret-wsopen0001" } },
+      inviteSecret, inviteSecretHash: await hash(inviteSecret)
+    })
+  });
+  assert.equal(created.status, 200);
+  assert.deepEqual(ws.sent.at(-1).t, "snapshot");
+  assert.deepEqual(ws.sent.at(-1).listings.map((g) => g.id), ["wsopen0001"]);
+
+  const joined = await fetchFor("/api/games/wsopen0001/join", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ inviteSecret, seatSecret: "joiner-seat-secret-wsopen0001", name: "Bob" })
+  });
+  assert.equal(joined.status, 200);
+  assert.deepEqual(ws.sent.at(-1), { t: "snapshot", listings: [] });
+
+  // Closing an open-index socket does not needlessly load room state.
+  const loadsBeforeClose = loadGets;
+  indexRoom.webSocketClose(ws, 1000, "bye");
+  assert.equal(loadGets, loadsBeforeClose);
+});
+
+test("handleOnline routes /api/games/open/ws upgrade to the open index DO", async () => {
+  const { env } = await makeEnv();
+  const seen = [];
+  env.GAMES = {
+    idFromName: (name) => name,
+    get: (id) => ({
+      fetch: async (req) => {
+        seen.push({ id, path: new URL(req.url).pathname });
+        return new Response("ok", { status: 200 });
+      }
+    })
+  };
+  const call = workerFetch(env);
+  const res = await call("/api/games/open/ws", {
+    method: "GET",
+    headers: { Upgrade: "websocket" }
+  });
+  assert.equal(res.status, 200);
+  assert.deepEqual(seen, [{ id: OPEN_INDEX_ID, path: "/open-ws" }]);
 });

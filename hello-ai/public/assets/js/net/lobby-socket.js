@@ -49,6 +49,7 @@ export class LobbySocket {
       }, { once: true });
       socket.addEventListener("close", () => {
         clearTimeout(timer);
+        if (this.closed) return;
         this.closed = true;
         this.onClose();
       });

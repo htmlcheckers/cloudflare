@@ -5,9 +5,10 @@
 const ICE_SERVERS = [{ urls: "stun:stun.cloudflare.com:3478" }];
 
 export class BootstrapClient {
-  constructor({ fetchImpl, base = "", getTurnstileToken = null, turnForMesh = false, now = Date.now }) {
+  constructor({ fetchImpl, base = "", wsBase = "", getTurnstileToken = null, turnForMesh = false, now = Date.now }) {
     this.fetchImpl = fetchImpl || ((...args) => globalThis.fetch(...args));
     this.base = base;
+    this.wsBase = wsBase;
     this.getTurnstileToken = getTurnstileToken;
     this.turnForMesh = turnForMesh;
     this.localNow = now;
@@ -159,7 +160,7 @@ export class BootstrapClient {
   }
 
   websocketUrl(path) {
-    const base = this.base || globalThis.location?.href;
+    const base = this.base || this.wsBase || globalThis.location?.href;
     if (!base) throw new Error("websocket-origin-unavailable");
     const url = new URL(path, base);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";

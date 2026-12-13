@@ -17,6 +17,11 @@ export async function handleGamesRoutes(request, env, { path, cors, jsonResponse
     const stub = env.GAMES.get(env.GAMES.idFromName(wsMatch[1]));
     return stub.fetch(new Request("https://games/ws", request));
   }
+  if (path === "/api/games/open/ws" && request.method === "GET" && request.headers.get("Upgrade")?.toLowerCase() === "websocket") {
+    if (await limited(request, env, "games-open", 30, now, session && session.id)) return jsonResponse(cors, { error: "slow-down" }, 429);
+    const index = env.GAMES.get(env.GAMES.idFromName(OPEN_INDEX_ID));
+    return index.fetch(new Request("https://games/open-ws", request));
+  }
   if (path === "/api/games/open" && request.method === "GET") {
     if (await limited(request, env, "games-open", 30, now, session && session.id)) return jsonResponse(cors, { error: "slow-down" }, 429);
     const index = env.GAMES.get(env.GAMES.idFromName(OPEN_INDEX_ID));

@@ -244,6 +244,116 @@ export class GamesClient {
     return Array.isArray(list) ? list : [];
   }
 
+  /** Subscribe to the open-game index. REST remains the caller's fallback while this reconnects. */
+  watchOpenGames({ onListings = () => {}, onState = () => {}, WebSocketCtor = globalThis.WebSocket } = {}) {
+    let stopped = false;
+    let socket = null;
+    let reconnectTimer = null;
+    let helloTimer = null;
+    let retryMs = 1000;
+    let connected = false;
+    let generation = 0;
+
+    const setConnected = (value, notify = true) => {
+      const next = Boolean(value);
+      if (connected === next) return;
+      connected = next;
+      if (notify) onState(connected);
+    };
+
+    const scheduleReconnect = () => {
+      setConnected(false);
+      if (stopped || reconnectTimer !== null) return;
+      const delay = retryMs;
+      retryMs = Math.min(30000, retryMs * 2);
+      reconnectTimer = globalThis.setTimeout(() => {
+        reconnectTimer = null;
+        connect();
+      }, delay);
+    };
+
+    const connect = async () => {
+      if (stopped) return;
+      const current = ++generation;
+      if (typeof WebSocketCtor !== "function" || typeof this.client.websocketUrl !== "function") {
+        setConnected(false);
+        return;
+      }
+      let token;
+      try {
+        token = this.client.freshToken ? await this.client.freshToken() : this.client.token;
+      } catch {
+        scheduleReconnect();
+        return;
+      }
+      if (stopped || current !== generation) return;
+      if (typeof token !== "string" || !token) {
+        scheduleReconnect();
+        return;
+      }
+
+      let ws;
+      try {
+        ws = new WebSocketCtor(this.client.websocketUrl("/api/games/open/ws"));
+      } catch {
+        scheduleReconnect();
+        return;
+      }
+      socket = ws;
+      let receivedSnapshot = false;
+      const fail = () => {
+        if (helloTimer !== null) globalThis.clearTimeout(helloTimer);
+        helloTimer = null;
+        if (socket !== ws) return;
+        socket = null;
+        try { ws.close(); } catch {}
+        scheduleReconnect();
+      };
+      helloTimer = globalThis.setTimeout(() => {
+        if (!receivedSnapshot && socket === ws) fail();
+      }, 10000);
+      ws.addEventListener("open", () => {
+        if (stopped || socket !== ws) return;
+        try { ws.send(JSON.stringify({ t: "hello", v: 1, token })); }
+        catch { fail(); }
+      }, { once: true });
+      ws.addEventListener("message", (event) => {
+        let message;
+        try { message = JSON.parse(typeof event.data === "string" ? event.data : ""); }
+        catch { return; }
+        if (message.t !== "snapshot" || !Array.isArray(message.listings)) return;
+        receivedSnapshot = true;
+        if (helloTimer !== null) globalThis.clearTimeout(helloTimer);
+        helloTimer = null;
+        retryMs = 1000;
+        setConnected(true);
+        onListings(message.listings);
+      });
+      ws.addEventListener("error", fail);
+      ws.addEventListener("close", fail);
+    };
+
+    connect();
+    return {
+      close: () => {
+        if (stopped) return;
+        stopped = true;
+        generation++;
+        if (reconnectTimer !== null) globalThis.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+        if (helloTimer !== null) globalThis.clearTimeout(helloTimer);
+        helloTimer = null;
+        setConnected(false, false);
+        const ws = socket;
+        socket = null;
+        if (ws) {
+          try { if (ws.readyState === 1) ws.send(JSON.stringify({ t: "bye" })); } catch {}
+          try { ws.close(1000, "done"); } catch {}
+        }
+      }
+    };
+  }
+
   /** Summaries for the lobby list, in input order (batched by 10). Unknown games come back as { found: false }. */
   async summary(games) {
     if (!Array.isArray(games)) throw new TypeError("games must be an array");

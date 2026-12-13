@@ -12,10 +12,16 @@ import { clock } from "./util.js";
  *   nodeOptions, RTC, getTurnstileToken, trackedFetch (the connectivity-aware fetch).
  * @returns {{ ensureNode, ensureGameContext, createGamesClient }}
  */
-export function createSessionOps({ doc, config, state, view, nodeOptions, RTC, getTurnstileToken, trackedFetch }) {
+export function createSessionOps({ doc, config, state, view, nodeOptions, RTC, getTurnstileToken, trackedFetch, locationRef }) {
   /** Bootstrap API client shared by the mesh node and the rendezvous game context (REVIEW §3.3). */
   function newBootstrapClient() {
-    return new BootstrapClient({ fetchImpl: trackedFetch, base: config.apiBase || "", getTurnstileToken, turnForMesh: config.turnForMesh === true });
+    return new BootstrapClient({
+      fetchImpl: trackedFetch,
+      base: config.apiBase || "",
+      wsBase: (locationRef && locationRef.origin) || "",
+      getTurnstileToken,
+      turnForMesh: config.turnForMesh === true
+    });
   }
 
   /** RTC connectors for a bootstrap client: the game connector honours the hide-IP (relay-only) setting. */
