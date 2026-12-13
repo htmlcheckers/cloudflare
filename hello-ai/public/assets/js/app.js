@@ -11,7 +11,6 @@ import { createChatContextBuilder } from "./app/chat-context.js";
 import { BoardView } from "./ui/board-view.js";
 import { GamePresenter } from "./ui/game-presenter.js";
 import { LastMoveView } from "./ui/last-move-view.js";
-import { GameTools } from "./ui/game-tools.js";
 import { Toolbar } from "./ui/toolbar.js";
 import { Menu } from "./ui/menu.js";
 import { ChatPanel } from "./ui/chat-panel.js";
@@ -190,15 +189,6 @@ export function createApp({
   });
   presenter.init();
   new LastMoveView({ bus, i18n, doc });
-  new GameTools({
-    bus,
-    session,
-    boardView,
-    i18n,
-    root: byId("game-tools"),
-    undoButton: byId("undo-move"),
-    hintButton: byId("hint-move")
-  });
   new Toolbar({
     soundButton: byId("sound-toggle"),
     fullscreenButton: byId("fullscreen-toggle"),
@@ -225,7 +215,6 @@ export function createApp({
     personaLabel: byId("chat-persona"),
     aiBadge: byId("chat-ai-badge"),
     minimizeButton: byId("chat-minimize"),
-    chips: byId("chat-chips"),
     form: byId("chat-form"),
     input: byId("chat-input"),
     sendButton: byId("chat-send"),

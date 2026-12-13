@@ -19,7 +19,6 @@ The game is in good shape structurally: the view is separated from the logic, th
 3. **Unread indicator on the chat toggle.** On small screens the chat is closed by default, so the companion can speak without the player noticing. A dot or badge on `#chat-toggle` would fix that.
 4. **Surface "Continue" on the main menu.** `hasContinue` and `onContinue` exist in `Menu`, but the main menu only has Continue nested under *Against computer*. A returning player probably wants one tap to resume.
 5. **Replace "Restart = page reload."** `restart()` calls `location.reload()`, which flashes the whole page and loses transient state. Resetting the session and returning to the menu would feel smoother.
-6. **Optional helpers for the target audience:** an undo of the last move (vs. computer, easy mode), a "show hint" button using `chooseMove`, and quick-reply chips in the chat for people who find typing hard.
 
 ## Larger refactor: board sizing and layout CSS
 

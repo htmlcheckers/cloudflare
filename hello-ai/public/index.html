@@ -90,7 +90,6 @@
             "ui/chat-panel.js",
             "ui/dom.js",
             "ui/game-presenter.js",
-            "ui/game-tools.js",
             "ui/last-move-view.js",
             "ui/menu.js",
             "ui/toolbar.js"
@@ -127,10 +126,6 @@
             <div id="removedw"></div>
             <div id="messages" role="status" aria-live="polite"></div>
         </div>
-        <div id="game-tools" class="game-tools" role="group" aria-label="Game tools" hidden>
-            <button id="undo-move" type="button" hidden>Undo</button>
-            <button id="hint-move" type="button">Hint</button>
-        </div>
         <button id="sound-toggle" type="button" aria-pressed="false"></button>
         <button id="fullscreen-toggle" type="button"></button>
         <button id="chat-toggle" type="button" aria-controls="computer-chat" aria-expanded="false" hidden>💬</button>
@@ -146,7 +141,6 @@
                 </span>
             </header>
             <div id="chat-log" role="log" aria-live="polite" aria-relevant="additions"></div>
-            <div id="chat-chips" class="chat-chips"></div>
             <form id="chat-form">
                 <label class="sr-only" for="chat-input">Your message</label>
                 <input id="chat-input" type="text" maxlength="280" autocomplete="off" placeholder="Write a message…">

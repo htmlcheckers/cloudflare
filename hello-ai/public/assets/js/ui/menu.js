@@ -90,10 +90,8 @@ export class Menu {
         el("button", { class: "menu-item menu-action menu-restart", id: "restart-game", type: "button", onclick: () => this.onRestart() }, this.#t("restartGame"))
       );
     } else {
-      const canContinue = this.hasContinue();
       menu.append(
         el("div", { class: "menu-title" }, this.#t("playMode")),
-        ...(canContinue ? [el("button", { class: "menu-item menu-action", id: "main-continue", type: "button", onclick: this.#click(() => this.onContinue && this.onContinue()) }, this.#t("onlineContinue"))] : []),
         el("button", { class: "menu-item menu-action", id: "vs-computer", type: "button", onclick: this.#click(() => this.setupComputerGame()) }, this.#t("vsComputer")),
         el("button", { class: "menu-item menu-action", id: "vs-online", type: "button", disabled: !this.onOnline, onclick: this.#click(() => this.onOnline && this.onOnline()) }, this.#t("vsOnline")),
         el("div", { class: "menu-divider" }),
