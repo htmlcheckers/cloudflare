@@ -112,9 +112,9 @@ export class GamesClient {
     return this.refreshing;
   }
 
-  async #post(path, body, retryAuth = true) {
+  async #send(path, body, retryAuth = true, method = "POST") {
     try {
-      return await this.client.request(path, { body, timeoutMs: this.timeoutMs });
+      return await this.client.request(path, { method, body, timeoutMs: this.timeoutMs });
     } catch (error) {
       const wrapped = toGamesError(error);
       if (wrapped.kind !== "auth" || !retryAuth || !this.refreshSession) throw wrapped;
@@ -123,7 +123,7 @@ export class GamesClient {
       } catch (refreshError) {
         throw toGamesError(refreshError);
       }
-      return this.#post(path, body, false);
+      return this.#send(path, body, false, method);
     }
   }
 
@@ -131,7 +131,7 @@ export class GamesClient {
    * Create a room. Match: both seats with a secret or secret hash. Invite: one seat plus `inviteSecretHash`.
    * Idempotent by id. @returns {Promise<{id: string}>}
    */
-  create({ id, ruleset, mode = "live", seats, inviteSecretHash: hash, moveTimeoutMs, abandonAfterMs }) {
+  create({ id, ruleset, mode = "live", seats, inviteSecretHash: hash, inviteSecret, listed = false, moveTimeoutMs, abandonAfterMs }) {
     gameId(id);
     if (ruleset !== "british" && ruleset !== "international") throw new TypeError("Invalid ruleset");
     if (mode !== "live" && mode !== "async") throw new TypeError("Invalid game mode");
@@ -152,9 +152,15 @@ export class GamesClient {
     }
     const body = { id, ruleset, mode, seats };
     if (hash !== undefined) body.inviteSecretHash = hash;
+    // A public invite is listed on the server index; its claim (the invite secret) is only sent then.
+    if (listed === true) {
+      if (typeof inviteSecret !== "string" || !inviteSecret) throw new TypeError("A listed invite needs inviteSecret");
+      body.listed = true;
+      body.inviteSecret = inviteSecret;
+    }
     if (moveTimeoutMs !== undefined) body.moveTimeoutMs = moveTimeoutMs;
     if (abandonAfterMs !== undefined) body.abandonAfterMs = abandonAfterMs;
-    return this.#post("/api/games", body);
+    return this.#send("/api/games", body);
   }
 
   /** Take the open seat. First caller wins; the other gets a terminal `taken`. @returns {Promise<{seat, game}>} */
@@ -166,7 +172,7 @@ export class GamesClient {
     if (cert !== undefined && (typeof cert !== "string" || cert.length > 1200)) throw new TypeError("cert is invalid");
     const body = { inviteSecret, seatSecret, name };
     if (cert !== undefined) body.cert = cert;
-    return this.#post(`/api/games/${id}/join`, body);
+    return this.#send(`/api/games/${id}/join`, body);
   }
 
   /**
@@ -183,7 +189,7 @@ export class GamesClient {
     if (replace === true) body.replace = true;
     if (status === "playing" || status === "over") body.status = status;
     if (result !== undefined) body.result = result;
-    return this.#post(`/api/games/${id}/push`, body);
+    return this.#send(`/api/games/${id}/push`, body);
   }
 
   /** Poll and heartbeat. @returns {Promise<{rev, notation, status, result, tail, peer, signals, ...}>} */
@@ -196,14 +202,14 @@ export class GamesClient {
       body.presence = presence;
     }
     if (confirmSync === true) body.confirmSync = true;
-    return this.#post(`/api/games/${id}/sync`, body);
+    return this.#send(`/api/games/${id}/sync`, body);
   }
 
   /** Store an end-to-end encrypted signal for the other seat. @returns {Promise<{n: number}>} */
   signal(id, { seat, secret, enc }) {
     gameId(id);
     if (typeof enc !== "string" || !enc || enc.length > 16384) throw new TypeError("enc must be a non-empty string of at most 16384 characters");
-    return this.#post(`/api/games/${id}/signal`, { ...seatProof({ seat, secret }), enc });
+    return this.#send(`/api/games/${id}/signal`, { ...seatProof({ seat, secret }), enc });
   }
 
   /** type: "resign" | "draw" (action: offer|accept|decline) | "claim-abandon". */
@@ -214,7 +220,7 @@ export class GamesClient {
     if (type !== "draw" && action !== undefined) throw new TypeError("action is only valid for draw events");
     const body = { ...seatProof({ seat, secret }), type };
     if (action !== undefined) body.action = action;
-    return this.#post(`/api/games/${id}/event`, body);
+    return this.#send(`/api/games/${id}/event`, body);
   }
 
   /**
@@ -223,13 +229,129 @@ export class GamesClient {
    */
   confirm(id, { seat, secret }) {
     gameId(id);
-    return this.#post(`/api/games/${id}/confirm`, seatProof({ seat, secret }));
+    return this.#send(`/api/games/${id}/confirm`, seatProof({ seat, secret }));
   }
 
   /** Creator only: delete a waiting invite that nobody joined and no move was played. 409 `not-cancellable` once it started. */
   cancel(id, { seat, secret }) {
     gameId(id);
-    return this.#post(`/api/games/${id}/cancel`, seatProof({ seat, secret }));
+    return this.#send(`/api/games/${id}/cancel`, seatProof({ seat, secret }));
+  }
+
+  /** Open public invites, as the server index lists them. @returns {Promise<Array<{id, name, ruleset, color, claim, createdAt}>>} */
+  async openGames() {
+    const list = await this.#send("/api/games/open", undefined, true, "GET");
+    return Array.isArray(list) ? list : [];
+  }
+
+  /** Subscribe to the open-game index. REST remains the caller's fallback while this reconnects. */
+  watchOpenGames({ onListings = () => {}, onState = () => {}, WebSocketCtor = globalThis.WebSocket } = {}) {
+    let stopped = false;
+    let socket = null;
+    let reconnectTimer = null;
+    let helloTimer = null;
+    let retryMs = 1000;
+    let connected = false;
+    let generation = 0;
+
+    const setConnected = (value, notify = true) => {
+      const next = Boolean(value);
+      if (connected === next) return;
+      connected = next;
+      if (notify) onState(connected);
+    };
+
+    const scheduleReconnect = () => {
+      setConnected(false);
+      if (stopped || reconnectTimer !== null) return;
+      const delay = retryMs;
+      retryMs = Math.min(30000, retryMs * 2);
+      reconnectTimer = globalThis.setTimeout(() => {
+        reconnectTimer = null;
+        connect();
+      }, delay);
+    };
+
+    const connect = async () => {
+      if (stopped) return;
+      const current = ++generation;
+      if (typeof WebSocketCtor !== "function" || typeof this.client.websocketUrl !== "function") {
+        setConnected(false);
+        return;
+      }
+      let token;
+      try {
+        token = this.client.freshToken ? await this.client.freshToken() : this.client.token;
+      } catch {
+        scheduleReconnect();
+        return;
+      }
+      if (stopped || current !== generation) return;
+      if (typeof token !== "string" || !token) {
+        scheduleReconnect();
+        return;
+      }
+
+      let ws;
+      try {
+        ws = new WebSocketCtor(this.client.websocketUrl("/api/games/open/ws"));
+      } catch {
+        scheduleReconnect();
+        return;
+      }
+      socket = ws;
+      let receivedSnapshot = false;
+      const fail = () => {
+        if (helloTimer !== null) globalThis.clearTimeout(helloTimer);
+        helloTimer = null;
+        if (socket !== ws) return;
+        socket = null;
+        try { ws.close(); } catch {}
+        scheduleReconnect();
+      };
+      helloTimer = globalThis.setTimeout(() => {
+        if (!receivedSnapshot && socket === ws) fail();
+      }, 10000);
+      ws.addEventListener("open", () => {
+        if (stopped || socket !== ws) return;
+        try { ws.send(JSON.stringify({ t: "hello", v: 1, token })); }
+        catch { fail(); }
+      }, { once: true });
+      ws.addEventListener("message", (event) => {
+        let message;
+        try { message = JSON.parse(typeof event.data === "string" ? event.data : ""); }
+        catch { return; }
+        if (message.t !== "snapshot" || !Array.isArray(message.listings)) return;
+        receivedSnapshot = true;
+        if (helloTimer !== null) globalThis.clearTimeout(helloTimer);
+        helloTimer = null;
+        retryMs = 1000;
+        setConnected(true);
+        onListings(message.listings);
+      });
+      ws.addEventListener("error", fail);
+      ws.addEventListener("close", fail);
+    };
+
+    connect();
+    return {
+      close: () => {
+        if (stopped) return;
+        stopped = true;
+        generation++;
+        if (reconnectTimer !== null) globalThis.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+        if (helloTimer !== null) globalThis.clearTimeout(helloTimer);
+        helloTimer = null;
+        setConnected(false, false);
+        const ws = socket;
+        socket = null;
+        if (ws) {
+          try { if (ws.readyState === 1) ws.send(JSON.stringify({ t: "bye" })); } catch {}
+          try { ws.close(1000, "done"); } catch {}
+        }
+      }
+    };
   }
 
   /** Summaries for the lobby list, in input order (batched by 10). Unknown games come back as { found: false }. */
@@ -238,7 +360,7 @@ export class GamesClient {
     const list = games.map((game) => ({ id: gameId(game && game.id), ...seatProof(game || {}) }));
     const out = [];
     for (let i = 0; i < list.length; i += MAX_SUMMARY) {
-      out.push(...(await this.#post("/api/games/summary", { games: list.slice(i, i + MAX_SUMMARY) })));
+      out.push(...(await this.#send("/api/games/summary", { games: list.slice(i, i + MAX_SUMMARY) })));
     }
     return out;
   }

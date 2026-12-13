@@ -56,7 +56,9 @@ test("save, get, index, lastGame, and reload from a fresh store instance", () =>
   assert.equal(reloadedStore.getLastGame().id, "g1");
   assert.deepEqual(reloadedStore.list(), [{
     id: "g1",
+    myName: "Ann",
     opponentName: "Bob",
+    seatOpen: false,
     ruleset: "british",
     myColor: "white",
     opponentKind: "remote",

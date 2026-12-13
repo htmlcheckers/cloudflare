@@ -207,6 +207,57 @@ test("resume distinguishes a missing server room from a network outage", async (
   }
 });
 
+test("a draw offer made while the opponent was away is shown to them on resume, with Accept and Decline", async () => {
+  const dom = new JSDOM(`<!doctype html><body><div id="game"></div><div id="center"></div></body>`, {
+    url: "https://game.test/#game=resume-draw-01", pretendToBeVisual: true
+  });
+  const doc = dom.window.document;
+  const previousDocument = globalThis.document;
+  globalThis.document = doc;
+  const storage = createStorage(() => memoryBackend());
+  const store = createGameStore({ storage });
+  const id = "resume-draw-01";
+  const whiteSecret = "white-seat-secret-123456";
+  const blackSecret = "black-seat-secret-123456";
+  store.save({
+    id, mode: "live", ruleset: "british", myColor: "black",
+    myName: "Bob", opponentName: "Ann", seatSecret: blackSecret,
+    log: [], macs: [], rev: 0, notation: "", outbox: []
+  });
+  const { env } = await makeEnv();
+  await postGameRoom(env, id, "create", {
+    id, ruleset: "british", mode: "async",
+    seats: {
+      white: { name: "Ann", secret: whiteSecret },
+      black: { name: "Bob", secret: blackSecret }
+    }
+  });
+  // Ann offers a draw while Bob is offline; the server keeps the question.
+  const offered = await postGameRoom(env, id, "event", { seat: "white", secret: whiteSecret, type: "draw", action: "offer", _now: 1000 });
+  assert.equal(offered.status, 200);
+  const bus = new EventBus();
+  const session = new GameSession({ bus, scheduler: manualScheduler() });
+  const online = createOnline({
+    doc, config: {}, session, bus,
+    i18n: { language: "en", onChange() {}, t: (key) => key },
+    panel: {}, gameEl: doc.getElementById("game"), center: doc.getElementById("center"), storage,
+    fetchImpl: workerFetch(env), RTC: makeFakeRtc().FakePC,
+    locationRef: dom.window.location, historyRef: dom.window.history, gameStore: store
+  });
+  try {
+    assert.deepEqual(await online.resume(id), { ok: true, id });
+    assert.equal(doc.querySelector(".online-notice").textContent, "drawOffered", "Bob is told a draw was offered");
+    const ids = [...doc.querySelectorAll(".online-controls button")].map((node) => node.id);
+    assert.deepEqual(ids, ["online-accept", "online-decline"], "Bob can accept or decline the offer");
+    assert.equal(doc.querySelector(".online-controls").closest("details").open, true, "the question is shown without a click");
+  } finally {
+    online.stop();
+    session.dispose();
+    globalThis.document = previousDocument;
+    dom.window.close();
+  }
+});
+
 test("resume fast-forwards a server-ahead game and replaces the rendered session once", async () => {
   const dom = new JSDOM(`<!doctype html><body><div id="game"></div><div id="center"></div></body>`, {
     url: "https://game.test/#game=resume-server-01", pretendToBeVisual: true

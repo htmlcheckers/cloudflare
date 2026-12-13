@@ -27,8 +27,9 @@ export class OnlineControls {
     this.schedule = schedule;
     this.cancelConfirm = null;
     this.notice = el("div", { class: "online-notice", role: "status", "aria-live": "polite" });
+    this.inviteEl = el("div", { class: "online-invite", id: "online-invite", hidden: true });
     this.actionsEl = el("div", { class: "online-actions" });
-    this.content = el("div", { id: "online-controls", class: "online-controls" }, this.notice, this.actionsEl);
+    this.content = el("div", { id: "online-controls", class: "online-controls" }, this.inviteEl, this.notice, this.actionsEl);
     this.root = el(
       "details",
       { id: "online-controls-menu", class: "online-controls-menu" },
@@ -58,6 +59,36 @@ export class OnlineControls {
 
   setNotice(key) {
     this.notice.textContent = key ? this.#t(key) : "";
+  }
+
+  /**
+   * The creator's invite stays in the header while the seat is open: the link can be copied, shared
+   * or cancelled. `onCopy(url)` resolves to true when the clipboard took it.
+   */
+  showInvite(url, { canShare = false, onCopy, onShare, onCancel }) {
+    const field = el("input", { class: "online-invite-url", type: "text", readonly: true, value: url, "aria-label": this.#t("onlineCopyLink") });
+    const copy = el("button", {
+      class: "online-button", type: "button", id: "online-invite-copy",
+      onclick: async () => {
+        const copied = await onCopy(url);
+        if (copied) this.setNotice("onlineLinkCopied");
+        else {
+          field.select();
+          this.setNotice("onlineCopyManual");
+        }
+      }
+    }, this.#t("onlineCopyLink"));
+    const share = canShare
+      ? el("button", { class: "online-button", type: "button", id: "online-invite-share", onclick: () => onShare(url) }, this.#t("onlineShare"))
+      : null;
+    const cancel = el("button", { class: "online-button", type: "button", id: "online-invite-cancel", onclick: () => onCancel() }, this.#t("onlineCancel"));
+    this.inviteEl.replaceChildren(field, el("div", { class: "online-invite-actions" }, copy, share, cancel));
+    this.inviteEl.hidden = false;
+  }
+
+  hideInvite() {
+    this.inviteEl.replaceChildren();
+    this.inviteEl.hidden = true;
   }
 
   showIdle() {

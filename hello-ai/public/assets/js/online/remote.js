@@ -86,7 +86,7 @@ export function createRemoteOps({ state, store, session, opponentBar, panel, i18
         if (event.type === "hello" && typeof event.name === "string" && event.name) {
           const record = getRecord();
           if (record && record.opponentName !== event.name) {
-            store.save({ ...record, opponentName: event.name });
+            store.save({ ...record, opponentName: event.name, seatOpen: false });
           }
         }
         if (state.controls) state.controls.handle(event);
@@ -104,6 +104,11 @@ export function createRemoteOps({ state, store, session, opponentBar, panel, i18
   function createOfflineRemote(record) {
     const { id: gameId, myColor, seatSecret } = record;
     let macChain = Promise.resolve();
+    const postSeatEvent = (event) => {
+      if (!state.games) return Promise.reject(new Error("game server is unavailable"));
+      return state.games.event(gameId, { seat: myColor, secret: seatSecret, ...event });
+    };
+    const failNotice = () => { if (state.controls) state.controls.setNotice("onlineFailed"); };
     const outbox = new MoveOutbox({
       send: () => { throw new Error("peer is not connected"); },
       push: (steps) => {
@@ -139,8 +144,15 @@ export function createRemoteOps({ state, store, session, opponentBar, panel, i18
       resign() {
         session.finish("computer", "resign");
       },
-      offerDraw() {},
-      answerDraw() {},
+      // Draw offers are persisted on the server, so an opponent who resumes later sees the question.
+      offerDraw() {
+        postSeatEvent({ type: "draw", action: "offer" }).catch(() => failNotice());
+      },
+      answerDraw(accept) {
+        postSeatEvent({ type: "draw", action: accept ? "accept" : "decline" })
+          .then(() => { if (accept) session.finish(null, "draw"); })
+          .catch(() => failNotice());
+      },
       offerRematch() {},
       answerRematch() {}
     };

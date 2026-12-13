@@ -127,8 +127,11 @@ export async function handleOnline(request, env, deps = {}) {
   const url = new URL(request.url);
   const path = url.pathname;
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
-  const originlessKeyRead = !request.headers.has("Origin") && request.method === "GET" && path === "/api/keys";
-  if (!ok && !originlessKeyRead) return jsonResponse(cors, { error: "origin" }, 403);
+  const originlessRead = !request.headers.has("Origin") && request.method === "GET" && (
+    path === "/api/keys" || path === "/api/games/open" ||
+    (path === "/api/games/open/ws" && request.headers.get("Upgrade")?.toLowerCase() === "websocket")
+  );
+  if (!ok && !originlessRead) return jsonResponse(cors, { error: "origin" }, 403);
 
   try {
     if (path === "/api/ws/lobby" && request.method === "GET" && request.headers.get("Upgrade")?.toLowerCase() === "websocket") {
@@ -139,6 +142,12 @@ export async function handleOnline(request, env, deps = {}) {
     // cannot attach the session Authorization header to a WebSocket upgrade.
     const roomSocket = /^\/api\/games\/[A-Za-z0-9_-]{8,64}\/ws$/.test(path);
     if (roomSocket && request.method === "GET" && request.headers.get("Upgrade")?.toLowerCase() === "websocket") {
+      const handled = await handleGamesRoutes(request, env, {
+        path, cors, jsonResponse, limited, readJson, now, session: null
+      });
+      if (handled) return handled;
+    }
+    if (path === "/api/games/open/ws" && request.method === "GET" && request.headers.get("Upgrade")?.toLowerCase() === "websocket") {
       const handled = await handleGamesRoutes(request, env, {
         path, cors, jsonResponse, limited, readJson, now, session: null
       });

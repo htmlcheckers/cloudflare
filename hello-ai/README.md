@@ -30,10 +30,10 @@ flowchart LR
 ```
 
 1. **Start a session.** The browser asks `GET /api/keys` for the server's public certificate key, then creates a temporary signing and encryption key pair. `POST /api/session` validates the keys and, when configured, a Turnstile token. The Worker returns a short-lived session token, a membership certificate, and the shard name.
-2. **Find the mesh.** The browser uses `POST /api/bootstrap/join` to obtain up to two WebRTC offers from rotating greeter peers. It answers those offers and reports the answers with `POST /api/bootstrap/answer`. It periodically sends `POST /api/bootstrap/greet` while acting as a greeter, and `POST /api/bootstrap/leave` when it stops.
+2. **Find the mesh.** With WebSockets enabled, the browser first connects to the lobby Durable Object. An initial peer volunteers as the seed anchor; later peers ask live anchors to negotiate direct WebRTC links, with signaling sent over the socket. If WebSockets are disabled, unavailable, or fail to establish a link within the recovery window, the browser falls back to `POST /api/bootstrap/join`, `/answer`, and `/greet`. REST greeter offers are paused while socket bootstrap is healthy and resume during fallback.
 3. **Build the lobby mesh.** Peers authenticate with membership certificates over direct WebRTC data channels. They exchange signed presence records that list open public games. If records arrive over an eager/lazy gossip link, anti-entropy digests and shuffles repair missing or stale information. Private invite links are also carried by the mesh; they contain the host certificate, game ID, and secret.
 4. **Open a game.** The host publishes a game listing. A guest asks the host through an encrypted, routed WebRTC signal. The signal creates a separate direct game connection with two ordered data channels: `game` for protocol messages and `chat` for peer chat. The host and guest exchange and validate moves locally, while game state is checked for desynchronization.
-5. **Keep and leave.** While waiting, the browser refreshes its presence and re-anchors to the bootstrap service periodically. Playing runs on its own connection and does not change the lobby links. Closing or leaving the game withdraws the listing.
+5. **Keep and leave.** While waiting, the browser maintains its mesh presence and socket anchor lease; REST fallback periodically re-joins the bootstrap service to heal partitions. Playing runs on its own connection and does not change the lobby links. Closing or leaving the game withdraws the listing.
 
 #### HTTP APIs
 
@@ -48,11 +48,11 @@ flowchart LR
 | `POST /api/turn` | Optional TURN credentials | Bearer session token; the client requests it for game connections (Metered TURN when configured, public STUN otherwise) |
 | `POST /chat` | Optional LLM chat proxy | Chat request/context; separate from peer-to-peer game chat |
 
-The bootstrap APIs and `/chat` use HTTPS. Online game discovery and play use WebRTC data channels. A WebSocket to the bootstrap Durable Object carries lobby signaling, and a WebSocket to each live game's `GameRoom` carries change notices (both on unless `APP_WS=false`; REST remains the fallback). Mesh gossip and routed signaling are certificate-authenticated and encrypted; the server's bootstrap Durable Object is deliberately ephemeral and does not store listings, moves, or chat (planned resumable/async games will store move logs in a separate `GameRoom` Durable Object with flexible sync/retention and local-storage merge reconciliation, while keeping peer chat unstored).
+The bootstrap APIs and `/chat` use HTTPS. Online game discovery and play use WebRTC data channels. A WebSocket to the bootstrap Durable Object carries lobby signaling, and a WebSocket to each live game's `GameRoom` carries change notices (both on unless `APP_WS=false`; REST bootstrap and game sync remain fallbacks). If REST fallback is active and a socket anchor later becomes available, the node returns to socket bootstrap after the anchor accepts it. Mesh gossip and routed signaling are certificate-authenticated and encrypted; the server's bootstrap Durable Object is deliberately ephemeral and does not store listings, moves, or chat (planned resumable/async games will store move logs in a separate `GameRoom` Durable Object with flexible sync/retention and local-storage merge reconciliation, while keeping peer chat unstored).
 
-#### Bootstrap API sequence: two peers
+#### REST bootstrap fallback sequence: two peers
 
-This simplified example shows Browser B volunteering as a greeter and Browser A joining through its offer. Each browser first creates its own temporary keys and session. The IDs `peer-A`, `peer-B`, `offer-17`, and `claim-abc` below are illustrative.
+This fallback is used when lobby WebSockets are disabled or unavailable. It shows Browser B volunteering as a REST greeter and Browser A joining through its offer. Each browser first creates its own temporary keys and session. The IDs `peer-A`, `peer-B`, `offer-17`, and `claim-abc` below are illustrative.
 
 ```mermaid
 sequenceDiagram

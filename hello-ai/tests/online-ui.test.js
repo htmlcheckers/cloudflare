@@ -52,6 +52,8 @@ test("My games renders turn badges and resume/remove actions", () => {
     actions: {
       onResumeGame: (id) => calls.push(["resume", id]),
       onRemoveGame: (id) => calls.push(["remove", id]),
+      onAbandonGame: (id) => (calls.push(["abandon", id]), true),
+      onProposeDraw: (id) => (calls.push(["draw", id]), true),
       onHost() {},
       onJoin() {},
       onJoinInvite() {},
@@ -74,13 +76,26 @@ test("My games renders turn badges and resume/remove actions", () => {
   assert.equal(rows.length, 2);
   assert.match(rows[0].querySelector(".lobby-turn-badge").textContent, /yourTurn/);
   assert.match(rows[1].querySelector(".lobby-turn-badge").textContent, /onlineWaitingOpponent/);
-  rows[0].querySelector(".lobby-resume").click();
-  rows[1].querySelector(".lobby-remove-game").click();
-  assert.deepEqual(calls, [["resume", "game-one"], ["remove", "game-two"]]);
+  view.setMyGames([{ id: "open-one", myName: "Cy", opponentName: "Opponent", seatOpen: true, ruleset: "british", status: "playing", myTurn: false }]);
+  const openRow = gameEl.querySelector(".lobby-my-game");
+  assert.equal(openRow.querySelector(".lobby-my-game-name").textContent, "Cy", "an open party shows the creator's name");
+  assert.match(openRow.querySelector(".lobby-turn-badge").textContent, /onlineSeatOpen/);
+  assert.ok(openRow.querySelector(".lobby-remove-game"), "an open seat can be deleted");
+  assert.equal(openRow.querySelector(".lobby-abandon-game"), null, "an open seat is not abandoned");
+  view.setMyGames([
+    { id: "game-one", opponentName: "Ann", ruleset: "british", status: "playing", myTurn: true },
+    { id: "game-two", opponentName: "Bob", ruleset: "international", status: "playing", myTurn: false }
+  ]);
+  const rowsAgain = [...gameEl.querySelectorAll(".lobby-my-game")];
+  rowsAgain[0].querySelector(".lobby-resume").click();
+  assert.equal(rowsAgain[1].querySelector(".lobby-remove-game"), null, "a game with a seat taken cannot be deleted");
+  rowsAgain[1].querySelector(".lobby-abandon-game").click();
+  rowsAgain[1].querySelector(".lobby-draw-game").click();
+  assert.deepEqual(calls, [["resume", "game-one"], ["abandon", "game-two"], ["draw", "game-two"]]);
   view.hide();
 });
 
-test("lobby view renders listings, hides my own game and reports choices", () => {
+test("lobby view renders listings and reports choices", () => {
   const calls = [];
   const actions = new Proxy({}, { get: (_, name) => (...args) => calls.push([name, ...args]) });
   const root = doc.createElement("div");
@@ -100,19 +115,17 @@ test("lobby view renders listings, hides my own game and reports choices", () =>
   view.setStatus({ state: "online", peers: 7 });
   assert.match(root.querySelector(".lobby-status").textContent, /onlineStatusOnline.*7/);
   view.setListings([
-    { key: "o1:a", owner: "o1", id: "a", name: "Bob", ruleset: "british", color: "white" },
-    { key: "me:b", owner: "me", id: "b", name: "Ann", ruleset: "international", color: "black" }
-  ], "me");
-  assert.equal(root.querySelectorAll(".lobby-game").length, 2);
-  assert.equal(root.querySelectorAll(".lobby-join").length, 1, "no join button on my own game");
+    { key: "o1:a", owner: "o1", id: "a", name: "Bob", ruleset: "british", color: "white" }
+  ]);
+  assert.equal(root.querySelectorAll(".lobby-game").length, 1);
+  assert.equal(root.querySelectorAll(".lobby-join").length, 1);
   assert.equal(root.querySelector("#lobby-open").hidden, false, "open games shows when listings exist");
   assert.equal(root.querySelector("#lobby-my-games-button").hidden, true, "my games hides without a game to play");
-  assert.equal(root.querySelectorAll(".lobby-piece-icon").length, 2);
-  assert.equal(root.querySelectorAll(".lobby-ruleset-badge").length, 2);
+  assert.equal(root.querySelectorAll(".lobby-piece-icon").length, 1);
+  assert.equal(root.querySelectorAll(".lobby-ruleset-badge").length, 1);
   assert.equal(root.querySelector(".lobby-ruleset-badge").textContent, "8x8");
   assert.match(root.querySelector(".lobby-play-color").textContent, /onlineYouPlay/);
   assert.match(root.querySelector(".lobby-play-color").textContent, /black/);
-  assert.equal(root.querySelector(".lobby-your-game").textContent, "onlineYourGame");
   view.setMyGames([{ id: "g1", status: "playing", myTurn: true, ruleset: "british", opponentName: "Bob" }]);
   assert.equal(root.querySelector("#lobby-my-games-button").hidden, false);
   root.querySelector("#lobby-my-games-button").click();
@@ -137,7 +150,7 @@ test("lobby view renders listings, hides my own game and reports choices", () =>
   root.querySelector("#lobby-visibility").value = "private";
   root.querySelector("#lobby-host").click();
   assert.deepEqual(calls.at(-1).slice(0, 2), ["onHost", { ruleset: "british", color: "white", visibility: "private" }]);
-  view.setListings([], "me");
+  view.setListings([]);
   assert.equal(root.querySelector("#lobby-open").hidden, false, "open games stays visible when there are none");
   assert.equal(root.querySelector("#lobby-open .lobby-empty").textContent, "onlineNoGamesAvailable");
   assert.equal(root.querySelector("#lobby-quick"), null, "no quick match");
@@ -158,7 +171,7 @@ test("lobby view renders listings, hides my own game and reports choices", () =>
   view.setBusy(true);
   assert.equal(root.querySelector("#lobby-host").disabled, true);
   // names from other players are text, never markup
-  view.setListings([{ key: "x:1", owner: "x", id: "1", name: "<img src=x onerror=alert(1)>", ruleset: "british", color: "white" }], "me");
+  view.setListings([{ key: "x:1", owner: "x", id: "1", name: "<img src=x onerror=alert(1)>", ruleset: "british", color: "white" }]);
   assert.equal(root.querySelector("img"), null);
 });
 
@@ -386,6 +399,40 @@ test("chat-open layout state follows the chat panel visibility", () => {
   assert.equal(overlayPanel.hidden, false, "the chat toggle opens the overlay on short mobile screens");
 });
 
+test("small screens: a tap outside the chat closes it, but not inside or on the toggle; minimize closes it", () => {
+  const center = doc.createElement("div");
+  const toggleButton = doc.createElement("button");
+  const minimizeButton = doc.createElement("button");
+  const panel = doc.createElement("section");
+  const inner = doc.createElement("input");
+  const outside = doc.createElement("div");
+  panel.appendChild(minimizeButton);
+  panel.appendChild(inner);
+  doc.body.append(center, toggleButton, panel, outside);
+  const cleanup = () => [center, toggleButton, panel, outside].forEach((el) => el.remove());
+  const chat = new ChatPanel({
+    center, toggleButton, panel, minimizeButton, log: doc.createElement("div"),
+    personaLabel: doc.createElement("span"), form: doc.createElement("form"), input: doc.createElement("input"),
+    sendButton: doc.createElement("button"), i18n,
+    matchMedia: (query) => ({ matches: query === "(max-width: 600px)", addEventListener() {} })
+  });
+  const tap = (el) => el.dispatchEvent(new doc.defaultView.Event("pointerdown", { bubbles: true, composed: true }));
+  chat.activate();
+  assert.equal(panel.hidden, false, "chat opens by default on a tall phone");
+  tap(inner);
+  assert.equal(panel.hidden, false, "taps inside the chat keep it open");
+  tap(toggleButton);
+  assert.equal(panel.hidden, false, "the toggle button is left to flip the chat");
+  tap(outside);
+  assert.equal(panel.hidden, true, "tapping outside closes the chat");
+  toggleButton.click();
+  assert.equal(panel.hidden, false);
+  minimizeButton.click();
+  assert.equal(panel.hidden, true, "the minimize button closes the chat");
+  assert.equal(minimizeButton.getAttribute("aria-label"), i18n.t("chatHide"));
+  cleanup();
+});
+
 // Toolbar behaviour is covered in tests/phase0.test.js (the mobile tools toggle was removed in R0.1).
 
 test("peer chat: validates, filters links, rate limits and hides forget", async () => {
@@ -506,7 +553,8 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
     A.gameEl.querySelector("#lobby-ruleset").value = "british";
     A.gameEl.querySelector("#lobby-color").value = "white";
     A.gameEl.querySelector("#lobby-host").click();
-    await until(() => A.gameEl.querySelector(".lobby-waiting:not([hidden])"), 5000, "A waiting for an opponent");
+    await until(() => A.center.querySelector("#online-invite:not([hidden])"), 5000, "A waiting for an opponent");
+    B.online.open(); // the lobby feed refreshes on open; A's invite was listed after B opened
     await until(() => B.gameEl.querySelector(".lobby-join"), 8000, "B to see Ann's game");
     assert.match(B.gameEl.querySelector(".lobby-game-name").textContent, /Ann/);
     B.gameEl.querySelector(".lobby-join").click();
@@ -571,7 +619,7 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
     assert.ok(rematchA.seatSecret.length >= 16, "first player has a resumable seat secret");
     assert.ok(rematchB.seatSecret.length >= 16, "second player has a resumable seat secret");
     await until(() => gameRequests.some((request) => request.url.endsWith("/api/games") && request.body.id === rematchA.id && request.status === 200), 5000, "new rematch room created");
-    assert.ok(gameRequests.some((request) => request.url.endsWith(`/api/games/${rematchA.id}/sync`) && request.status === 200), "rematch credentials authenticate with the new room");
+    await until(() => gameRequests.some((request) => request.url.endsWith(`/api/games/${rematchA.id}/sync`) && request.status === 200), 5000, "rematch credentials authenticate with the new room");
     await until(() => rtc.created.filter((pc) => pc.channels.length === 2).length >= 4, 5000, "rematch rendezvous connects");
     const [rf, rm] = [...B.session.getLegalMoves()][0];
     assert.equal(B.session.tryMove(rf, rm[0].to).valid, true);
@@ -618,19 +666,21 @@ test("cancelling a hosted invite deletes the server room and clears the local ga
     gameEl.querySelector("#lobby-ruleset").value = "british";
     gameEl.querySelector("#lobby-color").value = "white";
     gameEl.querySelector("#lobby-host").click();
-    await until(() => gameEl.querySelector(".lobby-invite-url")?.value.includes("#join="), 5000, "invite link");
-    const link = gameEl.querySelector(".lobby-invite-url").value;
+    await until(() => center.querySelector(".online-invite-url")?.value.includes("#join="), 5000, "invite link");
+    assert.equal(gameEl.querySelector("#lobby"), null, "the lobby is closed so the host can play");
+    assert.equal(center.querySelector("#online-controls-menu").open, false, "the game actions stay folded until the player opens them");
+    const link = center.querySelector(".online-invite-url").value;
     const [id] = decodeURIComponent(link.slice(link.indexOf("#join=") + "#join=".length)).split(".");
     assert.ok(store.has(RECORD_PREFIX + id), "the hosted game is saved locally");
     assert.ok(locationRef.hash.includes(id), "the game hash points at the hosted game");
 
-    gameEl.querySelector("#lobby-cancel").click();
+    center.querySelector("#online-invite-cancel").click();
     await until(() => cancelled === 1, 5000, "cancel finished");
 
     assert.equal(await gameStates.get(id).storage.get("game"), undefined, "the server room is deleted");
     assert.equal(store.has(RECORD_PREFIX + id), false, "the local copy is removed");
     assert.equal(locationRef.hash, "", "the game hash is cleared");
-    assert.equal(gameEl.querySelector(".lobby-waiting-card"), null, "the waiting card is gone");
+    assert.equal(center.querySelector("#online-invite").hidden, true, "the header invite is hidden");
   } finally {
     online.stop?.();
     session.dispose();
@@ -709,7 +759,7 @@ test("a move made before anyone joins is pushed to the server, and a later joine
       nodeOptions: fast,
       rendezvousOptions: { pollMs: 100 }
     });
-    return { session, gameEl, online };
+    return { session, gameEl, center, online };
   };
   const locA = { origin: "https://game.test", pathname: "/", hash: "" };
   const locB = { origin: "https://game.test", pathname: "/", hash: "" };
@@ -722,8 +772,8 @@ test("a move made before anyone joins is pushed to the server, and a later joine
     A.gameEl.querySelector("#lobby-ruleset").value = "british";
     A.gameEl.querySelector("#lobby-color").value = "white";
     A.gameEl.querySelector("#lobby-host").click();
-    await until(() => A.gameEl.querySelector(".lobby-invite-url")?.value.includes("#join="), 5000, "A invite link");
-    const link = A.gameEl.querySelector(".lobby-invite-url").value;
+    await until(() => A.center.querySelector(".online-invite-url")?.value.includes("#join="), 5000, "A invite link");
+    const link = A.center.querySelector(".online-invite-url").value;
     await until(() => A.session.status === "playing", 5000, "A game started");
 
     const [from, moves] = [...A.session.getLegalMoves()][0];
@@ -740,5 +790,95 @@ test("a move made before anyone joins is pushed to the server, and a later joine
   } finally {
     A.online.stop?.(); B.online.stop?.();
     A.session.dispose(); B.session.dispose();
+  }
+});
+
+test("open lobby discovers public games over WebSocket and falls back to REST if the socket drops", { timeout: 20000 }, async () => {
+  const { env } = await makeEnv({});
+  const rawFetch = workerFetch(env, {});
+  const restOpenCalls = [];
+  let restListings = [{ id: "restfallback1", name: "Cleo", ruleset: "british", color: "black", claim: "claim-rest-1" }];
+  const fetchImpl = (url, init) => {
+    if (String(url).endsWith("/api/games/open")) {
+      restOpenCalls.push(url);
+      return Promise.resolve(new Response(JSON.stringify(restListings), { status: 200, headers: { "Content-Type": "application/json" } }));
+    }
+    return rawFetch(url, init);
+  };
+
+  const sockets = [];
+  class FakeOpenSocket {
+    constructor(url) {
+      this.url = url;
+      this.readyState = 0;
+      this.sent = [];
+      this.closed = null;
+      this.listeners = {};
+      sockets.push(this);
+    }
+    addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
+    send(text) { this.sent.push(JSON.parse(text)); }
+    close(code, reason) { this.closed = { code, reason }; this.readyState = 3; }
+    emit(type, data = {}) { for (const fn of this.listeners[type] || []) fn(data); }
+    open() { this.readyState = 1; this.emit("open"); }
+    receive(msg) { this.emit("message", { data: JSON.stringify(msg) }); }
+    drop() { this.readyState = 3; this.emit("close"); }
+  }
+
+  const bus = new EventBus();
+  const session = new GameSession({ bus, scheduler: manualScheduler() });
+  const gameEl = doc.createElement("div");
+  const center = doc.createElement("div");
+  doc.body.append(gameEl, center);
+  const store = new Map([["onlineName", "Ann"]]);
+  const online = createOnline({
+    doc,
+    config: { ws: true },
+    session,
+    bus,
+    i18n,
+    panel: fakePanel(center),
+    gameEl,
+    center,
+    storage: { get: (k, d) => (store.has(k) ? store.get(k) : d), set: (k, v) => store.set(k, v) },
+    fetchImpl,
+    RTC: makeFakeRtc().FakePC,
+    locationRef: { origin: "https://game.test", pathname: "/", hash: "" },
+    webSocketCtor: FakeOpenSocket,
+    nodeOptions: {
+      wsEnabled: false,
+      greeter: { epochMs: 400, tickMs: 80, hotMs: 30, minUptimeMs: 0 },
+      config: { maintainMs: 150, isolatedMs: 1500, retryMinMs: 250, retrySpreadMs: 250, anchorMs: 0 }
+    }
+  });
+
+  try {
+    online.open();
+    await until(() => sockets.length === 1, 5000, "open-games WebSocket created");
+    assert.equal(sockets[0].url, "wss://game.test/api/games/open/ws");
+    assert.equal(restOpenCalls.length, 0, "REST polling does not fire while WS is starting");
+
+    sockets[0].open();
+    assert.equal(sockets[0].sent[0].t, "hello");
+    sockets[0].receive({
+      t: "snapshot",
+      listings: [{ id: "wsgame1", name: "Bob", ruleset: "international", color: "white", claim: "claim-ws-1" }]
+    });
+    await until(() => gameEl.querySelector(".lobby-game-name")?.textContent.includes("Bob"), 3000, "WS snapshot rendered");
+    assert.equal(restOpenCalls.length, 0, "REST polling stays suppressed while WS is healthy");
+
+    // Socket drops: REST fallback loads listings automatically.
+    sockets[0].drop();
+    await until(() => restOpenCalls.length >= 1, 3000, "REST fallback triggers on socket drop");
+    await until(() => gameEl.querySelector(".lobby-game-name")?.textContent.includes("Cleo"), 3000, "REST fallback listings rendered");
+
+    // Closing the lobby closes the open-games watcher cleanly.
+    online.stop();
+    assert.equal(sockets[0].closed?.code || 1000, 1000);
+  } finally {
+    online.stop?.();
+    session.dispose();
+    gameEl.remove();
+    center.remove();
   }
 });

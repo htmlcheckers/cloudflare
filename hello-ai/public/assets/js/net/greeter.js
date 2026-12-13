@@ -30,6 +30,8 @@ export class Greeter {
     this.offers = new Map(); // id -> { finish, cancel }
     this.forced = false;
     this.active = false;
+    this.restEnabled = true;
+    this.restGeneration = 0;
     this.socketAnchor = false;
     this.stopped = true;
     this.cancelTick = null;
@@ -55,6 +57,18 @@ export class Greeter {
   /** Seed mode: nobody else is greeting, so this peer must. */
   force(on) {
     this.forced = Boolean(on);
+  }
+
+  /** Enable or pause the REST offer broker without stopping mesh candidate announcements. */
+  setRestEnabled(enabled) {
+    const next = Boolean(enabled);
+    if (this.restEnabled === next) return;
+    this.restEnabled = next;
+    this.restGeneration++;
+    if (!next) {
+      this.#release();
+      Promise.resolve(this.api.leave?.()).catch(() => {});
+    }
   }
 
   /** Own candidate fields: capacity is 0 unless this peer can take joiners now (see election.js). */
@@ -125,6 +139,11 @@ export class Greeter {
     const now = this.clock.now();
     const epoch = Math.floor(now / this.cfg.epochMs);
     this.#announce(now);
+    if (!this.restEnabled) {
+      this.#release();
+      return;
+    }
+    const restGeneration = this.restGeneration;
     const volunteer = this.forced || this.wantsToServe(now);
     if (!volunteer) {
       if (this.active) this.#release();
@@ -144,7 +163,10 @@ export class Greeter {
     }
     const keep = [...this.offers.keys()].filter((id) => !add.some((a) => a.id === id));
     const res = await this.api.greet({ epoch, add, keep });
-    if (this.stopped) return;
+    if (this.stopped || restGeneration !== this.restGeneration || !this.restEnabled) {
+      if (!this.restEnabled) Promise.resolve(this.api.leave?.()).catch(() => {});
+      return;
+    }
     this.population = Math.max(res.population || 1, this.mesh.peerCount);
     if (res.standDown) {
       this.#release();

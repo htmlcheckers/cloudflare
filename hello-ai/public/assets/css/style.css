@@ -126,6 +126,32 @@ body {
   font-size: 16px;
 }
 
+/* Small screens only: the chat is a sheet that the minimize button (top left) and an outside tap close. */
+.chat-minimize {
+  display: none;
+  flex: none;
+  align-self: center;
+  width: 28px;
+  height: 28px;
+  margin: -4px 0 -4px -6px;
+  padding: 0;
+  border: 1px solid rgba(255, 245, 227, 0.45);
+  border-radius: 50%;
+  background: transparent;
+  color: #fff5e3;
+  font: 600 18px/1 system-ui, sans-serif;
+  cursor: pointer;
+}
+
+@media (max-width: 600px) {
+  .chat-minimize { display: grid; place-items: center; }
+}
+
+.chat-minimize:focus-visible {
+  outline: 2px solid #fff5e3;
+  outline-offset: 2px;
+}
+
 .chat-header-side {
   display: inline-flex;
   align-items: center;

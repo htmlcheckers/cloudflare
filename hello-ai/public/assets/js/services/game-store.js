@@ -47,6 +47,7 @@ function normalizeRecord(input, timestamp) {
     myColor: input.myColor === "black" ? "black" : "white",
     myName: typeof input.myName === "string" ? input.myName : "Player",
     opponentName: typeof input.opponentName === "string" ? input.opponentName : "Opponent",
+    seatOpen: input.seatOpen === true,
     seatSecret: typeof input.seatSecret === "string" ? input.seatSecret : "",
     log,
     macs,
@@ -66,7 +67,9 @@ function normalizeRecord(input, timestamp) {
 function toIndexEntry(record, myTurn = false) {
   return {
     id: record.id,
+    myName: record.myName,
     opponentName: record.opponentName,
+    seatOpen: record.seatOpen === true,
     ruleset: record.ruleset,
     myColor: record.myColor,
     opponentKind: record.opponentKind,

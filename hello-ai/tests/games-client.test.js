@@ -226,3 +226,70 @@ test("pushOnLeave sends a keepalive request without retrying", async () => {
   }), false);
   assert.equal(calls.length, 2, "a failed keepalive push is not retried");
 });
+
+test("watchOpenGames connects, delivers snapshots, reconnects on drop, and closes cleanly", async () => {
+  const sockets = [];
+  class FakeSocket {
+    constructor(url) {
+      this.url = url;
+      this.readyState = 0;
+      this.sent = [];
+      this.closed = null;
+      this.listeners = {};
+      sockets.push(this);
+    }
+    addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
+    send(text) { this.sent.push(JSON.parse(text)); }
+    close(code, reason) { this.closed = { code, reason }; this.readyState = 3; }
+    emit(type, data = {}) { for (const fn of this.listeners[type] || []) fn(data); }
+    open() { this.readyState = 1; this.emit("open"); }
+    receive(msg) { this.emit("message", { data: JSON.stringify(msg) }); }
+    drop() { this.readyState = 3; this.emit("close"); }
+  }
+
+  let tokenIndex = 0;
+  const bootstrap = new BootstrapClient({ base: "https://game.test", fetchImpl: async () => new Response("{}") });
+  bootstrap.freshToken = async () => `tok-${++tokenIndex}`;
+  const games = new GamesClient({ client: bootstrap });
+
+  const states = [];
+  const snapshots = [];
+  const watcher = games.watchOpenGames({
+    WebSocketCtor: FakeSocket,
+    onState: (s) => states.push(s),
+    onListings: (list) => snapshots.push(list)
+  });
+
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(sockets.length, 1);
+  assert.equal(sockets[0].url, "wss://game.test/api/games/open/ws");
+  sockets[0].open();
+  assert.deepEqual(sockets[0].sent[0], { t: "hello", v: 1, token: "tok-1" });
+
+  sockets[0].receive({ t: "snapshot", listings: [{ id: "g1" }] });
+  assert.deepEqual(states, [true]);
+  assert.deepEqual(snapshots, [[{ id: "g1" }]]);
+
+  // Dropping the socket marks disconnected and schedules a reconnect.
+  sockets[0].drop();
+  assert.deepEqual(states, [true, false]);
+
+  await new Promise((r) => setTimeout(r, 1100));
+  assert.equal(sockets.length, 2);
+  sockets[1].open();
+  assert.deepEqual(sockets[1].sent[0], { t: "hello", v: 1, token: "tok-2" });
+  sockets[1].receive({ t: "snapshot", listings: [{ id: "g2" }] });
+  assert.deepEqual(states, [true, false, true]);
+  assert.deepEqual(snapshots, [[{ id: "g1" }], [{ id: "g2" }]]);
+
+  watcher.close();
+  assert.deepEqual(sockets[1].sent.at(-1), { t: "bye" });
+  assert.deepEqual(sockets[1].closed, { code: 1000, reason: "done" });
+
+  // Missing WebSocketCtor stays disconnected without throwing or scheduling reconnects.
+  const noWsStates = [];
+  const noop = games.watchOpenGames({ WebSocketCtor: null, onState: (s) => noWsStates.push(s) });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(noWsStates, []);
+  noop.close();
+});

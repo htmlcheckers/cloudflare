@@ -13,6 +13,9 @@ export const NODE_DEFAULTS = Object.freeze({
   hiddenLeaveMs: 120000,
   isolatedMs: 20000,
   anchorMs: 10 * 60 * 1000, // REST fallback only: periodic re-join heals partitions; 0 disables
+  socketFallbackMs: 12000,
+  socketJoinRetryMs: 3000,
+  socketFailbackMs: 5000,
   successionRankDelayMs: 2000,
   anchorResignGraceMs: 30000,
   anchorRetryMs: 30000
@@ -60,6 +63,11 @@ export class OnlineNode {
     this.successionTimers = new Map();
     this.listingSeenAt = new Map();
     this.anchorRetryAt = 0;
+    this.bootstrapMode = wsEnabled ? "socket" : "rest"; // socket-primary, or REST fallback
+    this.socketFallbackTimer = null;
+    this.socketRecoveryTimer = null;
+    this.socketRecoveryCandidate = null;
+    this.socketJoinAt = 0;
     this.starting = null;
   }
 
@@ -119,9 +127,15 @@ export class OnlineNode {
         rng: this.rng
       });
       this.stopped = false;
-      await this.#bootstrap();
       this.greeter.start();
-      if (this.wsEnabled) this.#startLobbySocket();
+      if (this.wsEnabled) {
+        this.bootstrapMode = "socket";
+        this.greeter.setRestEnabled(false);
+        this.#startLobbySocket({ primary: true });
+      } else {
+        this.bootstrapMode = "rest";
+        await this.#bootstrap();
+      }
       this.#maintain();
     } catch (error) {
       this.#setState("failed");
@@ -156,6 +170,11 @@ export class OnlineNode {
 
   stop() {
     this.stopped = true;
+    if (this.socketFallbackTimer) this.socketFallbackTimer();
+    this.socketFallbackTimer = null;
+    if (this.socketRecoveryTimer) this.socketRecoveryTimer();
+    this.socketRecoveryTimer = null;
+    this.socketRecoveryCandidate = null;
     this.timers.forEach((cancel) => cancel());
     this.timers.clear();
     if (this.hiddenTimer) this.hiddenTimer();
@@ -199,7 +218,7 @@ export class OnlineNode {
   // --- bootstrap and upkeep ----------------------------------------------------
 
   async #bootstrap() {
-    if (this.stopped) return;
+    if (this.stopped || (this.wsEnabled && this.bootstrapMode === "socket")) return;
     this.lastAnchor = this.clock.now();
     if (this.retryTimer) this.retryTimer();
     this.retryTimer = null;
@@ -243,14 +262,21 @@ export class OnlineNode {
       // greeters accumulate joiners: past the maximum, drop the oldest ones (they have had time to find other neighbours)
       if (this.mesh.degree > this.mesh.cfg.maxDegree) this.mesh.trimTagged("joiner", this.mesh.cfg.maxDegree, this.cfg.greeterHoldMs);
       // safeguard against islands: re-join through the server now and then
-      const anchorDue = !this.wsEnabled && this.cfg.anchorMs > 0 && this.clock.now() - this.lastAnchor >= this.cfg.anchorMs * (0.7 + this.rng() * 0.6);
+      const anchorDue = (!this.wsEnabled || this.bootstrapMode === "rest") && this.cfg.anchorMs > 0 &&
+        this.clock.now() - this.lastAnchor >= this.cfg.anchorMs * (0.7 + this.rng() * 0.6);
       if (anchorDue && !this.retryTimer) this.#bootstrap();
       if (this.mesh.degree >= 2) this.greeter.force(false);
       if (this.socket) {
         const socket = this.socket;
         const capacity = Math.max(0, this.mesh.cfg.maxDegree + this.mesh.cfg.joinerSlack - this.mesh.degree);
         socket.report({ degree: this.mesh.degree, capacity });
+        if (socket.role === "joiner" && this.mesh.degree === 0 && this.bootstrapMode === "socket" &&
+            this.clock.now() - this.socketJoinAt >= this.cfg.socketJoinRetryMs) {
+          this.socketJoinAt = this.clock.now();
+          socket.join(2);
+        }
         if (socket.role === "joiner" && this.mesh.degree > 0 && this.pendingAnchorSocket !== socket) {
+          this.#socketProgress(socket);
           socket.close();
           this.socket = null;
         }
@@ -263,14 +289,16 @@ export class OnlineNode {
           this.greeter.setSocketAnchor(false);
         }
       } else if (this.wsEnabled && !this.pausedByHidden &&
-          (this.mesh.degree === 0 || (this.mesh.degree >= 2 && this.#ranksIn() && this.clock.now() >= this.anchorRetryAt))) {
+          ((this.bootstrapMode === "socket" && this.mesh.degree === 0) ||
+           (this.mesh.degree >= 2 && this.#ranksIn() && this.clock.now() >= this.anchorRetryAt))) {
         this.#startLobbySocket({ volunteer: this.mesh.degree >= 2 && this.#ranksIn() });
       }
       this.#checkAnchorResignation(this.clock.now());
       // isolated or stuck in a tiny island for a while: go back to the server (this also heals partitions)
       if (this.mesh.degree >= 2) this.lowSince = null;
       else if (this.lowSince == null) this.lowSince = this.clock.now();
-      if (this.lowSince != null && this.clock.now() - this.lowSince >= this.cfg.isolatedMs && !this.retryTimer) this.#bootstrap();
+      if (this.bootstrapMode === "rest" && this.lowSince != null &&
+          this.clock.now() - this.lowSince >= this.cfg.isolatedMs && !this.retryTimer) this.#bootstrap();
       this.#refreshStatus();
       this.#maintain();
     });
@@ -282,7 +310,63 @@ export class OnlineNode {
     return this.visible() && this.mesh.degree >= 2 && this.greeter.wantsToServe();
   }
 
-  #startLobbySocket({ volunteer = false, succession = false } = {}) {
+  #clearSocketFallbackTimer() {
+    if (this.socketFallbackTimer) this.socketFallbackTimer();
+    this.socketFallbackTimer = null;
+  }
+
+  #armSocketFallback(socket) {
+    this.#clearSocketFallbackTimer();
+    this.socketFallbackTimer = this.clock.after(this.cfg.socketFallbackMs, () => {
+      this.socketFallbackTimer = null;
+      if (this.socket !== socket || socket.closed || this.bootstrapMode !== "socket" ||
+          this.mesh.degree > 0 || socket.role === "anchor") return;
+      this.#activateRestFallback();
+    });
+  }
+
+  #socketProgress(socket) {
+    if (this.socket !== socket || socket.closed) return;
+    this.#clearSocketFallbackTimer();
+    if (this.bootstrapMode === "socket") return;
+    if (this.socketRecoveryCandidate === socket) return;
+    if (this.socketRecoveryTimer) this.socketRecoveryTimer();
+    this.socketRecoveryCandidate = socket;
+    this.socketRecoveryTimer = this.clock.after(this.cfg.socketFailbackMs, () => {
+      this.socketRecoveryTimer = null;
+      this.socketRecoveryCandidate = null;
+      if (this.socket !== socket || socket.closed || this.bootstrapMode !== "rest" ||
+          (socket.role !== "anchor" && this.mesh.degree === 0)) return;
+      this.bootstrapMode = "socket";
+      if (this.retryTimer) this.retryTimer();
+      this.retryTimer = null;
+      this.greeter.setRestEnabled(false);
+    });
+  }
+
+  #cancelSocketRecovery(socket = null) {
+    if (socket && this.socketRecoveryCandidate !== socket) return;
+    if (this.socketRecoveryTimer) this.socketRecoveryTimer();
+    this.socketRecoveryTimer = null;
+    this.socketRecoveryCandidate = null;
+  }
+
+  #activateRestFallback() {
+    if (this.stopped || this.bootstrapMode === "rest") return;
+    this.bootstrapMode = "rest";
+    this.#clearSocketFallbackTimer();
+    if (this.socketRecoveryTimer) this.socketRecoveryTimer();
+    this.socketRecoveryTimer = null;
+    this.socketRecoveryCandidate = null;
+    const socket = this.socket;
+    this.socket = null;
+    this.pendingAnchorSocket = null;
+    if (socket) socket.close();
+    this.greeter.setRestEnabled(true);
+    if (this.mesh.degree < 2) this.#bootstrap();
+  }
+
+  #startLobbySocket({ volunteer = false, succession = false, primary = false } = {}) {
     if (this.stopped || !this.visible()) return;
     if (volunteer && !succession && this.clock.now() < this.anchorRetryAt) return;
     if (this.socket) {
@@ -306,6 +390,7 @@ export class OnlineNode {
         if (message.t === "stand-down") {
           this.anchorRetryAt = this.clock.now() + this.cfg.anchorRetryMs;
           this.pendingAnchorSocket = null;
+          this.#cancelSocketRecovery(socket);
           this.greeter.setSocketAnchor(false);
           socket.close();
           if (this.socket === socket) this.socket = null;
@@ -314,31 +399,45 @@ export class OnlineNode {
           socket.role = "anchor";
           this.pendingAnchorSocket = null;
           this.greeter.setSocketAnchor(true);
+          this.#socketProgress(socket);
+          if (this.mesh.degree === 0) this.#setState("seed");
         }
       },
       onClose: () => {
+        this.#cancelSocketRecovery(socket);
         if (socket.role === "anchor" || this.pendingAnchorSocket === socket) this.greeter.setSocketAnchor(false);
         if (this.pendingAnchorSocket === socket) this.pendingAnchorSocket = null;
         if (this.socket === socket) this.socket = null;
+        if (this.bootstrapMode === "socket") this.#activateRestFallback();
       }
     });
     this.socket = socket;
+    if (primary || this.mesh.degree === 0) this.#armSocketFallback(socket);
     if (volunteer) this.pendingAnchorSocket = socket;
     socket.connect({ degree: this.mesh.degree, capacity: this.mesh.cfg.maxDegree + this.mesh.cfg.joinerSlack - this.mesh.degree })
       .then((welcome) => {
         if (this.socket !== socket || socket.closed) return socket.close();
-        if (volunteer || (welcome.anchorsWanted > 0 && this.#ranksIn())) {
+        const seedAnchor = this.mesh.degree === 0 && welcome.population <= 1 && welcome.anchorsWanted > 0;
+        if (volunteer || seedAnchor || (welcome.anchorsWanted > 0 && this.#ranksIn())) {
           this.pendingAnchorSocket = socket;
           socket.volunteer();
+          this.#armSocketFallback(socket);
         } else if (this.mesh.degree > 0) {
           this.anchorRetryAt = this.clock.now() + this.cfg.anchorRetryMs;
           socket.close();
           if (this.socket === socket) this.socket = null;
-        } else socket.join(2);
+        } else {
+          this.socketJoinAt = this.clock.now();
+          socket.join(2);
+          this.#armSocketFallback(socket);
+        }
       })
       .catch(() => {
         socket.close();
-        if (this.socket === socket) this.socket = null;
+        if (this.socket === socket) {
+          this.socket = null;
+          if (this.bootstrapMode === "socket") this.#activateRestFallback();
+        }
       });
   }
 
