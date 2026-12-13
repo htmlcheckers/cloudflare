@@ -31,6 +31,7 @@ export class ChatPanel {
     this.stackedViewport = mediaQuery("(min-height: 650px)");
     this.mobileOverlay = mediaQuery("(max-width: 600px) and (max-height: 720px)");
     this.smallScreen = mediaQuery("(max-width: 600px)");
+    this.shortScreen = mediaQuery("(max-height: 649px)");
 
     toggleButton.addEventListener("click", () => this.toggle());
     forgetButton?.addEventListener("click", () => this.forgetHandler?.());
@@ -160,7 +161,7 @@ export class ChatPanel {
   }
 
   #closeOnOutsidePointer(event) {
-    if (!this.active || this.panel.hidden || !this.smallScreen.matches) return;
+    if (!this.active || this.panel.hidden || !(this.smallScreen.matches || this.shortScreen.matches)) return;
     const path = event.composedPath();
     if (path.includes(this.panel) || path.includes(this.toggleButton)) return;
     this.setOpen(false);

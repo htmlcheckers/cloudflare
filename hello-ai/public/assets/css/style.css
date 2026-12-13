@@ -143,8 +143,14 @@ body {
   cursor: pointer;
 }
 
-@media (max-width: 600px) {
-  .chat-minimize { display: grid; place-items: center; }
+@media (max-width: 600px), (max-height: 649px) {
+  .chat-minimize {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    margin: -4px 0 -4px -4px;
+  }
 }
 
 .chat-minimize:focus-visible {
@@ -346,7 +352,7 @@ body {
   position: fixed;
   right: 12px;
   bottom: 10px;
-  z-index: 20;
+  z-index: 5;
   padding: 4px 8px;
   border-radius: 999px;
   background: rgba(15, 13, 12, 0.4);
@@ -465,6 +471,9 @@ body {
 
 .game-over-card {
   width: min(100%, 380px);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  box-sizing: border-box;
   padding: 32px 28px;
   border: 2px solid rgba(255, 255, 255, 0.8);
   border-radius: 24px;
@@ -622,7 +631,8 @@ body {
 }
 
 .menu.menu-main,
-.menu.menu-setup {
+.menu.menu-setup,
+.menu.is-playing {
   width: min(390px, calc(100vw - 24px));
   max-width: calc(100vw - 24px);
   height: auto;
@@ -633,6 +643,52 @@ body {
   padding: 12px 20px;
   box-sizing: border-box;
   overflow-y: auto;
+}
+
+.menu.is-playing {
+  padding: 14px 20px;
+}
+
+.menu.is-playing.menu-options {
+  min-height: 0;
+}
+
+.menu.is-playing .menu-title,
+.menu.is-playing .new-page {
+  margin-top: 0;
+  padding-inline: 36px;
+  font-size: clamp(20px, 4vmin, 26px);
+}
+
+.menu.is-playing .menu-item {
+  margin-top: 6px;
+  min-height: 40px;
+  font-size: clamp(16px, 3.8vmin, 21px);
+}
+
+.menu.is-playing .menu-item:not(:disabled):hover {
+  font-size: clamp(16px, 3.8vmin, 21px);
+  letter-spacing: 0.04rem;
+}
+
+.menu.is-playing .menu-restart {
+  margin-top: 14px;
+  font-size: clamp(15px, 3.2vmin, 18px);
+}
+
+.menu.is-playing #close-menu {
+  top: 10px;
+  left: 12px;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  font-size: 20px;
+  border-radius: 50%;
+}
+
+.menu.is-playing #close-menu:hover {
+  font-size: 20px;
 }
 
 #menu:not(.is-playing) #close-menu {
@@ -1285,4 +1341,124 @@ p {
   border-color: #aaa;
   background: #222;
   color: #fff;
+}
+
+@media (max-width: 600px), (max-height: 720px) {
+  .menu,
+  .menu.menu-main,
+  .menu.menu-setup,
+  .menu.is-playing {
+    position: fixed;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 25;
+  }
+
+  .menu-options {
+    min-height: 0;
+  }
+
+  .menu-options #highlight {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    text-align: left;
+    font-size: clamp(14px, 3.6vmin, 17px);
+  }
+
+  .switch {
+    width: 48px;
+    height: 28px;
+    flex: 0 0 auto;
+  }
+
+  .slider:before {
+    width: 20px;
+    height: 20px;
+    left: 4px;
+    bottom: 4px;
+  }
+
+  input:checked + .slider:before {
+    -webkit-transform: translateX(20px);
+    -ms-transform: translateX(20px);
+    transform: translateX(20px);
+  }
+
+  .menu-rules {
+    overflow-y: auto;
+    overflow-x: hidden;
+  }
+
+  .setup-back,
+  #rules-back,
+  #reset-score {
+    min-height: 40px;
+    min-width: 64px;
+    padding: 8px 16px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 16px;
+  }
+
+  .menu-main .menu-action,
+  .menu-setup .menu-action,
+  .menu.is-playing .menu-action {
+    min-height: 44px;
+  }
+
+  .menu-footer-button,
+  .menu-footer #options,
+  .menu-footer #rules,
+  .menu-footer #results {
+    min-height: 40px;
+    padding: 8px 6px;
+  }
+
+  #messages {
+    width: min(92vw, 420px);
+    font-size: clamp(13px, 3.2vmin, 16px);
+    top: calc(100% + 8px);
+  }
+
+  #center.chat-open > #app-version {
+    display: none;
+  }
+}
+
+@media (max-height: 720px) and (min-width: 601px) {
+  .menu,
+  .menu.menu-main,
+  .menu.menu-setup,
+  .menu.is-playing {
+    width: min(390px, calc(100vw - 128px));
+  }
+}
+
+@media (max-width: 600px) {
+  .menu,
+  .menu.menu-main,
+  .menu.menu-setup,
+  .menu.is-playing {
+    top: calc(50% + 24px);
+    max-height: calc(100dvh - 68px);
+  }
+
+  #chat-input,
+  #language-select,
+  #ruleset-select,
+  #difficulty-select,
+  #player-color-select,
+  #persona-select {
+    font-size: 16px;
+  }
+
+  .computer-saved-game-actions button {
+    min-height: 36px;
+    padding: 6px 10px;
+    font-size: 13px;
+  }
 }

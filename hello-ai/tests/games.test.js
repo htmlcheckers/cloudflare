@@ -65,6 +65,27 @@ test("G5 create is idempotent and join is a race-safe first-caller-wins operatio
   assert.deepEqual(joins.map((r) => r.status).sort(), [200, 409]);
 });
 
+test("the summary reports a joined seat, so the host's lobby stops showing it as open", async () => {
+  const { env } = await makeEnv();
+  const id = "summarypeer01";
+  const inviteSecret = "invite-secret-summary1";
+  const inviteHash = toB64u(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(inviteSecret))));
+  const host = "host-seat-secret-summary";
+  const room = await roomFor(env, id);
+  await postRoom(room, "create", {
+    id, ruleset: "british", mode: "async",
+    seats: { white: { name: "Host", secret: host } },
+    inviteSecretHash: inviteHash
+  });
+  const before = await (await postRoom(room, "summary", { seat: "white", secret: host })).json();
+  assert.equal(before.peer, null, "nobody has taken the seat yet");
+
+  const joined = await postRoom(room, "join", { inviteSecret, seatSecret: "guest-seat-secret-summary", name: "Guest" });
+  assert.equal(joined.status, 200);
+  const after = await (await postRoom(room, "summary", { seat: "white", secret: host })).json();
+  assert.equal(after.peer.name, "Guest", "the host's summary names the player who took the seat");
+});
+
 test("S5 a host can push its own move while the invite is waiting, and a joiner receives it", async () => {
   const { env } = await makeEnv();
   const id = "s5prehand1";

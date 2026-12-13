@@ -832,6 +832,8 @@ export class GameRoom {
       status: room.status,
       result: room.result,
       lastMoveAt: room.lastMoveAt,
+      // The other seat is taken once someone joined; the lobby uses this to stop showing "seat open".
+      peer: publicSeat(peer),
       peerLastSeenAt: peer ? peer.lastSeenAt || 0 : 0
     });
   }
