@@ -91,7 +91,7 @@ export const en = {
   onlineRemove: "Remove",
   onlineRemoveGame: "Remove saved game",
   onlineContinue: "Continue",
-  onlineWaitingOpponent: "Waiting for opponent",
+  onlineWaitingOpponent: "Opponent's turn",
   onlineGameFinished: "Finished",
   onlineJoin: "Join",
   onlineJoiningGame: "Joining…",

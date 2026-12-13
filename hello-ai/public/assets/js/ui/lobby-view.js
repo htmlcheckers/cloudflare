@@ -333,21 +333,6 @@ export class LobbyView {
           "aria-label": `${this.#t("onlineRemoveGame")}: ${name}`,
           onclick: () => this.actions.onRemoveGame(game.id)
         }, this.#t("onlineRemove")));
-      } else if (game.status === "playing") {
-        const drawSent = this.drawOffered.has(game.id);
-        actions.push(el("button", {
-          class: "lobby-abandon-game",
-          type: "button",
-          "aria-label": `${this.#t("onlineAbandon")}: ${name}`,
-          onclick: () => this.#abandonGame(game.id)
-        }, this.#t("onlineAbandon")));
-        actions.push(el("button", {
-          class: "lobby-draw-game",
-          type: "button",
-          disabled: drawSent,
-          "aria-label": `${this.#t("offerDraw")}: ${name}`,
-          onclick: () => this.#offerDraw(game.id)
-        }, drawSent ? this.#t("onlineDrawSent") : this.#t("offerDraw")));
       }
       return el(
         "li",
