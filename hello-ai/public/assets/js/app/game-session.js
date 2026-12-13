@@ -6,7 +6,7 @@ import {
   isRuleset,
   toSquareNumber
 } from "../core/rulesets.js";
-import { isDifficulty } from "../core/ai/index.js";
+import { chooseMove, isDifficulty } from "../core/ai/index.js";
 import { ComputerOpponent } from "./opponent.js";
 
 /**
@@ -19,6 +19,7 @@ import { ComputerOpponent } from "./opponent.js";
  *                    capturedByColor, revision }
  *  game:turn       { turn, color, continuing, revision }
  *  game:frozen     { reason }  a sync conflict stopped move intake (see freeze)
+ *  game:stopped   {}  the game was abandoned by the player and the session is back to idle
  *  game:over       { winner, winnerColor, reason, resumed? }
  *                    winner is null for a draw or an aborted game;
  *                    resumed is true when restore() re-opens an already finished game;
@@ -207,19 +208,7 @@ export class GameSession {
     this.ruleset = ruleset;
     this.engine = new RulesEngine(ruleset);
     this.humanColor = humanColor;
-    this.state = replayed.state;
-    this.captured = { ...replayed.captured };
-    this.turnsPlayed = replayed.turnsPlayed;
-    this.#legalCache = null;
-    this.log = log.map((step) => (Array.isArray(step) ? [step[0], step[1]] : [step.from, step.to]));
-    this.macs = this.log.map((_, index) => (macs && typeof macs[index] === "string" ? macs[index] : ""));
-    this.history = replayed.history.slice(-this.historyLimit).map((entry) => ({
-      by: this.roleOf(entry.color),
-      from: entry.from,
-      to: entry.to,
-      captures: entry.captures,
-      promoted: entry.promoted
-    }));
+    this.#load(replayed, log, macs);
 
     if (replayed.outcome) {
       this.status = "over";
@@ -239,6 +228,35 @@ export class GameSession {
     this.bus.emit("game:turn", this.#turnPayload(continuing));
     if (this.opponent.onGameStart) this.opponent.onGameStart(this);
     this.#scheduleOpponent(continuing);
+  }
+
+  /**
+   * Can the player take back their last turn? Only against the computer on easy, while the game runs.
+   * The position is rolled back to the start of the player's most recent turn (computer reply included).
+   */
+  canUndo() {
+    return this.status === "playing" && !this.frozen && this.opponentKind === "computer" &&
+      this.difficulty === "easy" && this.#undoCut() >= 0;
+  }
+
+  undo() {
+    if (!this.canUndo()) return false;
+    const cut = this.#undoCut();
+    const log = this.log.slice(0, cut);
+    this.#cancelTimers();
+    const replayed = replay(this.ruleset, log);
+    this.#load(replayed, log, this.macs.slice(0, cut));
+    if (this.checkpoint) this.checkpoint({ by: "undo", snapshot: this.snapshot() });
+    this.bus.emit("game:undone", { snapshot: this.snapshot(), moves: replayed.history });
+    this.bus.emit("game:turn", this.#turnPayload(false));
+    return true;
+  }
+
+  /** A move the strongest level would play now, as {from, to}, or null when it is not the player's turn. */
+  suggestMove() {
+    if (!this.isHumanTurn()) return null;
+    const move = chooseMove(this.engine, this.state, "hard", this.rng);
+    return move ? { from: move.from, to: move.to } : null;
   }
 
   /** Legal moves of the side to move: Map<from, [{to, captures, capture}]>. */
@@ -363,6 +381,15 @@ export class GameSession {
     };
   }
 
+  /** Abandons the current game without an outcome and returns the session to idle (in place restart). */
+  stop() {
+    this.#cancelTimers();
+    this.state = GameState.empty(this.ruleset);
+    this.status = "idle";
+    this.#reset();
+    this.bus.emit("game:stopped", {});
+  }
+
   dispose() {
     this.#cancelTimers();
     this.opponent.dispose();
@@ -377,6 +404,32 @@ export class GameSession {
       continuing,
       revision: this.state.revision
     };
+  }
+
+  /** Adopts a replayed position and its log. */
+  #load(replayed, log, macs) {
+    this.state = replayed.state;
+    this.captured = { ...replayed.captured };
+    this.turnsPlayed = replayed.turnsPlayed;
+    this.#legalCache = null;
+    this.log = log.map((step) => (Array.isArray(step) ? [step[0], step[1]] : [step.from, step.to]));
+    this.macs = this.log.map((_, index) => (macs && typeof macs[index] === "string" ? macs[index] : ""));
+    this.history = replayed.history.slice(-this.historyLimit).map((entry) => ({
+      by: this.roleOf(entry.color),
+      from: entry.from,
+      to: entry.to,
+      captures: entry.captures,
+      promoted: entry.promoted
+    }));
+  }
+
+  /** Log length of the start of the player's most recent turn before the current position, or -1. */
+  #undoCut() {
+    for (let length = this.log.length - 1; length >= 0; length -= 1) {
+      const { state } = replay(this.ruleset, this.log.slice(0, length));
+      if (state.turn === this.humanColor && state.continuationSquare == null) return length;
+    }
+    return -1;
   }
 
   #applyMove(from, to, by, mac = "") {

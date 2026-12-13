@@ -38,8 +38,16 @@ export function createApp({
   createOnlineImpl = createOnline
 } = {}) {
   const byId = (id) => doc.getElementById(id);
+  // Restart: a computer game is abandoned in place (no reload); idle or online sessions still reload.
   const restart = () => {
     clearGameHash({ locationRef, historyRef });
+    if (session.status !== "idle" && session.opponentKind === "computer") {
+      computerGameId = null;
+      session.stop();
+      menu.clearMenu();
+      menu.createMenu();
+      return;
+    }
     reload();
   };
 
@@ -159,6 +167,11 @@ export function createApp({
     onMove: (from, to) => {
       const result = session.tryMove(from, to);
       if (!result.valid) presenter.refreshTurn();
+    },
+    labels: {
+      piece: ({ color, king, square }) =>
+        i18n.t("pieceLabel", { color: i18n.t(color), kind: i18n.t(king ? "kingPiece" : "manPiece"), square }),
+      target: (square) => i18n.t("moveTargetLabel", { square })
     }
   });
   const presenter = new GamePresenter({
@@ -276,7 +289,7 @@ export function createApp({
     onOnline: online ? () => { menu.clearMenu(); online.open({ onBack: () => menu.createMenu() }); } : undefined,
     hasContinue: () => {
       const record = gameStore && gameStore.getLastGame();
-      return Boolean(record && record.opponentKind !== "computer" && online);
+      return Boolean(record && (record.opponentKind === "computer" || online));
     },
     onContinue: () => {
       const record = gameStore && gameStore.getLastGame();

@@ -1,29 +1,48 @@
 import { getBoardSize } from "../core/rulesets.js";
 
+const MOVE_MS = 240;
+const CAPTURE_MS = 300;
+
+const DEFAULT_LABELS = {
+  piece: ({ color, king, square }) => `${color === "black" ? "Black" : "White"} ${king ? "king" : "piece"}, square ${square}`,
+  target: (square) => `Move to square ${square}`
+};
+
 /**
- * Pure view of the board. It renders a GameState and turns clicks / drags into
+ * Pure view of the board. It renders a GameState and turns clicks / drags / keys into
  * move *intents* ({from, to}); it knows nothing about turns, rules or the AI.
  *
  * DOM contract (unchanged, so the existing CSS keeps working):
  *   #game > .square.(black|white)#<index>[occupied]  >  .piece.piece-<color>[.<color>-king]
  *   state classes: .moving .possible .highlight .dragging .drop-target, .drag-preview
+ *   .piece-ghost: a captured piece fading out (not part of the state, ignored by lookups)
  */
 export class BoardView {
   /**
    * @param {{root: HTMLElement, getMovesFrom: (square:number)=>Array<{to:number,captures:number[]}>,
-   *          onMove: (from:number, to:number)=>void}} options
+   *          onMove: (from:number, to:number)=>void, labels?: {piece: Function, target: Function}}} options
    */
-  constructor({ root, getMovesFrom, onMove }) {
+  constructor({ root, getMovesFrom, onMove, labels = {} }) {
     this.root = root;
     this.getMovesFrom = getMovesFrom;
     this.onMove = onMove;
+    this.labels = { ...DEFAULT_LABELS, ...labels };
     this.squares = [];
     this.movable = new Set();
     this.forced = new Set();
+    this.targets = new Set();
+    this.cursor = null;
     this.selected = null;
     this.suppressClickUntil = 0;
+    this.skipSlide = false;
     this.drag = null;
     this.orientation = "white";
+
+    this.liveEl = globalThis.document.createElement("div");
+    this.liveEl.className = "sr-only";
+    this.liveEl.setAttribute("role", "status");
+    this.liveEl.setAttribute("aria-live", "polite");
+    root.appendChild(this.liveEl);
 
     root.addEventListener("click", (event) => this.#onClick(event));
     root.addEventListener("pointerdown", (event) => this.#onPointerDown(event));
@@ -31,6 +50,8 @@ export class BoardView {
     root.addEventListener("pointerup", (event) => this.#onPointerUp(event));
     root.addEventListener("pointercancel", () => this.#cancelDrag());
     root.addEventListener("dragstart", (event) => event.preventDefault());
+    root.addEventListener("keydown", (event) => this.#onKeyDown(event));
+    root.addEventListener("focusin", (event) => this.#onFocusIn(event));
   }
 
   // --- building & rendering ----------------------------------------------
@@ -39,6 +60,8 @@ export class BoardView {
     const boardSize = getBoardSize(ruleset);
     this.#cancelDrag();
     this.selected = null;
+    this.targets = new Set();
+    this.cursor = null;
     this.root.dataset.boardSize = String(boardSize);
     this.root.querySelectorAll(".square").forEach((square) => square.remove());
     this.root.style.gridTemplateColumns = `repeat(${boardSize}, auto)`;
@@ -52,6 +75,7 @@ export class BoardView {
       square.className = `square ${color}`;
       square.style.width = `max(24px, ${squareSize})`;
       square.id = String(i);
+      square.tabIndex = -1; // focusable from script (keyboard cursor), never a Tab stop by itself
       square.setAttribute("occupied", "false");
       this.root.appendChild(square);
       this.squares.push(square);
@@ -76,8 +100,12 @@ export class BoardView {
     });
   }
 
-  /** Make the DOM match a GameState (pieces only; other square children are left alone). */
-  render(state) {
+  /**
+   * Make the DOM match a GameState (pieces only; other square children are left alone).
+   * With `move`, the moving piece slides from its old square and captured pieces fade out.
+   */
+  render(state, move = null) {
+    const motion = this.#captureMotion(move);
     this.clearSelection();
     state.squares.forEach((piece, index) => {
       const square = this.squares[index];
@@ -104,6 +132,8 @@ export class BoardView {
       square.setAttribute("occupied", "true");
     });
     this.#applyHighlights();
+    this.#applyAccessibility();
+    this.#animate(motion);
   }
 
   /** Which pieces the player may pick up, and which of them are forced to capture. */
@@ -119,6 +149,8 @@ export class BoardView {
       node.classList.remove("moving", "possible");
     });
     this.selected = null;
+    this.targets = new Set();
+    this.#applyAccessibility();
   }
 
   select(from) {
@@ -129,11 +161,33 @@ export class BoardView {
     element.classList.add("moving");
     moves.forEach((move) => this.squares[move.to].classList.add("possible"));
     this.selected = from;
+    this.targets = new Set(moves.map((move) => move.to));
+    this.#applyAccessibility();
     return true;
   }
 
+  /** Marks a suggested move (from, to) with a ring; replaces any earlier hint. */
+  showHint(from, to) {
+    this.clearHint();
+    this.squares[from]?.classList.add("hint-from");
+    this.squares[to]?.classList.add("hint-to");
+  }
+
+  clearHint() {
+    this.root.querySelectorAll(".hint-from, .hint-to").forEach((node) => {
+      node.classList.remove("hint-from", "hint-to");
+    });
+  }
+
+  /** Announce a move to assistive technology (the board's own live region). */
+  announce(text) {
+    this.liveEl.textContent = text || "";
+  }
+
   #pieceElement(square) {
-    return [...square.children].find((child) => child.classList.contains("piece")) || null;
+    return [...square.children].find(
+      (child) => child.classList.contains("piece") && !child.classList.contains("piece-ghost")
+    ) || null;
   }
 
   #applyHighlights() {
@@ -158,6 +212,189 @@ export class BoardView {
     return Number(pieceElement.parentElement.id);
   }
 
+  /** Labels, roles and the roving tab stop for pieces and move targets. */
+  #applyAccessibility() {
+    if (!this.movable.has(this.cursor)) {
+      this.cursor = [...this.movable].sort((a, b) => a - b)[0] ?? null;
+    }
+    this.squares.forEach((square, index) => {
+      const piece = this.#pieceElement(square);
+      if (piece) {
+        const color = piece.classList.contains("piece-black") ? "black" : "white";
+        const king = piece.classList.contains(`${color}-king`);
+        piece.setAttribute("aria-label", this.labels.piece({ color, king, square: index }));
+        if (this.movable.has(index)) {
+          piece.setAttribute("role", "button");
+          piece.tabIndex = index === this.cursor ? 0 : -1;
+          piece.setAttribute("aria-pressed", String(this.selected === index));
+        } else {
+          piece.setAttribute("role", "img");
+          piece.removeAttribute("tabindex");
+          piece.removeAttribute("aria-pressed");
+        }
+      }
+      if (this.targets.has(index)) {
+        square.setAttribute("role", "button");
+        square.setAttribute("aria-label", this.labels.target(index));
+      } else {
+        square.removeAttribute("role");
+        square.removeAttribute("aria-label");
+      }
+    });
+  }
+
+  // --- animation ----------------------------------------------------------
+
+  /** Snapshot what a move will animate. Must run before render() removes the pieces. */
+  #captureMotion(move) {
+    if (!move || typeof this.root.animate !== "function" || this.#reducedMotion()) return null;
+    const fromSquare = this.squares[move.from];
+    const mover = fromSquare && this.#pieceElement(fromSquare);
+    const start = mover && !this.skipSlide ? mover.getBoundingClientRect() : null;
+    const ghosts = (move.captures || []).map((index) => {
+      const square = this.squares[index];
+      const element = square && this.#pieceElement(square);
+      if (!element) return null;
+      const ghost = element.cloneNode(true);
+      ghost.removeAttribute("id");
+      ghost.classList.remove("moving", "dragging", "highlight");
+      ghost.classList.add("piece-ghost");
+      ghost.style.pointerEvents = "none";
+      square.appendChild(ghost);
+      return ghost;
+    }).filter(Boolean);
+    return { start, to: move.to, ghosts };
+  }
+
+  #animate(motion) {
+    if (!motion) return;
+    const piece = this.#pieceElement(this.squares[motion.to]);
+    if (motion.start && piece) {
+      const end = piece.getBoundingClientRect();
+      const dx = motion.start.left - end.left;
+      const dy = motion.start.top - end.top;
+      if (dx || dy) {
+        piece.animate(
+          [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "translate(0, 0)" }],
+          { duration: MOVE_MS, easing: "ease-out" }
+        );
+      }
+    }
+    motion.ghosts.forEach((ghost) => {
+      const animation = ghost.animate(
+        [{ opacity: 1, transform: "scale(1)" }, { opacity: 0, transform: "scale(0.5)" }],
+        { duration: CAPTURE_MS, easing: "ease-in", fill: "forwards" }
+      );
+      const remove = () => ghost.remove();
+      animation.onfinish = remove;
+      animation.oncancel = remove;
+    });
+  }
+
+  #reducedMotion() {
+    return Boolean(globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+  }
+
+  /** Plays a move; a drop that already shows the piece on its target skips the slide. */
+  #move(from, to, { slide = true } = {}) {
+    this.skipSlide = !slide;
+    try {
+      this.onMove(from, to);
+    } finally {
+      this.skipSlide = false;
+    }
+  }
+
+  // --- keyboard -----------------------------------------------------------
+
+  #indexOf(node) {
+    const square = node && node.closest ? node.closest(".square") : null;
+    return square && this.root.contains(square) ? Number(square.id) : null;
+  }
+
+  #onFocusIn(event) {
+    const index = this.#indexOf(event.target);
+    if (index !== null && this.movable.has(index) && index !== this.cursor) {
+      this.cursor = index;
+      this.#applyAccessibility();
+    }
+  }
+
+  #onKeyDown(event) {
+    const index = this.#indexOf(event.target);
+    if (index === null) return;
+    const key = event.key;
+    if (key === "Escape") {
+      if (this.selected === null) return;
+      event.preventDefault();
+      const from = this.selected;
+      this.clearSelection();
+      this.#focusSquare(from);
+      return;
+    }
+    if (key.startsWith("Arrow")) {
+      const candidates = this.selected !== null ? [...this.targets] : [...this.movable];
+      const next = this.#neighbour(index, key, candidates);
+      if (next !== null) {
+        event.preventDefault();
+        this.#focusSquare(next);
+      }
+      return;
+    }
+    if (key === "Enter" || key === " ") {
+      event.preventDefault();
+      if (this.selected !== null && this.targets.has(index)) {
+        const from = this.selected;
+        this.clearSelection();
+        this.#move(from, index);
+        this.#focusSquare(index);
+        return;
+      }
+      if (this.movable.has(index)) {
+        if (this.selected === index) {
+          this.clearSelection();
+          return;
+        }
+        if (this.select(index)) this.#focusSquare([...this.targets].sort((a, b) => a - b)[0]);
+      }
+    }
+  }
+
+  #focusSquare(index) {
+    if (index === undefined || index === null) return;
+    const square = this.squares[index];
+    if (!square) return;
+    const piece = this.#pieceElement(square);
+    const node = piece && this.movable.has(index) ? piece : square;
+    node.focus();
+  }
+
+  /** Nearest candidate strictly in the arrow's direction, measured on the visual grid. */
+  #neighbour(from, key, candidates) {
+    const total = this.squares.length;
+    const size = Math.round(Math.sqrt(total));
+    const visual = (index) => (this.orientation === "black" ? total - 1 - index : index);
+    const origin = { row: Math.floor(visual(from) / size), col: visual(from) % size };
+    const [dRow, dCol] = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[key] || [0, 0];
+    if (!dRow && !dCol) return null;
+    let best = null;
+    let bestScore = Infinity;
+    candidates.forEach((index) => {
+      if (index === from) return;
+      const row = Math.floor(visual(index) / size) - origin.row;
+      const col = (visual(index) % size) - origin.col;
+      const along = row * dRow + col * dCol;
+      if (along <= 0) return;
+      const across = Math.abs(row * dCol) + Math.abs(col * dRow);
+      const score = along + across * 2;
+      if (score < bestScore) {
+        best = index;
+        bestScore = score;
+      }
+    });
+    return best;
+  }
+
   // --- click -------------------------------------------------------------
 
   #onClick(event) {
@@ -174,7 +411,7 @@ export class BoardView {
     if (squareElement && squareElement.classList.contains("possible") && this.selected != null) {
       const from = this.selected;
       this.clearSelection();
-      this.onMove(from, Number(squareElement.id));
+      this.#move(from, Number(squareElement.id));
     }
   }
 
@@ -282,7 +519,7 @@ export class BoardView {
     }
     if (square && square.classList.contains("possible")) {
       this.clearSelection();
-      this.onMove(from, Number(square.id));
+      this.#move(from, Number(square.id), { slide: false });
     }
   }
 

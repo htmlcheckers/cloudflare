@@ -162,7 +162,7 @@ test("drag preview stays clean through chained captures", () => {
       assert.equal(preview.classList.contains(transientClass), false);
     }
   };
-  assertCleanPreview(root.children[0].querySelector(".piece"), 1);
+  assertCleanPreview(view.squares[0].querySelector(".piece"), 1);
   root.dispatchEvent(new dom.window.Event("pointercancel", { bubbles: true }));
 
   squares[0] = null;
@@ -170,7 +170,7 @@ test("drag preview stays clean through chained captures", () => {
   view.render({ squares });
   moves = [{ to: 27, captures: [18] }];
   view.setInteractive({ movable: [9], forced: [9] });
-  assertCleanPreview(root.children[9].querySelector(".piece"), 2);
+  assertCleanPreview(view.squares[9].querySelector(".piece"), 2);
 });
 
 test("full UI flow: menu → setup → start → click-move → computer reply → chat", async () => {
@@ -222,7 +222,7 @@ test("full UI flow: menu → setup → start → click-move → computer reply �
   assert.equal(possible.length, moves.length);
   click(dom, possible[0]);
 
-  assert.equal(doc.getElementById("messages").textContent, "", "computer is thinking");
+  assert.equal(doc.getElementById("messages").textContent, "Computer is thinking…", "computer is thinking");
   assert.equal(doc.querySelectorAll(".square.last-move").length, 2);
   assert.equal(scheduler.runNext(), true);
   assert.equal(doc.getElementById("messages").textContent, "White's turn");
@@ -256,7 +256,7 @@ test("black side: board orientation class and computer opens", async () => {
   doc.getElementById("player-color-select").value = "black";
   click(dom, doc.getElementById("start-computer"));
   assert.ok(doc.getElementById("game").classList.contains("player-black"));
-  assert.equal(doc.getElementById("messages").textContent, "");
+  assert.equal(doc.getElementById("messages").textContent, "Computer is thinking…");
   scheduler.runNext();
   assert.equal(app.session.isHumanTurn(), true);
   assert.equal(doc.getElementById("messages").textContent, "Black's turn");
@@ -276,12 +276,12 @@ test("options menu: highlight toggle + language; results menu migrates legacy sc
   click(dom, doc.getElementById("results"));
   assert.match(doc.getElementById("player-score").textContent, /Player\s+3/);
   assert.match(doc.getElementById("computer-score").textContent, /Computer\s+5/);
-  for (const id of ["reset-score", "rules-back"]) {
+  for (const id of ["reset-score", "results-back"]) {
     assert.equal(doc.getElementById(id).tagName, "BUTTON", `${id} is a button (REVIEW §8)`);
   }
   click(dom, doc.getElementById("reset-score"));
   assert.match(doc.getElementById("player-score").textContent, /0/);
-  click(dom, doc.getElementById("rules-back"));
+  click(dom, doc.getElementById("results-back"));
 
   click(dom, doc.getElementById("options"));
   const lang = doc.getElementById("language-select");

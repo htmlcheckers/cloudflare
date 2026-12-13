@@ -333,7 +333,7 @@ export class Menu {
     const kingText = this.session.ruleset === "international" ? "internationalKingText" : "britishKingText";
     menu.replaceChildren(
       this.#closeButton(),
-      el("div", { class: "menu-item new-page", id: "options" }, this.#t("rules")),
+      el("div", { class: "menu-item new-page", id: "rules-title" }, this.#t("rules")),
       el("p", { class: "text-g" }, this.#t("simpleMove")),
       el("p", {}, this.#t("simpleMoveText")),
       el("p", { class: "text-g" }, this.#t("jump")),
@@ -343,7 +343,7 @@ export class Menu {
       el("p", { class: "text-g" }, this.#t("endOfGame")),
       el("p", {}, this.#t("endOfGameText")),
       el(
-        "div",
+        "button",
         { class: "submenu", id: "rules-back", type: "button", "aria-label": this.#t("back"), onclick: this.#click(() => this.#backToMenu()) },
         icon("backward")
       )
@@ -362,7 +362,7 @@ export class Menu {
     const computerLine = el("p", { class: "submenu results-menu", id: "computer-score" }, `${this.#t("computer")}  ${personaScore ? Number(personaScore.computer) || 0 : score.computer}`);
     menu.replaceChildren(
       this.#closeButton(),
-      el("div", { class: "menu-item new-page", id: "results" }, activePersona ? `${this.#t("results")} — ${activePersona.firstName}` : this.#t("results")),
+      el("div", { class: "menu-item new-page", id: "results-title" }, activePersona ? `${this.#t("results")} — ${activePersona.firstName}` : this.#t("results")),
       playerLine,
       computerLine,
       el(
@@ -381,7 +381,7 @@ export class Menu {
       ),
       el(
         "button",
-        { class: "submenu results-menu", id: "rules-back", type: "button", "aria-label": this.#t("back"), onclick: this.#click(() => this.#backToMenu()) },
+        { class: "submenu results-menu", id: "results-back", type: "button", "aria-label": this.#t("back"), onclick: this.#click(() => this.#backToMenu()) },
         icon("backward")
       )
     );

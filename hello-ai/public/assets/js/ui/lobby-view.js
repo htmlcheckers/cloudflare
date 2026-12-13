@@ -348,15 +348,6 @@ export class LobbyView {
     this.myGamesEl.replaceChildren(...rows);
   }
 
-  async #abandonGame(id) {
-    if (await this.actions.onAbandonGame(id) !== true) this.setError("onlineFailed");
-  }
-
-  async #offerDraw(id) {
-    if (await this.actions.onProposeDraw(id) === true) this.markDrawOffered(id);
-    else this.setError("onlineFailed");
-  }
-
   #renderListings() {
     if (!this.root) return;
     const rows = this.listings.map((l) => {

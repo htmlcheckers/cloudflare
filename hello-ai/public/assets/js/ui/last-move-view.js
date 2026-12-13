@@ -12,6 +12,8 @@ export class LastMoveView {
 
     bus.on("game:started", (e) => this.#reset(e?.moves));
     bus.on("game:move", (move) => this.#onMove(move));
+    bus.on("game:stopped", () => this.#reset());
+    bus.on("game:undone", (e) => this.#reset(e?.moves));
     i18n.onChange(() => this.#refreshCounterLabels());
   }
 

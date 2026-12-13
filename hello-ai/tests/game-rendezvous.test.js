@@ -529,10 +529,12 @@ test("resuming two saved seats at different times reconnects them without the lo
   </body>`, { url: "https://game.test/#game=" + ID, pretendToBeVisual: true });
   const previousDocument = globalThis.document;
   globalThis.document = dom.window.document;
-  const makeSide = (seat, name) => makeRoomSide({
-    dom, rtc, color: seat, name, storage: createStorage(() => memoryBackend()),
-    fetchImpl: workerFetch(env), seed: true
-  });
+  const makeSide = (seat, name) => {
+    // The hello message carries onlineName; keep it in step with the seat name so both sides agree.
+    const storage = createStorage(() => memoryBackend());
+    storage.set("onlineName", name);
+    return makeRoomSide({ dom, rtc, color: seat, name, storage, fetchImpl: workerFetch(env), seed: true });
+  };
   const white = makeSide("white", "Ann");
   const black = makeSide("black", "Bob");
   try {

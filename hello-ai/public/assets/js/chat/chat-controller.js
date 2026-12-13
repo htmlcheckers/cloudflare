@@ -37,6 +37,7 @@ export class ChatController {
       if (this.isActive()) this.start();
     });
     bus.on("game:move", (move) => this.#onMove(move));
+    bus.on("game:stopped", () => this.reset());
     bus.on("game:turn", (turn) => this.#onTurn(turn));
     bus.on("game:over", (over) => {
       // No win/lose commentary for a draw (winner null) or for a finished game that is only re-opened.
@@ -114,6 +115,18 @@ export class ChatController {
     this.generation++;
     if (this.bot) this.bot.destroy();
     this.bot = null;
+  }
+
+  /** The game was abandoned: drop the companion and hide the conversation. */
+  reset() {
+    this.dispose();
+    this.persona = null;
+    this.nextPersona = null;
+    this.resumePersona = null;
+    this.turnAccumulator = null;
+    this.#setPending(false);
+    this.panel.clear();
+    this.panel.deactivate();
   }
 
   /** Erase what the companion remembers about the player, and clear the visible conversation (REVIEW §6.4). */
