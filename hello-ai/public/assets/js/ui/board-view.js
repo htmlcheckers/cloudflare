@@ -1,7 +1,7 @@
 import { getBoardSize } from "../core/rulesets.js";
 
-const MOVE_MS = 240;
-const CAPTURE_MS = 300;
+const MOVE_MS = 180;
+const CAPTURE_MS = 200;
 
 const DEFAULT_LABELS = {
   piece: ({ color, king, square }) => `${color === "black" ? "Black" : "White"} ${king ? "king" : "piece"}, square ${square}`,
@@ -274,20 +274,25 @@ export class BoardView {
       const dx = motion.start.left - end.left;
       const dy = motion.start.top - end.top;
       if (dx || dy) {
-        piece.animate(
+        const square = piece.parentElement;
+        square.style.zIndex = "5"; // stay above neighbouring squares while sliding
+        const slide = piece.animate(
           [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "translate(0, 0)" }],
-          { duration: MOVE_MS, easing: "ease-out" }
+          { duration: MOVE_MS, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" }
         );
+        const reset = () => { square.style.zIndex = ""; };
+        slide.onfinish = reset;
+        slide.oncancel = reset;
       }
     }
     motion.ghosts.forEach((ghost) => {
-      const animation = ghost.animate(
-        [{ opacity: 1, transform: "scale(1)" }, { opacity: 0, transform: "scale(0.5)" }],
-        { duration: CAPTURE_MS, easing: "ease-in", fill: "forwards" }
+      const fade = ghost.animate(
+        [{ opacity: 1 }, { opacity: 0 }],
+        { duration: CAPTURE_MS, delay: 120, easing: "ease-out", fill: "both" }
       );
       const remove = () => ghost.remove();
-      animation.onfinish = remove;
-      animation.oncancel = remove;
+      fade.onfinish = remove;
+      fade.oncancel = remove;
     });
   }
 

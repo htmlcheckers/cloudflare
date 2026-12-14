@@ -416,6 +416,7 @@ body {
   justify-content: center;
   align-items: center;
   z-index: 1;
+  position: relative;
 }
 /* game square hover highlight */
 .square:hover {
@@ -447,6 +448,7 @@ body {
 }
 /* all pieces */
 .piece {
+  flex: none;
   border-radius: 50%;
   width: max(17px, 7.5vmin);
   height: max(17px, 7.5vmin);
@@ -1525,4 +1527,13 @@ p {
     padding: 6px 10px;
     font-size: 13px;
   }
+}
+
+.piece-ghost,
+.last-captured-ghost {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  flex: none;
+  pointer-events: none;
 }
