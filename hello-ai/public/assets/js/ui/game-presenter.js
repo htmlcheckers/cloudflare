@@ -203,7 +203,11 @@ export class GamePresenter {
         { class: "game-over-card" },
         el("h2", { id: "game-over-title" }, t("gameOver")),
         el("p", {}, winnerColor ? t(winnerColor === "white" ? "whiteWins" : "blackWins") : t(reason === "draw" || reason === "limit" ? "drawGame" : "gameAborted")),
-        el("p", { class: "game-over-score" }, `${persona ? `${persona.firstName} · ` : ""}${t("player")} ${Number(score.player) || 0} · ${t("computer")} ${Number(score.computer) || 0}`),
+        this.session.opponentKind === "remote"
+          ? null
+          : el("p", { class: "game-over-score" },
+            persona ? el("span", { class: "game-over-name" }, persona.firstName) : null,
+            el("span", { class: "game-over-stats" }, `${persona ? " · " : ""}${t("player")} ${Number(score.player) || 0} · ${t("computer")} ${Number(score.computer) || 0}`)),
         noticeEl,
         el("div", { class: "game-over-actions" }, rematchButton, restartButton)
       )

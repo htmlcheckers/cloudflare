@@ -523,7 +523,21 @@ body {
 
 .game-over-card .game-over-score {
   margin-top: -12px;
-  font-size: 16px;
+  display: flex;
+  justify-content: center;
+  font-size: clamp(13px, 4vw, 16px);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.game-over-card .game-over-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.game-over-card .game-over-stats {
+  flex-shrink: 0;
 }
 
 .game-over-actions {
