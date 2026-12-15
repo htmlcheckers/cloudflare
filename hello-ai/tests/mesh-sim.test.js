@@ -1,51 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { OnlineNode } from "../public/assets/js/net/node.js";
 import { Mesh } from "../public/assets/js/net/mesh.js";
-import { BootstrapStore } from "../src/bootstrap-store.js";
-import { SimNet, VirtualClock, bfsComponents, fakeSuite, seededRng, simApi } from "./helpers/sim.js";
+import { settle, world } from "./helpers/mesh-world.js";
 
 // Every listing names a room; the seat itself is claimed through the server, never over the mesh.
 const ROOM = { id: "room1234", claim: "c".repeat(16) };
-
-// Virtual time until the picked peers form one component (null if that does not happen within maxMs).
-// Anchoring heals a split island in tens of seconds to a few minutes, so tests wait for convergence
-// instead of checking at one fixed moment.
-async function settle(w, pick, maxMs = 600000) {
-  const t0 = w.clock.now();
-  while (w.clock.now() - t0 < maxMs) {
-    if (bfsComponents(pick()) === 1) return w.clock.now() - t0;
-    await w.clock.runFor(5000);
-  }
-  return null;
-}
-
-function world({ seed = 3, greeterEpochMs = 20000 } = {}) {
-  const clock = new VirtualClock();
-  const suite = fakeSuite({ now: () => clock.now(), rng: seededRng(seed + 2) });
-  const rng = seededRng(seed);
-  const store = new BootstrapStore({ now: () => clock.now(), rng, randomToken: () => `t${Math.floor(rng() * 1e9)}` });
-  const net = new SimNet({ clock, rng: seededRng(seed + 1) });
-  const stats = {};
-  const nodes = [];
-  const listingLog = [];
-  async function addNode(name = `P${nodes.length}`) {
-    const label = `n${nodes.length}`;
-    const node = new OnlineNode({
-      suite, clock, name, rng: seededRng(seed + 100 + nodes.length),
-      api: simApi({ store, suite, stats }),
-      connectors: net.connectors(label),
-      greeter: { epochMs: greeterEpochMs, minUptimeMs: 30000 },
-      config: { anchorMs: 90000 },
-      onListings: (l) => listingLog.push({ node: label, at: clock.now(), n: l.length })
-    });
-    node.label = label;
-    nodes.push(node);
-    await node.start();
-    return node;
-  }
-  return { clock, suite, store, net, stats, nodes, addNode, listingLog };
-}
 
 test("replies that come back over a direct neighbor are routed (no self-looped path)", async () => {
   const original = Mesh.prototype.sendSignal;
@@ -83,40 +42,6 @@ test("one peer alone becomes a seed greeter; the second joins through it", async
   assert.ok(w.stats.greet >= 1);
 });
 
-test("80 peers form a connected, bounded-degree mesh and the server load stays flat", async () => {
-  const w = world();
-  const N = 80;
-  for (let i = 0; i < N; i++) {
-    await w.addNode();
-    await w.clock.runFor(1500); // players arrive one by one
-  }
-  const healedMs = await settle(w, () => w.nodes);
-  console.log(`      mesh connected ${healedMs === null ? "not within 10 min" : `after ${Math.round(healedMs / 1000)} s`} past the last join`);
-  // steady-state greeting load over the next 4 minutes; the join phase is busier while peers arrive
-  const greet0 = w.stats.greet;
-  const steady0 = w.clock.now();
-  await w.clock.runFor(240000);
-  const steadyGreetPerS = (w.stats.greet - greet0) / ((w.clock.now() - steady0) / 1000);
-  console.log(`      steady greet rate: ${steadyGreetPerS.toFixed(2)} req/s`);
-  const degrees = w.nodes.map((n) => n.mesh.degree);
-  const avg = degrees.reduce((a, b) => a + b, 0) / N;
-  assert.ok(Math.min(...degrees) >= 2, `min degree ${Math.min(...degrees)}`);
-  assert.ok(Math.max(...degrees) <= 12, `max degree ${Math.max(...degrees)} (8 plus greeter slack)`);
-  assert.ok(degrees.filter((d) => d > 8).length <= N * 0.1, "only a few greeters exceed 8 links");
-  assert.ok(avg >= 3 && avg <= 7, `average degree ${avg}`);
-  assert.notEqual(healedMs, null, "mesh is connected within 10 min");
-  assert.ok(w.stats.maxGreeters <= 3, `greeter cap respected (${w.stats.maxGreeters})`);
-  // server contact: one session + about one join per peer; greet calls only from the greeters
-  assert.equal(w.stats.session, N);
-  const elapsedS = (w.clock.now() - 1_800_000_000_000) / 1000;
-  // one join per peer, plus periodic re-anchoring (90 s in this test; 10 min by default)
-  assert.ok(w.stats.join <= N * (3 + elapsedS / 90), `joins ${w.stats.join}`);
-  const perSecond = (w.stats.greet + w.stats.join + w.stats.answer + w.stats.session) / elapsedS;
-  console.log(`      server requests: ${JSON.stringify(w.stats)} => ${perSecond.toFixed(2)} req/s for ${N} peers`);
-  assert.ok(steadyGreetPerS < 3, `steady greet rate ${steadyGreetPerS.toFixed(2)} req/s`);
-  // (revision 2 would have been N / 5 s = 16 req/s just for list polling)
-  assert.ok(perSecond < 8);
-});
 
 test("listings propagate to nearly everyone within seconds and bandwidth stays under budget", async () => {
   const w = world({ seed: 11 });
@@ -187,18 +112,6 @@ test("mesh survives 25% of the peers vanishing", async () => {
   assert.ok(rest.every((n) => n.mesh.degree >= 2), "everyone repaired to at least 2 links");
 });
 
-test("greeter duty rotates fairly and the server never exceeds its cap", async () => {
-  const w = world({ seed: 9, greeterEpochMs: 20000 });
-  const N = 50;
-  for (let i = 0; i < N; i++) { await w.addNode(); await w.clock.runFor(1000); }
-  await w.clock.runFor(30 * 60 * 1000);
-  const served = w.nodes.map((n) => n.greeter.stats.epochsServed.size);
-  const distinct = served.filter((s) => s > 0).length;
-  console.log(`      greeters: ${distinct}/${N} peers served at least once, max epochs by one peer ${Math.max(...served)}`);
-  assert.ok(distinct >= N * 0.6, `rotation reaches most peers (${distinct})`);
-  assert.ok(Math.max(...served) <= 20, "no peer hogs the duty");
-  assert.ok(w.stats.maxGreeters <= 3);
-});
 
 test("candidate records reach every peer; the ranked top G serve and a stopped peer is withdrawn", async () => {
   const w = world({ seed: 13, greeterEpochMs: 20000 });

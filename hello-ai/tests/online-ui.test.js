@@ -52,8 +52,6 @@ test("My games renders turn badges and resume/remove actions", () => {
     actions: {
       onResumeGame: (id) => calls.push(["resume", id]),
       onRemoveGame: (id) => calls.push(["remove", id]),
-      onAbandonGame: (id) => (calls.push(["abandon", id]), true),
-      onProposeDraw: (id) => (calls.push(["draw", id]), true),
       onHost() {},
       onJoin() {},
       onJoinInvite() {},
@@ -89,9 +87,9 @@ test("My games renders turn badges and resume/remove actions", () => {
   const rowsAgain = [...gameEl.querySelectorAll(".lobby-my-game")];
   rowsAgain[0].querySelector(".lobby-resume").click();
   assert.equal(rowsAgain[1].querySelector(".lobby-remove-game"), null, "a game with a seat taken cannot be deleted");
-  rowsAgain[1].querySelector(".lobby-abandon-game").click();
-  rowsAgain[1].querySelector(".lobby-draw-game").click();
-  assert.deepEqual(calls, [["resume", "game-one"], ["abandon", "game-two"], ["draw", "game-two"]]);
+  assert.equal(rowsAgain[1].querySelector(".lobby-abandon-game"), null, "the lobby has no abandon action (resign happens in the game)");
+  assert.equal(rowsAgain[1].querySelector(".lobby-draw-game"), null, "the lobby has no draw action (offered in the game)");
+  assert.deepEqual(calls, [["resume", "game-one"]]);
   view.hide();
 });
 
