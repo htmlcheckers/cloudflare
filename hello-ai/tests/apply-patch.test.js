@@ -36,7 +36,7 @@ export function createApp({ config }) {
 `,
   "public/assets/js/config.js": `export function readConfig(source = globalThis) {
   return Object.freeze({
-    version: String(source.APP_VERSION || "0.81"),
+    version: String(source.APP_VERSION || "0.85"),
     llmEndpoint: source.llm_url || "/chat"
   });
 }

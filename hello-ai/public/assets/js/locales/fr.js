@@ -43,6 +43,7 @@ export const fr = {
   easy: "Facile",
   medium: "Intermédiaire",
   hard: "Difficile",
+  extreme: "Extrême",
   simpleMove: "Déplacement simple :",
   simpleMoveText:
     "Déplacez un pion d'une case en diagonale vers l'avant, sur une case foncée adjacente inoccupée.",

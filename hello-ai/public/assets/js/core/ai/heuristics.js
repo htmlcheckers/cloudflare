@@ -1,5 +1,6 @@
 import { GameState } from "../game-state.js";
 import { getBoardSize } from "../rulesets.js";
+import { applyStep } from "../replay.js";
 
 /**
  * Heuristic score of a candidate move. Pure: depends only on the rules engine
@@ -16,25 +17,22 @@ export function scoreMove(engine, state, move) {
   const opponentColor = piece.color === "white" ? "black" : "white";
 
   const simulation = GameState.fromJSON(state.toJSON());
-  simulation.applyMove({
-    from: move.from,
-    to: move.to,
-    captures: move.captures,
-    keepTurn: false,
-    revision: simulation.revision
-  });
+  const step = applyStep(engine, simulation, move);
+  if (!step.valid) throw new Error(`Cannot score an invalid move: ${step.error}`);
 
   const movedPiece = simulation.squares[move.to];
   const promotes = !wasKing && movedPiece.king;
 
   let immediateCaptures = 0;
   let capturesOfMovedPiece = 0;
-  engine.getMandatoryCaptures(simulation, opponentColor).forEach((options) => {
-    options.forEach((option) => {
-      immediateCaptures += 1;
-      if (option.captures.includes(move.to)) capturesOfMovedPiece += 1;
+  if (!step.keepTurn) {
+    engine.getMandatoryCaptures(simulation, opponentColor).forEach((options) => {
+      options.forEach((option) => {
+        immediateCaptures += 1;
+        if (option.captures.includes(move.to)) capturesOfMovedPiece += 1;
+      });
     });
-  });
+  }
 
   const mobility = engine.getLegalMoves(simulation, move.to).length;
   const boardSize = getBoardSize(state.ruleset);
@@ -54,6 +52,7 @@ export function scoreMove(engine, state, move) {
     mobility * 2 -
     centerDistance +
     (promotes ? 80 : 0) +
+    (step.keepTurn ? 30 : 0) +
     capturedValue -
     capturesOfMovedPiece * 100 -
     (immediateCaptures - capturesOfMovedPiece) * 10

@@ -43,6 +43,7 @@ export const en = {
   easy: "Easy",
   medium: "Medium",
   hard: "Hard",
+  extreme: "Extreme",
   simpleMove: "Simple move:",
   simpleMoveText:
     "Move a piece one square diagonally forward to an adjacent unoccupied dark square.",

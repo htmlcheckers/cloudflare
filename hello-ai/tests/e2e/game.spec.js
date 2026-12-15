@@ -1,5 +1,95 @@
 import { expect, test } from "@playwright/test";
 
+test("extreme AI returns a legal move without changing the position", async ({ page }) => {
+  await page.goto("/");
+
+  const result = await page.evaluate(async () => {
+    const [{ GameState }, { RulesEngine }, { chooseMove, isDifficulty }] = await Promise.all([
+      import("/assets/js/core/game-state.js"),
+      import("/assets/js/core/rules-engine.js"),
+      import("/assets/js/core/ai/index.js")
+    ]);
+    const state = GameState.initial("british");
+    const engine = new RulesEngine("british");
+    const before = state.toNotation();
+    const move = chooseMove(engine, state, "extreme", () => 0.5);
+
+    return {
+      recognized: isDifficulty("extreme"),
+      legal: move !== null && engine.validateMove(state, move).valid,
+      positionUnchanged: state.toNotation() === before
+    };
+  });
+
+  expect(result.recognized).toBe(true);
+  expect(result.legal).toBe(true);
+  expect(result.positionUnchanged).toBe(true);
+});
+
+test("extreme AI consults the one-versus-one endgame tablebase", async ({ page }) => {
+  await page.goto("/");
+
+  const result = await page.evaluate(async () => {
+    const [{ GameState }, { RulesEngine }, { chooseMove }, { lookupOneVsOne }] = await Promise.all([
+      import("/assets/js/core/game-state.js"),
+      import("/assets/js/core/rules-engine.js"),
+      import("/assets/js/core/ai/index.js"),
+      import("/assets/js/core/ai/tablebase.js")
+    ]);
+    const squares = Array(64).fill(null);
+    squares[5 * 8 + 0] = { color: "white", king: true };
+    squares[2 * 8 + 3] = { color: "black", king: true };
+    const state = new GameState({ squares, turn: "white", ruleset: "british" });
+    const engine = new RulesEngine("british");
+    const move = chooseMove(engine, state, "extreme", () => 0.5);
+    return {
+      tablebaseResult: lookupOneVsOne(engine, state),
+      legal: move !== null && engine.validateMove(state, move).valid
+    };
+  });
+
+  expect([-1, 0, 1]).toContain(result.tablebaseResult);
+  expect(result.legal).toBe(true);
+});
+
+test("extreme AI completes a forced multi-capture turn", async ({ page }) => {
+  await page.goto("/");
+
+  const result = await page.evaluate(async () => {
+    const [{ GameState }, { RulesEngine }, { applyStep }, { chooseMove }] = await Promise.all([
+      import("/assets/js/core/game-state.js"),
+      import("/assets/js/core/rules-engine.js"),
+      import("/assets/js/core/replay.js"),
+      import("/assets/js/core/ai/index.js")
+    ]);
+    const squares = Array(64).fill(null);
+    squares[5 * 8] = { color: "white", king: false };
+    squares[4 * 8 + 1] = { color: "black", king: false };
+    squares[2 * 8 + 3] = { color: "black", king: false };
+    const state = new GameState({ squares, turn: "white", ruleset: "british" });
+    const engine = new RulesEngine("british");
+
+    const first = chooseMove(engine, state, "extreme", () => 0.5);
+    const firstStep = applyStep(engine, state, first);
+    const second = chooseMove(engine, state, "extreme", () => 0.5);
+    const secondStep = second && applyStep(engine, state, second);
+
+    return {
+      firstStepValid: firstStep.valid,
+      continuationRequired: firstStep.keepTurn,
+      secondStepValid: Boolean(secondStep?.valid),
+      turnCompleted: secondStep?.keepTurn === false,
+      blackPiecesRemaining: state.squares.filter((piece) => piece?.color === "black").length
+    };
+  });
+
+  expect(result.firstStepValid).toBe(true);
+  expect(result.continuationRequired).toBe(true);
+  expect(result.secondStepValid).toBe(true);
+  expect(result.turnCompleted).toBe(true);
+  expect(result.blackPiecesRemaining).toBe(0);
+});
+
 test("computer vs computer visibly plays a full game", async ({ page }) => {
   await page.goto("/");
 

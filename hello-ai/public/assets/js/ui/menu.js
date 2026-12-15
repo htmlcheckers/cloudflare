@@ -160,7 +160,7 @@ export class Menu {
     const difficultySelect = this.#select(
       "difficulty-select",
       session.difficulty,
-      [["easy", this.#t("easy")], ["medium", this.#t("medium")], ["hard", this.#t("hard")]],
+      [["easy", this.#t("easy")], ["medium", this.#t("medium")], ["hard", this.#t("hard")], ["extreme", this.#t("extreme")]],
       (value) => session.configure({ difficulty: value })
     );
     const rulesetSelect = this.#select(
