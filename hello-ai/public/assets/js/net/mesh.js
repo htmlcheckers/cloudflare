@@ -52,6 +52,7 @@ export class Mesh {
     this.links = new Map(); // peerId -> link state
     this.unready = new Set();
     this.pendingLinks = new Map();
+    this.linkEpoch = 0; // bumped by closeAllLinks; a connection started under an older epoch is discarded
     this.haves = new Map(); // owner -> { seq, from[], timer }
     this.seenSig = new SeenCache({ now: this.now });
     this.timers = new Set();
@@ -229,6 +230,13 @@ export class Mesh {
 
   // --- links ---------------------------------------------------------------
 
+  /** Attaches a link only if it was started under the current epoch; otherwise it is closed. */
+  attachIfCurrent(link, epoch, opts) {
+    if (epoch === this.linkEpoch) return this.attachLink(link, opts);
+    try { link.close(); } catch { /* already closed */ }
+    return null;
+  }
+
   attachLink(link, { tag = null } = {}) {
     if (this.stopped) {
       link.close();
@@ -285,6 +293,20 @@ export class Mesh {
       this.#rawSend(ls, { t: "bye" });
       this.#closeLink(ls);
     }
+  }
+
+  /** Closes every link (live or handshaking); repair re-forms them with the current ICE policy. */
+  closeAllLinks() {
+    this.linkEpoch++;
+    for (const ls of [...this.links.values(), ...this.unready]) {
+      this.#rawSend(ls, { t: "bye" });
+      this.#closeLink(ls);
+    }
+    this.pendingLinks.forEach((p) => {
+      if (p.timer) p.timer();
+      if (p.cancel) p.cancel();
+    });
+    this.pendingLinks.clear();
   }
 
   closeLinksTagged(tag, minAgeMs = 0) {
@@ -787,10 +809,11 @@ export class Mesh {
       const refuse = this.stopped || this.links.has(info.id) || this.links.size + this.pendingLinks.size >= this.cfg.maxDegree ||
         this.pendingLinks.size >= this.cfg.maxPendingLinks;
       if (refuse) return this.sendSignal(info.id, { k: "link", step: "decline", cid: p.cid, path: p.path }).catch(() => {});
+      const epoch = this.linkEpoch;
       let offer;
       try { offer = await this.connector.offer(info.id); }
       catch { return this.sendSignal(info.id, { k: "link", step: "decline", cid: p.cid, path: p.path }).catch(() => {}); }
-      const pending = { peerId: info.id, kind: "offer", finish: offer.finish, cancel: offer.cancel, timer: null };
+      const pending = { peerId: info.id, kind: "offer", finish: offer.finish, cancel: offer.cancel, timer: null, epoch };
       pending.timer = this.clock.after(this.cfg.linkTimeoutMs, () => {
         this.pendingLinks.delete(p.cid);
         if (offer.cancel) offer.cancel();
@@ -813,9 +836,10 @@ export class Mesh {
       }
       const refuse = this.stopped || this.links.has(info.id) || this.links.size >= this.cfg.maxDegree || !short(p.sdp, 16384);
       if (refuse) return this.sendSignal(info.id, { k: "link", step: "decline", cid: p.cid, path: p.path }).catch(() => {});
+      const epoch = this.linkEpoch;
       const answer = await this.connector.answer(info.id, p.sdp);
       await this.sendSignal(info.id, { k: "link", step: "answer", cid: p.cid, sdp: answer.sdp, path: p.path });
-      answer.link.then((link) => this.attachLink(link), () => {});
+      answer.link.then((link) => this.attachIfCurrent(link, epoch), () => {});
       return undefined;
     }
     const pending = this.pendingLinks.get(p.cid);
@@ -832,7 +856,7 @@ export class Mesh {
       return undefined;
     }
     if (p.step === "answer" && short(p.sdp, 16384)) {
-      pending.finish(p.sdp).then((link) => this.attachLink(link), () => {});
+      pending.finish(p.sdp).then((link) => this.attachIfCurrent(link, pending.epoch), () => {});
     }
     return undefined;
   }

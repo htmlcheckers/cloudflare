@@ -561,7 +561,8 @@ test("two browsers: host in the lobby, join from the list, play, resign, rematch
 
     await until(() => A.session.status === "playing" && B.session.status === "playing", 10000, "both games started");
     assert.ok(rtc.created.filter((pc) => pc.channels.length === 2).every((pc) => pc.config.iceTransportPolicy === "relay"), "game connections relay when Hide my IP is on");
-    assert.ok(rtc.created.filter((pc) => pc.channels.length === 1).every((pc) => pc.config.iceTransportPolicy === "all"), "mesh connections stay direct-capable");
+    assert.ok(rtc.created.filter((pc) => pc.channels.length === 1).length > 0, "lobby mesh links were made");
+    assert.ok(rtc.created.filter((pc) => pc.channels.length === 1).every((pc) => pc.config.iceTransportPolicy === "relay"), "lobby mesh connections relay when Hide my IP is on");
     assert.equal(A.session.opponentKind, "remote");
     assert.equal(A.session.ruleset, "british");
     assert.equal(A.session.humanColor, "white");

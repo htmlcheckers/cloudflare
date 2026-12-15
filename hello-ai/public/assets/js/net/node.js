@@ -191,6 +191,11 @@ export class OnlineNode {
     this.#setState("stopped");
   }
 
+  /** Drops every mesh link so repair re-forms them under the current ICE policy (Hide my IP turned on). */
+  closeLinks() {
+    if (this.mesh) this.mesh.closeAllLinks();
+  }
+
   /** Tab visibility: the mesh is only worth its cost while the lobby is on screen. */
   setVisible(visible) {
     if (visible) {
@@ -237,11 +242,12 @@ export class OnlineNode {
         this.#setState("seed");
       }
       for (const offer of res.offers) {
+        const epoch = this.mesh.linkEpoch;
         this.connectors.mesh
           .answer(offer.greeterId, offer.offer)
           .then(async (answer) => {
             await this.api.answer({ id: offer.id, claimToken: offer.claimToken, answer: answer.sdp });
-            answer.link.then((link) => this.mesh.attachLink(link, { tag: entryTag }), () => {});
+            answer.link.then((link) => this.mesh.attachIfCurrent(link, epoch, { tag: entryTag }), () => {});
           })
           .catch(() => {});
       }

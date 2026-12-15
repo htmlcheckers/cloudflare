@@ -219,7 +219,10 @@ export function createOnline({
       return postMyGameEvent(id, { type: "draw", action: "offer" }).then(() => true, () => false);
     },
     onHideIp(enabled) {
-      state.hideIp = state.turnAvailable && Boolean(enabled);
+      const next = state.turnAvailable && Boolean(enabled);
+      // Lobby links opened while Hide my IP was off are direct; re-form them over relay.
+      if (next && !state.hideIp && state.node) state.node.closeLinks();
+      state.hideIp = next;
       view.setHideIp(state.hideIp);
     },
     onName(name) {

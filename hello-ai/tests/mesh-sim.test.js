@@ -276,3 +276,61 @@ test("quick match with nothing joinable says so, and a vanished owner is skipped
   const unreachable = async () => { throw new Error("unreachable"); };
   await assert.rejects(Promise.all([a.quickMatch({ ruleset: "british", joinRoom: unreachable }), w.clock.runFor(20000)]), /none-available/);
 });
+
+test("Hide my IP switched on mid-handshake: no link started before the switch is attached after it, and the mesh re-forms", async () => {
+  const w = world({ seed: 5 });
+  for (let i = 0; i < 12; i++) { await w.addNode(); await w.clock.runFor(1500); }
+  await w.clock.runFor(100000);
+  const x = w.nodes[3];
+  const y = w.nodes.find((n) => n !== x && !x.mesh.links.has(n.mesh.identity.id));
+  const conn = x.mesh.connector;
+  const offer = conn.offer;
+  const answer = conn.answer;
+  // connections x has started but not yet settled, by kind
+  const open = new Map();
+  let switchedAt = null;
+  let lateLinks = 0;
+  const settleLink = (promise, startedAt, token) => promise.then((link) => {
+    open.delete(token);
+    link.bornAt = startedAt;
+    if (switchedAt !== null && startedAt < switchedAt) lateLinks++;
+    return link;
+  }, (error) => {
+    open.delete(token);
+    throw error;
+  });
+  conn.offer = async (...args) => {
+    const startedAt = w.clock.now();
+    const res = await offer(...args);
+    const token = {};
+    open.set(token, "offer");
+    return { ...res, finish: (sdp) => settleLink(res.finish(sdp), startedAt, token) };
+  };
+  conn.answer = async (...args) => {
+    const startedAt = w.clock.now();
+    const res = await answer(...args);
+    const token = {};
+    open.set(token, "answer");
+    return { ...res, link: settleLink(res.link, startedAt, token) };
+  };
+  const stale = [];
+  const attach = x.mesh.attachLink.bind(x.mesh);
+  x.mesh.attachLink = (link, opts) => {
+    if (switchedAt !== null && link.bornAt < switchedAt) stale.push(link);
+    return attach(link, opts);
+  };
+  // x asks y for a link, so y offers and x answers; closeAllLinks does not cancel an answer
+  assert.ok(await x.mesh.connectTo(y.mesh.identity.id), "x started a link to y");
+  const answerOpen = () => [...open.values()].includes("answer");
+  for (let guard = 0; !answerOpen() && guard < 4000; guard++) await w.clock.runFor(5);
+  assert.ok(answerOpen(), "an answer was mid-setup when Hide my IP was switched on");
+  switchedAt = w.clock.now();
+  x.closeLinks();
+  assert.equal(x.mesh.degree, 0, "switching drops every live link at once");
+  await w.clock.runFor(30000);
+  assert.ok(lateLinks > 0, "the in-flight answer settled after the switch");
+  assert.deepEqual(stale, [], "no pre-switch connection was attached");
+  const repairedMs = await settle(w, () => w.nodes);
+  assert.notEqual(repairedMs, null, "the mesh re-forms after the switch");
+  assert.ok(x.mesh.degree > 0, "the switched peer has links again");
+});

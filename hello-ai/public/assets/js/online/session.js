@@ -25,10 +25,14 @@ export function createSessionOps({ doc, config, state, view, nodeOptions, RTC, g
   }
 
   /** RTC connectors for a bootstrap client: the game connector honours the hide-IP (relay-only) setting. */
-  function newGameConnectors(client) {
+  function newGameConnectors(client, settleHideIp = async () => {}) {
     return createRtcConnectors({
-      getIceServers: (kind) => client.iceServers(kind),
-      getIceTransportPolicy: (kind) => kind === "game" && state.hideIp ? "relay" : "all",
+      // Hide my IP sends the lobby mesh and games through TURN relay only; both wait for the TURN decision first.
+      getIceServers: async (kind) => {
+        await settleHideIp();
+        return client.iceServers(kind === "game" || state.hideIp ? "game" : "mesh");
+      },
+      getIceTransportPolicy: () => state.hideIp ? "relay" : "all",
       onConnectionInfo: (info) => {
         state.lastConnection = info;
         console.info("Online ICE connection", info);
@@ -55,7 +59,23 @@ export function createSessionOps({ doc, config, state, view, nodeOptions, RTC, g
       throw error;
     }
     const suite = createSuite({ serverPublicJwk: pub, now: () => client.now() });
-    const connectors = newGameConnectors(client);
+    // The first connector call runs after the session token exists, so TURN is known before any link is made.
+    let hideIpDecision = null;
+    const settleHideIp = () => {
+      if (!hideIpDecision) {
+        hideIpDecision = client.iceServers("game").then((servers) => {
+          state.turnAvailable = servers.some((server) => {
+            const urls = Array.isArray(server.urls) ? server.urls : [server.urls];
+            return urls.some((url) => typeof url === "string" && (url.startsWith("turn:") || url.startsWith("turns:")));
+          });
+          state.hideIp = state.turnAvailable;
+          view.setHideIpAvailable(state.turnAvailable);
+          view.setHideIp(state.hideIp);
+        });
+      }
+      return hideIpDecision;
+    };
+    const connectors = newGameConnectors(client, settleHideIp);
     const node = new OnlineNode({
       suite,
       api: client,
@@ -73,14 +93,7 @@ export function createSessionOps({ doc, config, state, view, nodeOptions, RTC, g
     state.node = node;
     await node.start();
     state.gameContext = { client, suite, identity: node.identity, connector: connectors.game, wsEnabled: config.ws === true };
-    const servers = await client.iceServers("game");
-    state.turnAvailable = servers.some((server) => {
-      const urls = Array.isArray(server.urls) ? server.urls : [server.urls];
-      return urls.some((url) => typeof url === "string" && (url.startsWith("turn:") || url.startsWith("turns:")));
-    });
-    state.hideIp = state.turnAvailable;
-    view.setHideIpAvailable(state.turnAvailable);
-    view.setHideIp(state.hideIp);
+    await settleHideIp();
     return node;
     })();
     try {
