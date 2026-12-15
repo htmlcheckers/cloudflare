@@ -138,7 +138,7 @@ export const fr = {
   onlineInviteExpired: "Cette invitation est fermée ou a expiré.",
   onlineGameInProgress: "Quittez ou terminez la partie en cours avant d'en rejoindre une autre.",
   onlinePrivacyNotice: "WebRTC connecte directement les joueurs : votre adresse IP peut être visible par votre adversaire. Les autres joueurs du salon voient le prénom que vous choisissez. Les coups qui n'ont pas pu parvenir à votre adversaire, et le prénom choisi, peuvent être conservés sur Cloudflare jusqu'à 14 jours pour permettre la reprise ou le jeu asynchrone. Les conversations ne sont pas conservées.",
-  onlinePrivacyNoticeRelay: "Cette partie utilise uniquement un relais depuis votre appareil, ce qui masque votre adresse IP à votre adversaire. Les paramètres de connexion de l'autre joueur déterminent si son adresse est visible. Les connexions du salon restent directes.",
+  onlinePrivacyNoticeRelay: "Masquer mon IP est activé : le salon et les parties passent uniquement par un relais depuis votre appareil, donc votre adresse IP n'est pas transmise aux autres joueurs par la connexion. Le serveur relais peut toujours la voir. Les paramètres de connexion de l'autre joueur déterminent s'il révèle la sienne. Aucune connexion du salon ou de la partie n'est directe.",
   onlineRelayFailed: "Échec de la connexion en mode relais seul. Désactivez « Masquer mon IP » dans le salon pour vous connecter directement.",
   onlineHideIp: "Masquer mon IP",
   onlineChatWarning: "Ne communiquez ni données personnelles ni argent à des personnes rencontrées en ligne.",

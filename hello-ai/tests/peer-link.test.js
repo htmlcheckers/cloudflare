@@ -150,3 +150,20 @@ test("a channel that never opens times out instead of hanging", async () => {
   lonely.createDataChannel("lobby", { id: 0 });
   await assert.rejects(offer.finish(`v=0\r\na=fakepc:${lonely.id}\r\n`).then(() => { throw new Error("should not open"); }), /did not open|should not|open/);
 });
+
+test("relay-only policy: a direct local candidate fails the link on both sides; relay pairs pass", async () => {
+  const relayOnly = (rtc) => createRtcConnectors({ getIceServers: async () => ICE, getIceTransportPolicy: () => "relay", RTCPeerConnectionCtor: rtc.FakePC, gatherMs: 200, openMs: 500 });
+  const direct = makeFakeRtc({ pairTypes: ["host", "srflx"] });
+  const offer = await relayOnly(direct).mesh.offer("B");
+  const answer = await relayOnly(direct).mesh.answer("A", offer.sdp);
+  answer.link.catch(() => {});
+  await assert.rejects(offer.finish(answer.sdp), /direct local candidate: host/);
+  await assert.rejects(answer.link, /direct local candidate: host/);
+  for (const pairTypes of [["relay", "host"], ["relay", "srflx"]]) {
+    const rtc = makeFakeRtc({ pairTypes });
+    const o = await relayOnly(rtc).game.offer("B");
+    const a = await relayOnly(rtc).game.answer("A", o.sdp);
+    a.channels.catch(() => {});
+    await Promise.all([o.finish(a.sdp), a.channels]);
+  }
+});

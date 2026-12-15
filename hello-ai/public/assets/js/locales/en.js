@@ -138,7 +138,7 @@ export const en = {
   onlineInviteExpired: "That invite is closed or has expired.",
   onlineGameInProgress: "Leave or finish the current game before joining another.",
   onlinePrivacyNotice: "WebRTC connects players directly, so your IP address may be visible to your opponent. Other players in the lobby can see the name you choose. Moves that could not reach your opponent, and your chosen name, may be stored on Cloudflare for up to 14 days so you can resume or play asynchronously. Chat is not stored.",
-  onlinePrivacyNoticeRelay: "This game uses relay-only ICE from your device, which hides your IP address from your opponent. Their connection settings determine whether they reveal theirs. Lobby mesh connections remain direct.",
+  onlinePrivacyNoticeRelay: "Hide my IP is on: the lobby and games use relay-only ICE from your device, so your IP address is not shared with other players through the connection. The relay server can still see it. Their connection settings determine whether they reveal theirs. No lobby or game connection is direct.",
   onlineHideIp: "Hide my IP",
   onlineRelayFailed: "Relay-only connection failed. Turn off Hide my IP in the lobby to connect directly.",
   onlineChatWarning: "Do not share personal details or money with people you meet online.",
