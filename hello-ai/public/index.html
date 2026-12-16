@@ -3,7 +3,7 @@
 
 <head>
     <script>
-        window.APP_VERSION = "0.85";
+        window.APP_VERSION = "0.86";
         window.llm_url = "/chat";//"http://127.0.0.1:8787";
 
         // Cache busting without top-level await: every module URL is mapped to a
@@ -83,6 +83,7 @@
             "services/game-store.js",
             "services/game-url.js",
             "services/i18n.js",
+            "services/install.js",
             "services/scores.js",
             "services/sound.js",
             "services/storage.js",
@@ -108,6 +109,8 @@
     <meta http-equiv="X-UA-Compatible" content="IE=edge">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="shortcut icon" type="image/x-icon" href="favicon.ico?">
+    <link rel="manifest" href="manifest.webmanifest">
+    <meta name="theme-color" content="#4a3022">
     <link data-versioned="assets/css/style.css" rel="stylesheet">
     <link data-versioned="assets/css/last-move.css" rel="stylesheet">
     <link data-versioned="assets/css/online.css" rel="stylesheet">

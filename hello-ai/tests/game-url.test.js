@@ -85,7 +85,7 @@ test("startup with #game= calls online.resume(id) and Restart clears #game= befo
   const resumedCalls = [];
   let reloaded = 0;
   const app = createApp({
-    config: { version: "0.85", online: true },
+    config: { version: "0.86", online: true },
     doc: dom.window.document,
     storage,
     scheduler: manualScheduler(),

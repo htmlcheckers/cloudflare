@@ -48,7 +48,7 @@ const FILES = [
         replace: ".menu-lobby .lobby-privacy { margin: 10px 0 0; font-size: 13px; line-height: 1.4; opacity: 0.9; text-align: center; }"
       },
       {
-        find: "color: #fff; font-size: 12px; opacity: 0.85; }",
+        find: "color: #fff; font-size: 12px; opacity: 0.86; }",
         replace: "color: #fff; font-size: 13px; opacity: 0.9; }"
       },
       { // 5. the second copy of the keyframes and the reduced-motion block

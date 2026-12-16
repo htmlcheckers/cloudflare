@@ -840,6 +840,17 @@ body {
   letter-spacing: 0.1rem;
 }
 
+#install-app[hidden],
+#install-hint[hidden] {
+  display: none; /* .menu-action and .menu-hint set display, which would otherwise win */
+}
+
+.menu-hint {
+  padding: 0 1rem 0.5rem;
+  font-size: 0.86rem;
+  opacity: 0.86;
+}
+
 .menu-action:disabled {
   color: #aaa;
   opacity: 0.55;

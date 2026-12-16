@@ -14,7 +14,7 @@ const code = (f) => readFileSync(f, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").rep
 // Files that already existed in the repository (their import-map entries are already there).
 const EXISTING = new Set([
   "core/rulesets.js", "core/game-state.js", "core/rules-engine.js", "core/ai/heuristics.js", "core/ai/index.js",
-  "services/event-bus.js", "services/storage.js", "ui/dom.js", "app/game-session.js",
+  "services/event-bus.js", "services/storage.js", "services/install.js", "ui/dom.js", "app/game-session.js",
   "app.js", "app/chat-context.js", "chat/bot/companion-bot.js", "chat/bot/conversation-store.js",
   "chat/bot/llm-client.js", "chat/bot/message-queue.js", "chat/bot/nlu.js", "chat/bot/packs/en.js",
   "chat/bot/packs/fr.js", "chat/bot/packs/index.js", "chat/bot/personas.js", "chat/bot/player-memory.js",

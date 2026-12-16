@@ -112,7 +112,7 @@
 .menu-lobby .lobby-waiting { margin-top: 14px; padding: 10px; border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 12px; background: rgba(255, 255, 255, 0.08); font-size: 13px; }
 .lobby-waiting-card { display: flex; align-items: center; gap: 0.65em; color: #fff; }
 .lobby-waiting-text { display: flex; flex-direction: column; gap: 0.15em; }
-.lobby-waiting-elapsed { font-size: 0.85em; opacity: 0.8; }
+.lobby-waiting-elapsed { font-size: 0.86em; opacity: 0.8; }
 .lobby-waiting-spinner,
 .lobby-join-spinner { width: 1.1em; height: 1.1em; flex: 0 0 1.1em; border: 2px solid rgba(255, 255, 255, 0.35); border-top-color: currentColor; border-radius: 50%; animation: lobby-spin 0.9s linear infinite; }
 .menu-lobby .lobby-invite-url { margin: 10px 0 6px; }
@@ -150,7 +150,7 @@
 .chat-message-system { font-size: 0.8em; opacity: 0.8; font-style: italic; text-align: center; }
 @media (prefers-reduced-motion: no-preference) { .menu-lobby { transition: opacity 0.15s; } }
 
-.opponent-bar { position: relative; z-index: 4; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 0.6em; width: calc(100% - 24px); box-sizing: border-box; margin: 8px 12px 0; padding: 0.35em 0.65em; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 10px; background: rgba(30, 30, 30, 0.88); color: #fff; font-size: 0.85rem; text-align: left; }
+.opponent-bar { position: relative; z-index: 4; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 0.6em; width: calc(100% - 24px); box-sizing: border-box; margin: 8px 12px 0; padding: 0.35em 0.65em; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 10px; background: rgba(30, 30, 30, 0.88); color: #fff; font-size: 0.86rem; text-align: left; }
 .opponent-status { display: flex; align-items: center; justify-self: start; gap: 0.35em; min-width: 0; overflow: hidden; white-space: nowrap; }
 .opponent-matchup { display: flex; align-items: center; justify-self: center; gap: 0.45em; min-width: 0; white-space: nowrap; }
 .opponent-side { display: flex; align-items: center; gap: 0.3em; min-width: 0; }

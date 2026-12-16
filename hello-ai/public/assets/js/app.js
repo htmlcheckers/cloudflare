@@ -5,6 +5,7 @@ import { createStorage } from "./services/storage.js";
 import { I18n } from "./services/i18n.js";
 import { SoundService } from "./services/sound.js";
 import { ScoreBoard } from "./services/scores.js";
+import { InstallService } from "./services/install.js";
 import { GameSession } from "./app/game-session.js";
 import { isReplayable } from "./app/resume.js";
 import { createChatContextBuilder } from "./app/chat-context.js";
@@ -58,6 +59,7 @@ export function createApp({
 
   const sound = new SoundService({ storage, createAudio });
   const scores = new ScoreBoard(storage);
+  const install = new InstallService({ win: doc && doc.defaultView });
   const gameStore = createGameStore({ storage });
   let online = null;
   let computerGameId = null;
@@ -286,6 +288,7 @@ export function createApp({
       menu.showComputerGames();
     },
     onRestart: restart,
+    install,
     onOnline: online ? () => { menu.clearMenu(); online.open({ onBack: () => menu.createMenu() }); } : undefined,
     hasContinue: () => {
       const record = gameStore && gameStore.getLastGame();
